@@ -356,14 +356,18 @@ dart format --output=none --set-exit-if-changed lib test
 
 Код разделён по слоям:
 
-- `lib/main.dart` — точка входа, `CalculatorApp` / `CalculatorPage`,
-  переключение режимов, экран Simple и общая клавиатура; крупные экраны
-  вынесены в `part`-файлы, чтобы сохранить доступ к приватному состоянию:
-  - `lib/features/pace/pace_view.dart` — Pace и Ultra;
-  - `lib/features/time/time_view.dart` — Time;
-  - `lib/features/info/info_view.dart` — Info;
-  - `lib/features/simple/expression_view.dart` — отрисовка выражений с дробями
-    (`_ExpressionView`, `_DisplayParser`);
+- `lib/main.dart` — точка входа и `CalculatorApp`; реэкспорт debug-хуков для
+  тестов;
+- `lib/features/calculator/calculator_page.dart` — переключение режимов,
+  экран Simple и общая клавиатура; логика выражения вынесена в
+  `calculator_input_part.dart`, строка режимов — `calculator_mode_bar.dart`,
+  выбор режима — `calculator_mode.dart`;
+- `lib/features/simple/expression_view.dart` — отрисовка выражений с дробями
+  (`_ExpressionView`, `_DisplayParser`);
+- `lib/features/pace/pace_view.dart` — Pace и Ultra; логика разложена по
+  `part`-файлам, чтобы сохранить доступ к приватному состоянию;
+- `lib/features/time/time_view.dart` — Time;
+- `lib/features/info/info_view.dart` — Info;
 - `lib/core/rational.dart` — точная рациональная арифметика `Rational`;
 - `lib/core/expression_parser.dart` — `ExpressionParser` и `EvalResult`,
   инженерные функции;
@@ -440,7 +444,7 @@ dart format --output=none --set-exit-if-changed lib test
 - `test/print_table_test.dart` — сборка PDF в вертикальной и горизонтальной
   ориентации;
 - `test/pace_split_print_test.dart` — PDF раскладки Pace, вместимость первой
-  страницы (79 точек) и разбиение длинной таблицы на страницы.
+  страницы, разбиение длинной таблицы и макеты в две или три колонки.
 
 ## Релиз APK на GitHub
 
