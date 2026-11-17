@@ -366,4 +366,28 @@ void main() {
     );
     expect(find.text(AppStrings.trackMapMarkAdded), findsOneWidget);
   });
+
+  testWidgets('карта строится с сетевым провайдером тайлов по умолчанию', (
+    tester,
+  ) async {
+    // Регрессия: `TileLayer` дописывает `User-Agent` в карту заголовков
+    // провайдера через `putIfAbsent`, поэтому карта обязана быть изменяемой.
+    // На `const`-карте исключение в `build` в release превращало весь экран в
+    // серый `ErrorWidget` без текста.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TrackMapScreen(
+          data: _data(),
+          initialBasemap: MapBasemap.osmStandard,
+          cacheManager: _FakeCache(supported: false),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Тестовая дистанция'), findsOneWidget);
+    expect(find.byKey(const ValueKey('track-map-close')), findsOneWidget);
+    expect(find.byType(TileLayer), findsOneWidget);
+  });
 }

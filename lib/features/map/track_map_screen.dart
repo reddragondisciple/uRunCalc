@@ -67,7 +67,14 @@ class TrackMapScreen extends StatefulWidget {
 class _TrackMapScreenState extends State<TrackMapScreen> {
   static const String _userAgent =
       'uRunCalc/2.0 (com.reddragondisciple.uruncalc)';
-  static const Map<String, String> _tileHeaders = {'User-Agent': _userAgent};
+
+  /// Заголовки сетевых тайлов.
+  ///
+  /// Каждый провайдер получает собственную изменяемую карту: `flutter_map`
+  /// дописывает в неё `User-Agent` через `putIfAbsent`, а на `const`-карте это
+  /// падает с «Cannot modify unmodifiable map». В release такое исключение
+  /// заменяет весь экран серым `ErrorWidget` без текста.
+  static Map<String, String> _tileHeaders() => {'User-Agent': _userAgent};
 
   final MapController _mapController = MapController();
   final List<TileProvider> _providers = [];
@@ -137,7 +144,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       return provider;
     }
     if (!basemap.hasTiles) {
-      final provider = NetworkTileProvider(headers: _tileHeaders);
+      final provider = NetworkTileProvider(headers: _tileHeaders());
       _providers.add(provider);
       return provider;
     }
@@ -147,12 +154,12 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       final provider = createCachedTileProvider(
         rootPath: root,
         sourceId: basemap.id,
-        headers: _tileHeaders,
+        headers: _tileHeaders(),
       );
       _providers.add(provider);
       return provider;
     }
-    final provider = NetworkTileProvider(headers: _tileHeaders);
+    final provider = NetworkTileProvider(headers: _tileHeaders());
     _providers.add(provider);
     return provider;
   }
