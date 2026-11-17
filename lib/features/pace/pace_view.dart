@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show kIsWeb, listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
 
@@ -19,11 +20,13 @@ import '../gpx/elevation_format.dart';
 import '../gpx/elevation_profile.dart';
 import '../gpx/elevation_segments.dart';
 import '../gpx/gpx_import.dart';
+import '../gpx/gpx_parser.dart';
 import '../gpx/parsed_track.dart';
 import '../gpx/plan_math.dart';
 import '../gpx/track_parse.dart';
 import '../gpx/track_parse_async.dart';
 import '../gpx/track_store.dart';
+import '../map/manual_coverage_mark.dart';
 import '../map/track_map_data.dart';
 import '../map/track_map_screen.dart';
 import 'elevation_cell_text.dart';
@@ -296,6 +299,9 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   /// Покрытие, погода и кроссовки текущей таблицы. Хранится в
   /// [EnvironmentSettings] снимка таблицы; вычисленные данные — в памяти.
   EnvironmentSettings _environment = EnvironmentSettings.empty;
+
+  /// Ручные метки покрытия текущей дистанции.
+  List<ManualCoverageMark> _manualMarks = const <ManualCoverageMark>[];
 
   /// Вычисленное окружение текущего трека. Сохраняется в
   /// [EnvironmentCacheStore] и не сбрасывается при переключении дистанций.

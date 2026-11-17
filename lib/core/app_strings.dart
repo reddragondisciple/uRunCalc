@@ -326,6 +326,19 @@ class AppStrings {
   static const String trackMapAllEmpty = 'Других загруженных треков нет';
   static const String trackMapNoPoints = 'В треке нет точек для карты';
   static const String trackMapLoading = 'Загружаем трек…';
+  static const String trackMapAddMark = 'Ручная метка';
+  static const String trackMapAddMarkHint =
+      'Коснитесь карты в месте метки. Показ и правка — тапом по метке.';
+  static const String trackMapEditMark = 'Метка покрытия';
+  static const String trackMapMarkFord = 'Брод';
+  static const String trackMapMarkBog = 'Болото';
+  static const String trackMapMarkSand = 'Песок';
+  static const String trackMapMarkOther = 'Другое';
+  static const String trackMapMarkComment = 'Комментарий';
+  static const String trackMapMarkDelete = 'Удалить';
+  static const String trackMapMarkAdded = 'Метка добавлена';
+  static const String trackMapMarkDeleted = 'Метка удалена';
+  static const String trackMapMarkSaved = 'Метка сохранена';
 
   static String paceElevationSegmentTitle(String from, String to) =>
       'Участок $from – $to';

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/app_strings.dart';
 import '../gpx/elevation_format.dart';
 import '../gpx/elevation_profile.dart';
+import '../map/manual_coverage_mark.dart';
 import 'environment_data.dart';
 
 /// Маркер ПП на профиле: километраж и подпись.
@@ -230,6 +231,7 @@ class ElevationProfilePainter extends CustomPainter {
     required this.markers,
     this.touchKm,
     this.environment,
+    this.manualMarks = const <ManualCoverageMark>[],
   });
 
   final List<ProfilePoint> profile;
@@ -240,6 +242,9 @@ class ElevationProfilePainter extends CustomPainter {
 
   /// Покрытие, мокрость, болота, броды и погода. `null` — слой не рисуется.
   final EnvironmentData? environment;
+
+  /// Ручные метки покрытия. Рисуются пунктиром цветом типа.
+  final List<ManualCoverageMark> manualMarks;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -273,6 +278,7 @@ class ElevationProfilePainter extends CustomPainter {
     // Низ графика: болото, мокрость и линия покрытия.
     _paintSurfaceOverlays(canvas, size, xOf);
     _paintFords(canvas, size, xOf);
+    _paintManualMarks(canvas, size, xOf);
 
     // Линия по сегментам с цветом класса крутизны.
     final paint = Paint()
@@ -408,6 +414,38 @@ class ElevationProfilePainter extends CustomPainter {
     }
   }
 
+  /// Ручные метки: пунктир цветом типа поверх автоматических слоёв.
+  void _paintManualMarks(
+    Canvas canvas,
+    Size size,
+    double Function(double) xOf,
+  ) {
+    if (manualMarks.isEmpty) return;
+    for (final mark in manualMarks) {
+      final distanceM = mark.distanceM;
+      if (distanceM == null || !mark.isValid) continue;
+      final km = distanceM / 1000;
+      if (km < fromKm || km > toKm) continue;
+      final paint = Paint()
+        ..color = switch (mark.kind) {
+          ManualCoverageKind.ford => const Color(0xFF40C4FF),
+          ManualCoverageKind.bog => const Color(0xFF8D6E63),
+          ManualCoverageKind.sand => const Color(0xFFFFB74D),
+          ManualCoverageKind.other => Colors.grey,
+        }
+        ..strokeWidth = 2.4;
+      final x = xOf(km);
+      _drawDashedLine(
+        canvas,
+        Offset(x, 0),
+        Offset(x, size.height),
+        paint,
+        dash: 6,
+        gap: 3,
+      );
+    }
+  }
+
   void _drawDashedLine(
     Canvas canvas,
     Offset from,
@@ -518,6 +556,7 @@ class ElevationChartData {
     required this.totalDescentM,
     required this.boundariesKm,
     this.environment,
+    this.manualMarks = const <ManualCoverageMark>[],
     this.flatPaceSecPerKm = 360,
     this.onMap,
   });
@@ -533,6 +572,9 @@ class ElevationChartData {
 
   /// Покрытие, мокрость, болота, броды и погода. `null` — слои не рисуются.
   final EnvironmentData? environment;
+
+  /// Ручные метки покрытия: пунктир в профиле.
+  final List<ManualCoverageMark> manualMarks;
 
   /// Плоский темп для перевода процентов погоды в часы и минуты.
   final double flatPaceSecPerKm;
@@ -889,6 +931,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                             markers: data.markers,
                             touchKm: _touchKm,
                             environment: data.environment,
+                            manualMarks: data.manualMarks,
                           ),
                         ),
                       );

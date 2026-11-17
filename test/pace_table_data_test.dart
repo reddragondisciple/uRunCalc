@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ultra_run_calc/features/map/manual_coverage_mark.dart';
 import 'package:ultra_run_calc/features/pace/environment_data.dart';
 import 'package:ultra_run_calc/features/pace/pace_table_data.dart';
 
@@ -14,6 +15,16 @@ void main() {
     water: ['', '500 мл', ''],
     food: ['', 'гель', ''],
     boldColumns: [1],
+    manualMarks: const [
+      ManualCoverageMark(
+        lat: 55.75,
+        lon: 37.62,
+        kind: ManualCoverageKind.ford,
+        comment: 'по камням',
+        distanceM: 5000,
+        createdAtMs: 1,
+      ),
+    ],
     environment: EnvironmentSettings(
       surfaceEnabled: true,
       weatherEnabled: true,
@@ -41,6 +52,38 @@ void main() {
     expect(restored.environment.groomedSnow, isTrue);
     expect(restored.environment.shoe, ShoeKind.trail);
     expect(restored.environment.startUtc, DateTime.utc(2026, 7, 24, 19, 3));
+    expect(restored.manualMarks, hasLength(1));
+    expect(restored.manualMarks.first.kind, ManualCoverageKind.ford);
+    expect(restored.manualMarks.first.comment, 'по камням');
+    expect(restored.manualMarks.first.distanceM, 5000);
+  });
+
+  test('skips broken manual marks on load', () {
+    final restored = PaceTableData.tryFromJson({
+      'columns': 3,
+      'manualMarks': [
+        {'lat': 55.0, 'lon': 37.0, 'kind': 'sand'},
+        'bad',
+        {'lat': 200.0, 'lon': 37.0},
+      ],
+    });
+
+    expect(restored!.manualMarks, hasLength(1));
+    expect(restored.manualMarks.first.kind, ManualCoverageKind.sand);
+  });
+
+  test('a table with only manual marks is not empty', () {
+    final restored = PaceTableData.tryFromJson({'columns': 3});
+    expect(restored!.isEmpty, isTrue);
+
+    final withMark = PaceTableData.tryFromJson({
+      'columns': 3,
+      'manualMarks': [
+        {'lat': 55.0, 'lon': 37.0, 'kind': 'bog'},
+      ],
+    });
+
+    expect(withMark!.isEmpty, isFalse);
   });
 
   test('old table without environment loads with everything off', () {

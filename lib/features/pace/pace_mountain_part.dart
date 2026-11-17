@@ -638,6 +638,31 @@ extension _PaceMountainPart on _PaceViewState {
     return tracks;
   }
 
+  /// Километраж от `Start` для произвольной точки карты: ближайшая точка
+  /// трека плюс подводка. `null` — трек пуст, метка останется без километража.
+  double Function(LatLng point)? _mapDistanceResolver(ParsedTrack parsed) {
+    final track = parsed.track;
+    if (track.length == 0) return null;
+    final cum = parsed.metrics.cumDist2d;
+    return (point) {
+      var bestIndex = 0;
+      var bestDistance = double.infinity;
+      for (var i = 0; i < track.length; i++) {
+        final distance = haversineMeters(
+          point.latitude,
+          point.longitude,
+          track.lats[i],
+          track.lons[i],
+        );
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          bestIndex = i;
+        }
+      }
+      return parsed.distanceFromStartM(cum[bestIndex]);
+    };
+  }
+
   /// Открывает полноэкранную карту по активному треку.
   Future<void> _openTrackMap() async {
     _hideKeyboard();
@@ -717,6 +742,11 @@ extension _PaceMountainPart on _PaceViewState {
       context,
       data: data,
       allTracksLoader: _loadEventTracksForMap,
+      manualMarks: _manualMarks,
+      onManualMarksChanged: (marks) {
+        _update(() => _manualMarks = List<ManualCoverageMark>.of(marks));
+      },
+      distanceResolver: _mapDistanceResolver(parsed),
     );
   }
 
@@ -753,6 +783,7 @@ extension _PaceMountainPart on _PaceViewState {
       totalDescentM: elevation?.totalDescentM ?? 0,
       boundariesKm: [for (final km in kms) ?km],
       environment: _environmentData,
+      manualMarks: _manualMarks,
       onMap: _mapTrackSlot == null ? null : _openTrackMap,
     );
   }

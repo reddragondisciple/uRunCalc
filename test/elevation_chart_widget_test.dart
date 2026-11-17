@@ -2,11 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ultra_run_calc/core/app_strings.dart';
 import 'package:ultra_run_calc/features/gpx/elevation_profile.dart';
+import 'package:ultra_run_calc/features/map/manual_coverage_mark.dart';
 import 'package:ultra_run_calc/features/pace/elevation_chart_view.dart';
 import 'package:ultra_run_calc/features/pace/environment_data.dart';
 
 /// Профиль 0–20 км: подъём, плато, спуск.
-ElevationChartData _data({EnvironmentData? environment, VoidCallback? onMap}) {
+ElevationChartData _data({
+  EnvironmentData? environment,
+  VoidCallback? onMap,
+  List<ManualCoverageMark> manualMarks = const <ManualCoverageMark>[],
+}) {
   final profile = <ProfilePoint>[
     for (var i = 0; i <= 40; i++)
       ProfilePoint(km: i * 0.5, eleM: 100 + i * 10.0, gradeFraction: 0.05),
@@ -22,6 +27,7 @@ ElevationChartData _data({EnvironmentData? environment, VoidCallback? onMap}) {
     totalDescentM: 0,
     boundariesKm: const [0, 10, 20],
     environment: environment,
+    manualMarks: manualMarks,
     onMap: onMap,
   );
 }
@@ -162,6 +168,34 @@ void main() {
       expect(find.text(AppStrings.elevationChartTitle), findsOneWidget);
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(find.byType(CustomPaint), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('ручные метки передаются в painter профиля', (tester) async {
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(
+          manualMarks: const [
+            ManualCoverageMark(
+              lat: 55.75,
+              lon: 37.62,
+              kind: ManualCoverageKind.ford,
+              distanceM: 7000,
+            ),
+          ],
+        ),
+      );
+
+      final painters = tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((paint) => paint.painter)
+          .whereType<ElevationProfilePainter>()
+          .toList();
+
+      expect(painters, isNotEmpty);
+      expect(painters.first.manualMarks, hasLength(1));
+      expect(painters.first.manualMarks.first.kind, ManualCoverageKind.ford);
       expect(tester.takeException(), isNull);
     });
 

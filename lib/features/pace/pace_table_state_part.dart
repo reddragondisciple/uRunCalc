@@ -21,6 +21,7 @@ extension _PaceTableStatePart on _PaceViewState {
       boldColumns: List<int>.of(_boldColumns),
       mountain: _currentTableMountain(),
       environment: _environment,
+      manualMarks: List<ManualCoverageMark>.of(_manualMarks),
     );
   }
 
@@ -72,6 +73,7 @@ extension _PaceTableStatePart on _PaceViewState {
     _planAnchor = data.mountain.anchor;
     _stopsSec = data.mountain.stopsSec;
     _environment = data.environment;
+    _manualMarks = List<ManualCoverageMark>.of(data.manualMarks);
     _columns = data.columns.clamp(3, _PaceViewState._maxColumns);
     _boldColumns.addAll(
       data.boldColumns.where((index) => index >= 0 && index < _columns),
@@ -119,6 +121,7 @@ extension _PaceTableStatePart on _PaceViewState {
     _planAnchor = null;
     _stopsSec = const <int>[];
     _environment = EnvironmentSettings.empty;
+    _manualMarks = const <ManualCoverageMark>[];
     final clamped = columns.clamp(3, _PaceViewState._maxColumns).toInt();
     _columns = clamped;
     _fitTable = true;

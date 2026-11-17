@@ -1,3 +1,4 @@
+import '../map/manual_coverage_mark.dart';
 import 'environment_data.dart';
 import 'mountain_data.dart';
 
@@ -30,6 +31,7 @@ class PaceTableData {
     List<int> boldColumns = const <int>[],
     this.mountain = MountainData.empty,
     this.environment = EnvironmentSettings.empty,
+    List<ManualCoverageMark> manualMarks = const <ManualCoverageMark>[],
   }) : times = List<String>.unmodifiable(times),
        distances = List<String>.unmodifiable(distances),
        planTimes = List<String>.unmodifiable(planTimes),
@@ -37,7 +39,8 @@ class PaceTableData {
        notes = List<String>.unmodifiable(notes),
        water = List<String>.unmodifiable(water),
        food = List<String>.unmodifiable(food),
-       boldColumns = List<int>.unmodifiable(boldColumns);
+       boldColumns = List<int>.unmodifiable(boldColumns),
+       manualMarks = List<ManualCoverageMark>.unmodifiable(manualMarks);
 
   /// Восстанавливает таблицу из JSON. Возвращает `null`, если данные
   /// повреждены или относятся к неизвестному формату.
@@ -55,6 +58,15 @@ class PaceTableData {
     if (rawBold is List) {
       for (final item in rawBold) {
         if (item is int) boldColumns.add(item);
+      }
+    }
+
+    final manualMarks = <ManualCoverageMark>[];
+    final rawMarks = data['manualMarks'];
+    if (rawMarks is List) {
+      for (final item in rawMarks) {
+        final mark = ManualCoverageMark.tryFromJson(item);
+        if (mark != null) manualMarks.add(mark);
       }
     }
 
@@ -81,6 +93,7 @@ class PaceTableData {
       boldColumns: boldColumns,
       mountain: MountainData.tryFromJson(data['mountain'], columns: columns),
       environment: EnvironmentSettings.tryFromJson(data['environment']),
+      manualMarks: manualMarks,
     );
   }
 
@@ -109,6 +122,9 @@ class PaceTableData {
   /// Покрытие, погода и кроссовки. Вычисленные данные не хранятся.
   final EnvironmentSettings environment;
 
+  /// Ручные метки покрытия, поставленные на карте.
+  final List<ManualCoverageMark> manualMarks;
+
   Map<String, dynamic> toJson() {
     return {
       'columns': columns,
@@ -129,6 +145,7 @@ class PaceTableData {
       'boldColumns': boldColumns,
       'mountain': mountain.toJson(),
       'environment': environment.toJson(),
+      'manualMarks': [for (final mark in manualMarks) mark.toJson()],
     };
   }
 
@@ -141,7 +158,8 @@ class PaceTableData {
       return false;
     }
 
-    return !hasValue(times) &&
+    return manualMarks.isEmpty &&
+        !hasValue(times) &&
         !hasValue(distances, skip: 1) &&
         !hasValue(planTimes) &&
         !hasValue(planPaces) &&

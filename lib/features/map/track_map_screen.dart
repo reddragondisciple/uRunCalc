@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/app_strings.dart';
 import '../../theme/app_colors.dart';
+import 'manual_coverage_mark.dart';
 import 'map_basemap.dart';
 import 'map_tile_cache.dart';
 import 'track_map_data.dart';
@@ -27,6 +28,9 @@ class TrackMapScreen extends StatefulWidget {
     this.cacheManager,
     this.tileProviderBuilder,
     this.basemapStore,
+    this.manualMarks = const <ManualCoverageMark>[],
+    this.onManualMarksChanged,
+    this.distanceResolver,
   });
 
   final TrackMapData data;
@@ -45,6 +49,16 @@ class TrackMapScreen extends StatefulWidget {
 
   /// Тестовая подмена хранилища выбранной подложки.
   final MapBasemapStore? basemapStore;
+
+  /// Ручные метки покрытия текущей дистанции.
+  final List<ManualCoverageMark> manualMarks;
+
+  /// Вызывается после добавления, правки или удаления метки. `null` — метки
+  /// только показываются, редактор скрыт.
+  final ValueChanged<List<ManualCoverageMark>>? onManualMarksChanged;
+
+  /// Километраж от `Start` для точки карты. `null` — расстояние не считается.
+  final double Function(LatLng point)? distanceResolver;
 
   @override
   State<TrackMapScreen> createState() => _TrackMapScreenState();
@@ -72,10 +86,14 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   bool _loadingAllTracks = false;
   List<TrackMapTrack> _allTracks = const <TrackMapTrack>[];
 
+  List<ManualCoverageMark> _manualMarks = const <ManualCoverageMark>[];
+  bool _addingMark = false;
+
   @override
   void initState() {
     super.initState();
     _basemap = widget.initialBasemap ?? MapBasemap.cyclOsm;
+    _manualMarks = List<ManualCoverageMark>.of(widget.manualMarks);
     unawaited(_init());
   }
 
@@ -252,20 +270,34 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     // Защищаем не только текущий кадр, но и весь район трека: иначе
     // сохранение на крупном зуме оставило бы обзорные тайлы без защиты.
     final trackBounds = _visibleBounds;
+    var south = trackBounds == null
+        ? visible.south
+        : math.min(visible.south, trackBounds.south);
+    var west = trackBounds == null
+        ? visible.west
+        : math.min(visible.west, trackBounds.west);
+    var north = trackBounds == null
+        ? visible.north
+        : math.max(visible.north, trackBounds.north);
+    var east = trackBounds == null
+        ? visible.east
+        : math.max(visible.east, trackBounds.east);
+
+    // Ручные метки тоже должны попасть в защищённый район.
+    for (final mark in _manualMarks) {
+      if (!mark.isValid) continue;
+      south = math.min(south, mark.lat);
+      west = math.min(west, mark.lon);
+      north = math.max(north, mark.lat);
+      east = math.max(east, mark.lon);
+    }
+
     final region = PinnedMapRegion(
       sourceId: _basemap.id,
-      south: trackBounds == null
-          ? visible.south
-          : math.min(visible.south, trackBounds.south),
-      west: trackBounds == null
-          ? visible.west
-          : math.min(visible.west, trackBounds.west),
-      north: trackBounds == null
-          ? visible.north
-          : math.max(visible.north, trackBounds.north),
-      east: trackBounds == null
-          ? visible.east
-          : math.max(visible.east, trackBounds.east),
+      south: south,
+      west: west,
+      north: north,
+      east: east,
       savedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
 
@@ -308,6 +340,166 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  void _notifyMarksChanged() {
+    widget.onManualMarksChanged?.call(
+      List<ManualCoverageMark>.unmodifiable(_manualMarks),
+    );
+  }
+
+  Future<void> _addMarkAt(LatLng point) async {
+    if (widget.onManualMarksChanged == null) return;
+    final result = await _showMarkDialog(
+      title: AppStrings.trackMapAddMark,
+      initialKind: ManualCoverageKind.ford,
+    );
+    if (result == null || !mounted) return;
+
+    final mark = ManualCoverageMark(
+      lat: point.latitude,
+      lon: point.longitude,
+      kind: result.kind,
+      comment: result.comment,
+      distanceM: widget.distanceResolver?.call(point),
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    setState(() {
+      _manualMarks = [..._manualMarks, mark];
+      _addingMark = false;
+    });
+    _notifyMarksChanged();
+    _showMessage(AppStrings.trackMapMarkAdded);
+  }
+
+  Future<void> _editMarkAt(int index) async {
+    if (widget.onManualMarksChanged == null) return;
+    if (index < 0 || index >= _manualMarks.length) return;
+    final mark = _manualMarks[index];
+    final result = await _showMarkDialog(
+      title: AppStrings.trackMapEditMark,
+      initialKind: mark.kind,
+      initialComment: mark.comment,
+      allowDelete: true,
+    );
+    if (result == null || !mounted) return;
+
+    setState(() {
+      final next = List<ManualCoverageMark>.of(_manualMarks);
+      if (result.delete) {
+        next.removeAt(index);
+      } else {
+        next[index] = mark.copyWith(kind: result.kind, comment: result.comment);
+      }
+      _manualMarks = next;
+    });
+    _notifyMarksChanged();
+    _showMessage(
+      result.delete
+          ? AppStrings.trackMapMarkDeleted
+          : AppStrings.trackMapMarkSaved,
+    );
+  }
+
+  Future<({ManualCoverageKind kind, String comment, bool delete})?>
+  _showMarkDialog({
+    required String title,
+    required ManualCoverageKind initialKind,
+    String initialComment = '',
+    bool allowDelete = false,
+  }) {
+    var kind = initialKind;
+    var comment = initialComment;
+    return showDialog<({ManualCoverageKind kind, String comment, bool delete})>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: Text(title),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final option in ManualCoverageKind.values)
+                      ListTile(
+                        key: ValueKey('track-map-mark-kind-${option.name}'),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          _markKindIcon(option),
+                          color: _markKindColor(option),
+                        ),
+                        title: Text(_markKindLabel(option)),
+                        trailing: kind == option
+                            ? const Icon(Icons.check, color: AppColors.accent)
+                            : null,
+                        onTap: () => setDialogState(() => kind = option),
+                      ),
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      key: const ValueKey('track-map-mark-comment'),
+                      initialValue: initialComment,
+                      maxLength: 120,
+                      decoration: const InputDecoration(
+                        labelText: AppStrings.trackMapMarkComment,
+                      ),
+                      onChanged: (value) => comment = value,
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                if (allowDelete)
+                  TextButton(
+                    key: const ValueKey('track-map-mark-delete'),
+                    onPressed: () => Navigator.pop(dialogContext, (
+                      kind: kind,
+                      comment: comment.trim(),
+                      delete: true,
+                    )),
+                    child: const Text(AppStrings.trackMapMarkDelete),
+                  ),
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text(AppStrings.cancel),
+                ),
+                FilledButton(
+                  key: const ValueKey('track-map-mark-confirm'),
+                  onPressed: () => Navigator.pop(dialogContext, (
+                    kind: kind,
+                    comment: comment.trim(),
+                    delete: false,
+                  )),
+                  child: const Text(AppStrings.save),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  String _markKindLabel(ManualCoverageKind kind) => switch (kind) {
+    ManualCoverageKind.ford => AppStrings.trackMapMarkFord,
+    ManualCoverageKind.bog => AppStrings.trackMapMarkBog,
+    ManualCoverageKind.sand => AppStrings.trackMapMarkSand,
+    ManualCoverageKind.other => AppStrings.trackMapMarkOther,
+  };
+
+  IconData _markKindIcon(ManualCoverageKind kind) => switch (kind) {
+    ManualCoverageKind.ford => Icons.waves,
+    ManualCoverageKind.bog => Icons.grass,
+    ManualCoverageKind.sand => Icons.landscape_outlined,
+    ManualCoverageKind.other => Icons.place_outlined,
+  };
+
+  Color _markKindColor(ManualCoverageKind kind) => switch (kind) {
+    ManualCoverageKind.ford => const Color(0xFF40C4FF),
+    ManualCoverageKind.bog => const Color(0xFF8D6E63),
+    ManualCoverageKind.sand => const Color(0xFFFFB74D),
+    ManualCoverageKind.other => Colors.grey,
+  };
+
   @override
   Widget build(BuildContext context) {
     if (!_ready) {
@@ -325,6 +517,13 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
             right: 8,
             child: _buildTopBar(),
           ),
+          if (_addingMark)
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 72,
+              left: 12,
+              right: 12,
+              child: _buildAddMarkHint(),
+            ),
           if (widget.allTracksLoader != null)
             Positioned(
               left: 12,
@@ -356,6 +555,9 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         interactionOptions: const InteractionOptions(
           flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
         ),
+        onTap: (_, point) {
+          if (_addingMark) unawaited(_addMarkAt(point));
+        },
       ),
       children: [
         if (_basemap.hasTiles && _tileProvider != null)
@@ -429,6 +631,37 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         );
       }
     }
+    for (var i = 0; i < _manualMarks.length; i++) {
+      final mark = _manualMarks[i];
+      if (!mark.isValid) continue;
+      final color = _markKindColor(mark.kind);
+      markers.add(
+        Marker(
+          point: LatLng(mark.lat, mark.lon),
+          width: 30,
+          height: 30,
+          child: Tooltip(
+            message: mark.comment.isEmpty
+                ? _markKindLabel(mark.kind)
+                : '${_markKindLabel(mark.kind)}: ${mark.comment}',
+            child: GestureDetector(
+              key: ValueKey('track-map-manual-mark-$i'),
+              onTap: widget.onManualMarksChanged == null
+                  ? null
+                  : () => unawaited(_editMarkAt(i)),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.72),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: color, width: 2),
+                ),
+                child: Icon(_markKindIcon(mark.kind), size: 17, color: color),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return markers;
   }
 
@@ -453,6 +686,18 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
+          if (widget.onManualMarksChanged != null)
+            IconButton(
+              key: const ValueKey('track-map-add-mark'),
+              tooltip: AppStrings.trackMapAddMark,
+              icon: Icon(
+                _addingMark
+                    ? Icons.add_location_alt
+                    : Icons.add_location_alt_outlined,
+              ),
+              color: _addingMark ? AppColors.accent : null,
+              onPressed: () => setState(() => _addingMark = !_addingMark),
+            ),
           PopupMenuButton<MapBasemap>(
             key: const ValueKey('track-map-basemap'),
             tooltip: AppStrings.trackMapBasemap,
@@ -491,6 +736,34 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     );
   }
 
+  Widget _buildAddMarkHint() {
+    return Material(
+      color: AppColors.surface.withValues(alpha: 0.94),
+      elevation: 6,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            const Icon(Icons.touch_app, size: 20, color: AppColors.accent),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                AppStrings.trackMapAddMarkHint,
+                style: TextStyle(fontSize: 13),
+              ),
+            ),
+            TextButton(
+              key: const ValueKey('track-map-add-mark-cancel'),
+              onPressed: () => setState(() => _addingMark = false),
+              child: const Text(AppStrings.cancel),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildAllTracksCard() {
     return Material(
       color: AppColors.surface.withValues(alpha: 0.92),
@@ -520,12 +793,20 @@ Future<void> showTrackMap(
   BuildContext context, {
   required TrackMapData data,
   Future<List<TrackMapTrack>> Function()? allTracksLoader,
+  List<ManualCoverageMark> manualMarks = const <ManualCoverageMark>[],
+  ValueChanged<List<ManualCoverageMark>>? onManualMarksChanged,
+  double Function(LatLng point)? distanceResolver,
 }) {
   return Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
       fullscreenDialog: true,
-      builder: (_) =>
-          TrackMapScreen(data: data, allTracksLoader: allTracksLoader),
+      builder: (_) => TrackMapScreen(
+        data: data,
+        allTracksLoader: allTracksLoader,
+        manualMarks: manualMarks,
+        onManualMarksChanged: onManualMarksChanged,
+        distanceResolver: distanceResolver,
+      ),
     ),
   );
 }

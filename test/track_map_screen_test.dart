@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:ultra_run_calc/core/app_strings.dart';
 import 'package:ultra_run_calc/features/map/map_basemap.dart';
 import 'package:ultra_run_calc/features/map/map_tile_cache_base.dart';
+import 'package:ultra_run_calc/features/map/manual_coverage_mark.dart';
 import 'package:ultra_run_calc/features/map/track_map_data.dart';
 import 'package:ultra_run_calc/features/map/track_map_screen.dart';
 
@@ -74,6 +75,9 @@ Future<void> _pumpScreen(
   required _FakeCache cache,
   Future<List<TrackMapTrack>> Function()? loader,
   TileProvider Function(MapBasemap)? providerBuilder,
+  List<ManualCoverageMark> manualMarks = const <ManualCoverageMark>[],
+  ValueChanged<List<ManualCoverageMark>>? onMarks,
+  double Function(LatLng)? distanceResolver,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -83,6 +87,9 @@ Future<void> _pumpScreen(
         cacheManager: cache,
         allTracksLoader: loader,
         tileProviderBuilder: providerBuilder,
+        manualMarks: manualMarks,
+        onManualMarksChanged: onMarks,
+        distanceResolver: distanceResolver,
       ),
     ),
   );
@@ -198,5 +205,165 @@ void main() {
 
     expect(find.text(AppStrings.trackMapSaveWarning), findsNothing);
     expect(cache.saveCalls, 1);
+  });
+
+  testWidgets('защищённый район включает ручные метки', (tester) async {
+    final cache = _FakeCache();
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.cyclOsm,
+      cache: cache,
+      providerBuilder: (_) => _MemoryTileProvider(),
+      manualMarks: const [
+        ManualCoverageMark(lat: 55.9, lon: 38.2, kind: ManualCoverageKind.bog),
+      ],
+      onMarks: (_) {},
+    );
+
+    await tester.tap(find.byKey(const ValueKey('track-map-save')));
+    await tester.pumpAndSettle();
+
+    expect(cache.saveCalls, 1);
+    expect(cache.region!.north, greaterThanOrEqualTo(55.9));
+    expect(cache.region!.east, greaterThanOrEqualTo(38.2));
+  });
+
+  testWidgets('без редактора кнопки метки нет', (tester) async {
+    final cache = _FakeCache();
+    await _pumpScreen(tester, basemap: MapBasemap.none, cache: cache);
+
+    expect(find.byKey(const ValueKey('track-map-add-mark')), findsNothing);
+  });
+
+  testWidgets('ручные метки показываются на карте', (tester) async {
+    final cache = _FakeCache();
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      manualMarks: const [
+        ManualCoverageMark(
+          lat: 55.751,
+          lon: 37.601,
+          kind: ManualCoverageKind.ford,
+        ),
+        ManualCoverageMark(
+          lat: 55.752,
+          lon: 37.602,
+          kind: ManualCoverageKind.bog,
+          comment: 'топь',
+        ),
+      ],
+      onMarks: (_) {},
+    );
+
+    expect(find.byKey(const ValueKey('track-map-add-mark')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('track-map-manual-mark-0')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('track-map-manual-mark-1')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('тап по метке меняет тип и комментарий', (tester) async {
+    final cache = _FakeCache();
+    List<ManualCoverageMark>? saved;
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      manualMarks: const [
+        ManualCoverageMark(
+          lat: 55.751,
+          lon: 37.601,
+          kind: ManualCoverageKind.ford,
+          comment: 'старый',
+        ),
+      ],
+      onMarks: (marks) => saved = marks,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('track-map-manual-mark-0')));
+    await tester.pumpAndSettle();
+    expect(find.text(AppStrings.trackMapEditMark), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('track-map-mark-kind-sand')));
+    await tester.enterText(
+      find.byKey(const ValueKey('track-map-mark-comment')),
+      'сухой песок',
+    );
+    await tester.tap(find.byKey(const ValueKey('track-map-mark-confirm')));
+    await tester.pumpAndSettle();
+
+    expect(saved, isNotNull);
+    expect(saved, hasLength(1));
+    expect(saved!.first.kind, ManualCoverageKind.sand);
+    expect(saved!.first.comment, 'сухой песок');
+    expect(saved!.first.distanceM, isNull);
+  });
+
+  testWidgets('метку можно удалить из редактора', (tester) async {
+    final cache = _FakeCache();
+    List<ManualCoverageMark>? saved;
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      manualMarks: const [
+        ManualCoverageMark(
+          lat: 55.751,
+          lon: 37.601,
+          kind: ManualCoverageKind.sand,
+        ),
+      ],
+      onMarks: (marks) => saved = marks,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('track-map-manual-mark-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('track-map-mark-delete')));
+    await tester.pumpAndSettle();
+
+    expect(saved, isEmpty);
+    expect(find.byKey(const ValueKey('track-map-manual-mark-0')), findsNothing);
+    expect(find.text(AppStrings.trackMapMarkDeleted), findsOneWidget);
+  });
+
+  testWidgets('режим метки добавляет её по тапу на карту', (tester) async {
+    final cache = _FakeCache();
+    List<ManualCoverageMark>? saved;
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      onMarks: (marks) => saved = marks,
+      distanceResolver: (point) => 1234,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('track-map-add-mark')));
+    await tester.pumpAndSettle();
+    expect(find.text(AppStrings.trackMapAddMarkHint), findsOneWidget);
+
+    await tester.tapAt(const Offset(100, 500));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text(AppStrings.trackMapAddMark), findsWidgets);
+
+    await tester.tap(find.byKey(const ValueKey('track-map-mark-confirm')));
+    await tester.pumpAndSettle();
+
+    expect(saved, isNotNull);
+    expect(saved, hasLength(1));
+    expect(saved!.first.kind, ManualCoverageKind.ford);
+    expect(saved!.first.distanceM, 1234);
+    expect(saved!.first.createdAtMs, greaterThan(0));
+    expect(
+      find.byKey(const ValueKey('track-map-manual-mark-0')),
+      findsOneWidget,
+    );
+    expect(find.text(AppStrings.trackMapMarkAdded), findsOneWidget);
   });
 }
