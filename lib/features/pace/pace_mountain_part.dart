@@ -492,10 +492,238 @@ extension _PaceMountainPart on _PaceViewState {
     }
   }
 
+  /// Ключ разобранного трека для кэша. Совпадает с [_currentTrackKey], но
+  /// позволяет получить трек любой дистанции мероприятия.
+  String _trackCacheKeyFor(
+    String event,
+    String distance,
+    String slot,
+    TrackMeta? meta,
+  ) {
+    return '${trackDistanceKey(event, distance)}/$slot'
+        '/${meta?.relativePath ?? ''}/${meta?.importedAtMs ?? 0}';
+  }
+
+  /// Слот, который покажет карта: активный, а если он пуст — заполненный.
+  ({String slot, TrackMeta meta})? get _mapTrackSlot {
+    final active = _tracks.active;
+    final activeMeta = active == 'backup' ? _tracks.backup : _tracks.primary;
+    if (activeMeta != null) return (slot: active, meta: activeMeta);
+    if (_tracks.primary != null) {
+      return (slot: 'primary', meta: _tracks.primary!);
+    }
+    if (_tracks.backup != null) {
+      return (slot: 'backup', meta: _tracks.backup!);
+    }
+    return null;
+  }
+
+  /// Читает трек для карты, даже если горный режим выключен.
+  ///
+  /// Обычная [_ensureTrackLoaded] выходит при `!_mountainEnabled`, чтобы не
+  /// трогать план. Карте нужен только сам трек, поэтому здесь отдельный путь
+  /// без пересчёта горных сегментов.
+  Future<ParsedTrack?> _loadTrackForMap() async {
+    final files = _trackFiles;
+    final selected = _mapTrackSlot;
+    if (files == null || selected == null) return null;
+    final meta = selected.meta;
+
+    final key = _trackCacheKeyFor(
+      _controller.selectedEvent,
+      _controller.selectedDistance,
+      selected.slot,
+      meta,
+    );
+    if (_loadedTrack != null && _loadedTrackKey == key) return _loadedTrack;
+    final cached = _parsedTrackCache[key];
+    if (cached != null) {
+      _touchTrackCache(key, cached);
+      return cached;
+    }
+
+    final content = await files.read(
+      distanceKey: trackDistanceKey(
+        _controller.selectedEvent,
+        _controller.selectedDistance,
+      ),
+      fileName: meta.relativePath,
+    );
+    if (content == null) return null;
+
+    final parsed = await parseTrackFileAsync(
+      PickedTrackFile(name: meta.originalName, content: content),
+      withCandidates: false,
+    );
+    if (parsed.parsed == null) return null;
+
+    final loaded = parsed.parsed!.measuredFromStartIfOffset(meta.offsetM);
+    _parsedTrackCache[key] = loaded;
+    _trimTrackCache();
+    return loaded;
+  }
+
+  /// Все загруженные треки текущего мероприятия для переключателя на карте.
+  ///
+  /// Текущая активная пара «дистанция + слот» уже показана, поэтому её
+  /// пропускаем: иначе линия нарисовалась бы дважды.
+  Future<List<TrackMapTrack>> _loadEventTracksForMap() async {
+    final files = _trackFiles;
+    if (files == null) return const <TrackMapTrack>[];
+
+    const palette = [
+      Color(0xFF4CAF50),
+      Color(0xFFFFB74D),
+      Color(0xFF64B5F6),
+      Color(0xFFBA68C8),
+      Color(0xFF4DD0E1),
+      Color(0xFFE57373),
+    ];
+
+    final event = _controller.eventNamed(_controller.selectedEvent);
+    final tracks = <TrackMapTrack>[];
+    var colorIndex = 0;
+
+    for (final distance in event.distances) {
+      final isCurrent = distance.name == _controller.selectedDistance;
+      final table = isCurrent
+          ? null
+          : _controller.tableFor(event.name, distance.name);
+      final slots = isCurrent
+          ? _tracks
+          : (table?.mountain.tracks ?? TrackSlots.empty);
+      final distanceValues = isCurrent
+          ? _tableDistances
+          : (table?.distances ?? const <String>[]);
+      final notes = isCurrent ? _notes : (table?.notes ?? const <String>[]);
+
+      final mapSlot = isCurrent ? _mapTrackSlot?.slot : null;
+      for (final slot in const ['primary', 'backup']) {
+        final meta = slot == 'primary' ? slots.primary : slots.backup;
+        if (meta == null) continue;
+        if (isCurrent && slot == mapSlot) continue;
+
+        final key = _trackCacheKeyFor(event.name, distance.name, slot, meta);
+        var parsed = _parsedTrackCache[key];
+        if (parsed == null) {
+          final content = await files.read(
+            distanceKey: trackDistanceKey(event.name, distance.name),
+            fileName: meta.relativePath,
+          );
+          if (content == null) continue;
+          final result = await parseTrackFileAsync(
+            PickedTrackFile(name: meta.originalName, content: content),
+            withCandidates: false,
+          );
+          if (result.parsed == null) continue;
+          parsed = result.parsed!.measuredFromStartIfOffset(meta.offsetM);
+          _parsedTrackCache[key] = parsed;
+          _trimTrackCache();
+        }
+
+        tracks.add(
+          buildTrackMapTrack(
+            id: '${event.name}/${distance.name}/$slot',
+            label:
+                '${distance.name} · '
+                '${slot == 'backup' ? AppStrings.paceTrackBackup : AppStrings.paceTrackPrimary}',
+            colorValue: palette[colorIndex++ % palette.length].toARGB32(),
+            parsed: parsed,
+            distanceValues: distanceValues,
+            notes: notes,
+          ),
+        );
+      }
+    }
+    return tracks;
+  }
+
+  /// Открывает полноэкранную карту по активному треку.
+  Future<void> _openTrackMap() async {
+    _hideKeyboard();
+    final selected = _mapTrackSlot;
+    if (selected == null) {
+      _showMessage(AppStrings.trackMapNoTrack);
+      return;
+    }
+
+    final selectedKey = _trackCacheKeyFor(
+      _controller.selectedEvent,
+      _controller.selectedDistance,
+      selected.slot,
+      selected.meta,
+    );
+    final needsLoad =
+        !(_loadedTrack != null && _loadedTrackKey == selectedKey) &&
+        !_parsedTrackCache.containsKey(selectedKey);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    var progressOpen = false;
+    if (needsLoad && !kIsWeb) {
+      progressOpen = true;
+      unawaited(
+        showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => const AlertDialog(
+            content: Row(
+              children: [
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: 16),
+                Expanded(child: Text(AppStrings.trackMapLoading)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    ParsedTrack? parsed;
+    try {
+      parsed = await _loadTrackForMap();
+    } catch (error) {
+      debugPrint('uRunCalc: не удалось открыть карту трека: $error');
+      if (mounted) _showMessage(AppStrings.trackMapLoadError);
+      return;
+    } finally {
+      if (progressOpen && mounted) navigator.pop();
+    }
+    if (!mounted) return;
+    if (parsed == null || parsed.track.length == 0) {
+      _showMessage(AppStrings.trackMapNoPoints);
+      return;
+    }
+
+    final data = TrackMapData(
+      title: _controller.eventLabel,
+      tracks: [
+        buildTrackMapTrack(
+          id:
+              '${_controller.selectedEvent}/'
+              '${_controller.selectedDistance}/${selected.slot}',
+          label: _controller.selectedDistance,
+          colorValue: AppColors.accent.toARGB32(),
+          parsed: parsed,
+          distanceValues: _tableDistances,
+          notes: _notes,
+        ),
+      ],
+    );
+
+    await showTrackMap(
+      context,
+      data: data,
+      allTracksLoader: _loadEventTracksForMap,
+    );
+  }
+
   /// Маркер ПП на карте. Пустое расстояние — маркера нет.
   ///
   /// Во встроенной полосе подпись «Старт» не нужна: она конкурирует с
-  /// подписями высот. В полном окне карты подпись остаётся.
+  /// подписями высот. В полном окне профиля подпись остаётся.
   ElevationMarker? _elevationMarker(
     int index,
     double? km, {
@@ -511,7 +739,7 @@ extension _PaceMountainPart on _PaceViewState {
     );
   }
 
-  /// Данные для карты по текущему треку и дистанциям.
+  /// Данные для профиля трассы по текущему треку и дистанциям.
   ElevationChartData _elevationChartData({bool includeStartLabel = true}) {
     final elevation = _elevationSegments;
     final kms = <double?>[for (final v in _tableDistances) parseDecimal(v)];
@@ -525,10 +753,11 @@ extension _PaceMountainPart on _PaceViewState {
       totalDescentM: elevation?.totalDescentM ?? 0,
       boundariesKm: [for (final km in kms) ?km],
       environment: _environmentData,
+      onMap: _mapTrackSlot == null ? null : _openTrackMap,
     );
   }
 
-  /// Открывает окно карты. [focusColumn] — колонка ПП, по которой тапнули:
+  /// Открывает окно профиля. [focusColumn] — колонка ПП, по которой тапнули:
   /// окно сразу показывает сегмент `focusColumn−1 → focusColumn`.
   void _openElevationChart({int? focusColumn}) {
     double? fromKm;

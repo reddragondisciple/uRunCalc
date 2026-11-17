@@ -519,6 +519,7 @@ class ElevationChartData {
     required this.boundariesKm,
     this.environment,
     this.flatPaceSecPerKm = 360,
+    this.onMap,
   });
 
   final List<ProfilePoint> profile;
@@ -535,9 +536,12 @@ class ElevationChartData {
 
   /// Плоский темп для перевода процентов погоды в часы и минуты.
   final double flatPaceSecPerKm;
+
+  /// Открыть карту трека. `null` — кнопки карты нет.
+  final VoidCallback? onMap;
 }
 
-/// Открывает карту: bottom sheet в портрете, полупрозрачный экран на весь
+/// Открывает профиль трассы: bottom sheet в портрете, полупрозрачный экран на весь
 /// размер в ландшафте. Закрывается крестиком, свайпом вниз (sheet) и
 /// системной кнопкой «назад».
 Future<void> showElevationChart(
@@ -764,6 +768,13 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                ),
+              if (data.onMap != null)
+                IconButton(
+                  key: const ValueKey('elevation-chart-map'),
+                  tooltip: AppStrings.trackMapTitle,
+                  icon: const Icon(Icons.map_outlined),
+                  onPressed: data.onMap,
                 ),
               IconButton(
                 key: const ValueKey('elevation-chart-close'),

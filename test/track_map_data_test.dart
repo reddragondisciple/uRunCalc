@@ -1,0 +1,153 @@
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:ultra_run_calc/features/gpx/gpx_track.dart';
+import 'package:ultra_run_calc/features/gpx/parsed_track.dart';
+import 'package:ultra_run_calc/features/gpx/track_metrics.dart';
+import 'package:ultra_run_calc/features/map/track_map_data.dart';
+
+GpxTrack _track({
+  required List<double> lats,
+  required List<double> lons,
+  List<int> segmentStarts = const [0],
+  List<GpxWaypoint> waypoints = const [],
+}) {
+  final n = lats.length;
+  return GpxTrack(
+    lats: Float64List.fromList(lats),
+    lons: Float64List.fromList(lons),
+    eles: Float64List.fromList(List<double>.filled(n, double.nan)),
+    segmentStarts: segmentStarts,
+    waypoints: waypoints,
+    droppedPoints: 0,
+  );
+}
+
+ParsedTrack _parsed(GpxTrack track, {double startOffsetM = 0}) {
+  return ParsedTrack(
+    track: track,
+    metrics: computeTrackMetrics(track),
+    candidates: const [],
+    totalAscentM: 0,
+    totalDescentM: 0,
+    startOffsetM: startOffsetM,
+  );
+}
+
+void main() {
+  test('упрощение сохраняет границы сегментов trkseg', () {
+    final lats = List<double>.filled(100, 0);
+    final lons = List<double>.generate(100, (i) => i * 0.0001);
+    final track = _track(lats: lats, lons: lons, segmentStarts: const [0, 60]);
+
+    final segments = simplifyTrackSegments(track, maxPoints: 10);
+
+    expect(segments.length, 2);
+    expect(segments[0].first, const LatLng(0, 0));
+    expect(segments[0].last.longitude, closeTo(59 * 0.0001, 1e-12));
+    expect(segments[0].length, lessThan(12));
+    expect(segments[1].first, LatLng(0, 60 * 0.0001));
+    expect(segments[1].last.longitude, closeTo(99 * 0.0001, 1e-12));
+  });
+
+  test('маркеры без wpt берутся из колонок таблицы', () {
+    final track = _track(lats: const [0, 0, 0], lons: const [0, 0.0045, 0.009]);
+    final parsed = _parsed(track);
+
+    final markers = buildTrackMapMarkers(
+      parsed,
+      const ['0', '0,5', '1.0'],
+      const ['', 'Брод', ''],
+    );
+
+    expect(markers.length, 3);
+    expect(markers[0].kind, TrackMapMarkerKind.start);
+    expect(markers[0].point.longitude, closeTo(0, 1e-9));
+    expect(markers[1].kind, TrackMapMarkerKind.checkpoint);
+    expect(markers[1].label, 'Брод');
+    expect(markers[1].point.longitude, closeTo(0.0045, 1e-6));
+    expect(markers[2].kind, TrackMapMarkerKind.finish);
+    expect(markers[2].point.longitude, closeTo(0.009, 1e-6));
+  });
+
+  test('wpt важнее таблицы', () {
+    final track = _track(
+      lats: const [0, 0, 0],
+      lons: const [0, 0.0045, 0.009],
+      waypoints: const [GpxWaypoint(name: 'Болото', lat: 10, lon: 20)],
+    );
+    final parsed = _parsed(track);
+
+    final markers = buildTrackMapMarkers(
+      parsed,
+      const ['0', '1'],
+      const ['', ''],
+    );
+
+    expect(markers.length, 1);
+    expect(markers.single.kind, TrackMapMarkerKind.waypoint);
+    expect(markers.single.label, 'Болото');
+    expect(markers.single.point, const LatLng(10, 20));
+  });
+
+  test('маркеры учитывают подводку старта', () {
+    final track = _track(lats: const [0, 0, 0], lons: const [0, 0.0045, 0.009]);
+    // 100 м подводки: колонка 0,6 км попадает в первую точку трека.
+    final parsed = _parsed(track, startOffsetM: 100);
+
+    final markers = buildTrackMapMarkers(parsed, const [
+      '0.1',
+      '0.6',
+    ], const []);
+
+    expect(markers.first.point.longitude, closeTo(0, 1e-6));
+    expect(markers.last.point.longitude, closeTo(0.0045, 1e-6));
+  });
+
+  test('bounds объединяет треки и отбрасывает пустые', () {
+    final first = buildTrackMapTrack(
+      id: 'a',
+      label: 'A',
+      colorValue: 0xFF000000,
+      parsed: _parsed(_track(lats: const [10, 11], lons: const [20, 21])),
+      distanceValues: const [],
+      notes: const [],
+    );
+    final second = buildTrackMapTrack(
+      id: 'b',
+      label: 'B',
+      colorValue: 0xFF000000,
+      parsed: _parsed(_track(lats: const [5, 12], lons: const [18, 22])),
+      distanceValues: const [],
+      notes: const [],
+    );
+
+    final bounds = TrackMapData(title: 'Тест', tracks: [first, second]).bounds;
+
+    expect(bounds, isNotNull);
+    expect(bounds!.south, 5);
+    expect(bounds.north, 12);
+    expect(bounds.west, 18);
+    expect(bounds.east, 22);
+    expect(TrackMapData(title: 'Пусто', tracks: const []).bounds, isNull);
+  });
+
+  test('bounds учитывают маркеры-путевые точки', () {
+    final withWaypoint = TrackMapTrack(
+      id: 'w',
+      label: 'W',
+      colorValue: 0xFF000000,
+      segments: const [
+        [LatLng(10, 20), LatLng(11, 21)],
+      ],
+      markers: const [TrackMapMarker(point: LatLng(12, 22), label: 'Финиш')],
+    );
+
+    final bounds = withWaypoint.bounds;
+
+    expect(bounds, isNotNull);
+    expect(bounds!.north, 12);
+    expect(bounds.east, 22);
+  });
+}

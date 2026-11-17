@@ -24,6 +24,8 @@ import '../gpx/plan_math.dart';
 import '../gpx/track_parse.dart';
 import '../gpx/track_parse_async.dart';
 import '../gpx/track_store.dart';
+import '../map/track_map_data.dart';
+import '../map/track_map_screen.dart';
 import 'elevation_cell_text.dart';
 import 'elevation_chart_view.dart';
 import 'environment_cache.dart';

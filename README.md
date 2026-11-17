@@ -398,6 +398,10 @@ dart format --output=none --set-exit-if-changed lib test
   гелей, статистика питательных веществ и автоматическая раскладка гелей;
 - `lib/features/pace/pace_gel_dialogs.dart` — диалоги опций Pace, настройки
   гелей, своего геля и выбора меток/питания в строке;
+- `lib/features/map/` — полноэкранная карта трека: реестр растровых подложек
+  (`map_basemap.dart`), модель трека и маркеров (`track_map_data.dart`),
+  экран (`track_map_screen.dart`) и файловый кэш с защитой одного района
+  (`map_tile_cache*.dart`);
 - `lib/features/time/time_calculator.dart` — разбор дат и времени, разница,
   сдвиг и длительности экрана Time;
 - `lib/widgets/lazy_indexed_stack.dart` — `IndexedStack`, который строит вкладку
@@ -437,6 +441,14 @@ dart format --output=none --set-exit-if-changed lib test
 - `test/lazy_indexed_stack_test.dart` — ленивое построение вкладок и сохранение
   их состояния;
 - `test/key_labels_test.dart` — словесные подписи клавиш для screen reader;
+- `test/map_basemap_test.dart` — порядок и параметры растровых подложек,
+  сохранение выбора;
+- `test/track_map_data_test.dart` — разбиение по `trkseg`, упрощение,
+  маркеры из `wpt` и таблицы, bounds;
+- `test/map_tile_cache_test.dart` — манифест защищённого района, очистка
+  незащищённых тайлов, файловый провайдер;
+- `test/track_map_screen_test.dart` — экран карты, сохранение района,
+  предупреждение о смене района, переключатель всех треков;
 - `test/blinking_cursor_test.dart` — мигание курсора и остановка таймера;
 - `test/widget_test.dart` — сценарии интерфейса, дроби, история, клавиатура,
   режимы Simple, Pace, Ultra, Time и Info, фиксация, печать, сохранение таблиц

@@ -207,6 +207,7 @@ class AppStrings {
   static const String paceSettingsMountain = 'Горный режим';
   static const String paceSettingsImportGpx = 'Загрузить трек GPX';
   static const String paceSettingsTrackSlot = 'Основной / резервный трек';
+  static const String paceSettingsMap = 'Карта трека';
   static const String paceSettingsSurface = 'Покрытие';
   static const String paceSettingsWeather = 'Погода';
   static const String paceSettingsShoes = 'Кроссовки';
@@ -265,7 +266,7 @@ class AppStrings {
   static const String shoeTrail = 'Трейловые (протектор)';
   static const String shoeSpikes = 'Трейловые с шипами';
 
-  static const String elevationChartTitle = 'Карта высот';
+  static const String elevationChartTitle = 'Профиль трассы';
   static const String elevationChartNoData = 'Нет данных о высоте';
   static const String elevationChartWholeDistance = '← вся дистанция';
   static const String elevationChartClose = 'Закрыть';
@@ -298,6 +299,33 @@ class AppStrings {
     required String ascent,
     required String descent,
   }) => 'Набор $ascent м, сброс $descent м';
+
+  // Карта трека.
+  static const String trackMapTitle = 'Карта трека';
+  static const String trackMapWaypoint = 'Точка';
+  static String trackMapCheckpoint(int index) => 'ПП $index';
+  static const String trackMapBasemap = 'Подложка';
+  static const String trackMapSave = 'Сохранить карту для офлайна';
+  static const String trackMapSaveTitle = 'Сохранить район?';
+  static const String trackMapSaveWarning =
+      'Предыдущий сохранённый район потеряет защиту. Его тайлы останутся в '
+      'кэше, но могут быть удалены при очистке. Защищённым будет только новый '
+      'район.';
+  static const String trackMapSaved =
+      'Район сохранён: его тайлы не будут удалены при очистке кэша';
+  static const String trackMapSaveNeedsBasemap =
+      'Сначала выберите растровую подложку';
+  static const String trackMapCacheUnavailable =
+      'Файловый кэш недоступен на этой платформе: карту кэширует браузер';
+  static const String trackMapShowAll = 'Все треки мероприятия';
+  static const String trackMapShowAllHint =
+      'Показать загруженные треки всех дистанций';
+  static const String trackMapNoTrack =
+      'Нет трека: сначала загрузите GPX в горном режиме';
+  static const String trackMapLoadError = 'Не удалось загрузить треки';
+  static const String trackMapAllEmpty = 'Других загруженных треков нет';
+  static const String trackMapNoPoints = 'В треке нет точек для карты';
+  static const String trackMapLoading = 'Загружаем трек…';
 
   static String paceElevationSegmentTitle(String from, String to) =>
       'Участок $from – $to';

@@ -65,6 +65,29 @@ class PaceSettingsMenu {
                 ),
               ),
             ],
+            SimpleDialogOption(
+              key: const ValueKey('pace-settings-map'),
+              onPressed: state.hasTrack
+                  ? () => Navigator.pop(dialogContext, PaceSettingsChoice.map)
+                  : null,
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.map_outlined,
+                    color: state.hasTrack ? null : Colors.grey,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      AppStrings.paceSettingsMap,
+                      style: state.hasTrack
+                          ? null
+                          : const TextStyle(color: Colors.grey),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             // Отложено: режим «темп с учётом стоянок» не входит в текущий план.
             // Пункт виден серым, без реакции на нажатие.
             const SimpleDialogOption(
@@ -137,6 +160,8 @@ class PaceSettingsMenu {
         await actions.onImportGpx();
       case PaceSettingsChoice.trackSlot:
         await actions.onTrackSlot();
+      case PaceSettingsChoice.map:
+        await actions.onMap();
       case PaceSettingsChoice.surface:
         await actions.onSurface();
       case PaceSettingsChoice.weather:
@@ -177,6 +202,7 @@ enum PaceSettingsChoice {
   mountainOff,
   importGpx,
   trackSlot,
+  map,
   surface,
   weather,
   shoes,
@@ -189,6 +215,7 @@ class PaceSettingsState {
     required this.mountainMode,
     required this.showStopsInPace,
     required this.activeSlotLabel,
+    this.hasTrack = false,
     this.surfaceEnabled = false,
     this.weatherEnabled = false,
     this.shoesEnabled = false,
@@ -197,6 +224,9 @@ class PaceSettingsState {
   final bool mountainMode;
   final bool showStopsInPace;
   final String activeSlotLabel;
+
+  /// Есть ли загруженный трек для пункта «Карта трека».
+  final bool hasTrack;
   final bool surfaceEnabled;
   final bool weatherEnabled;
   final bool shoesEnabled;
@@ -209,6 +239,7 @@ class PaceSettingsActions {
     required this.onMountainChanged,
     required this.onImportGpx,
     required this.onTrackSlot,
+    required this.onMap,
     required this.onStopsModeChanged,
     required this.onSurface,
     required this.onWeather,
@@ -220,6 +251,7 @@ class PaceSettingsActions {
   final void Function(bool enabled) onMountainChanged;
   final Future<void> Function() onImportGpx;
   final Future<void> Function() onTrackSlot;
+  final Future<void> Function() onMap;
   final void Function(bool enabled) onStopsModeChanged;
   final Future<void> Function() onSurface;
   final Future<void> Function() onWeather;

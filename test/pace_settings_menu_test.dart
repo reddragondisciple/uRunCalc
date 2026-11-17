@@ -36,12 +36,16 @@ PaceSettingsActions _actions({
   VoidCallback? onWeather,
   VoidCallback? onShoes,
   VoidCallback? onFactors,
+  VoidCallback? onMap,
 }) {
   return PaceSettingsActions(
     onColumns: () async {},
     onMountainChanged: (_) {},
     onImportGpx: () async {},
     onTrackSlot: () async {},
+    onMap: () async {
+      onMap?.call();
+    },
     onStopsModeChanged: (_) {},
     onSurface: () async {
       onSurface?.call();
@@ -123,6 +127,38 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('pace-settings-shoes')));
     await tester.pumpAndSettle();
     expect(shoes, isTrue);
+  });
+
+  testWidgets('map item is disabled without a track', (tester) async {
+    var opened = false;
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(onMap: () => opened = true),
+    );
+
+    expect(find.text(AppStrings.paceSettingsMap), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('pace-settings-map')));
+    await tester.pumpAndSettle();
+    expect(opened, isFalse);
+  });
+
+  testWidgets('map item opens the map when a track is loaded', (tester) async {
+    var opened = false;
+    await _pumpMenu(
+      tester,
+      state: const PaceSettingsState(
+        mountainMode: false,
+        showStopsInPace: false,
+        activeSlotLabel: 'Основной',
+        hasTrack: true,
+      ),
+      actions: _actions(onMap: () => opened = true),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('pace-settings-map')));
+    await tester.pumpAndSettle();
+    expect(opened, isTrue);
   });
 
   testWidgets('coefficient editor opens from the gear menu', (tester) async {

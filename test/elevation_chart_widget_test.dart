@@ -6,7 +6,7 @@ import 'package:ultra_run_calc/features/pace/elevation_chart_view.dart';
 import 'package:ultra_run_calc/features/pace/environment_data.dart';
 
 /// Профиль 0–20 км: подъём, плато, спуск.
-ElevationChartData _data({EnvironmentData? environment}) {
+ElevationChartData _data({EnvironmentData? environment, VoidCallback? onMap}) {
   final profile = <ProfilePoint>[
     for (var i = 0; i <= 40; i++)
       ProfilePoint(km: i * 0.5, eleM: 100 + i * 10.0, gradeFraction: 0.05),
@@ -22,6 +22,7 @@ ElevationChartData _data({EnvironmentData? environment}) {
     totalDescentM: 0,
     boundariesKm: const [0, 10, 20],
     environment: environment,
+    onMap: onMap,
   );
 }
 
@@ -162,6 +163,26 @@ void main() {
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(find.byType(CustomPaint), findsWidgets);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('кнопка карты открывает карту трека', (tester) async {
+      var opened = false;
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(onMap: () => opened = true),
+      );
+
+      expect(find.byKey(const ValueKey('elevation-chart-map')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('elevation-chart-map')));
+      await tester.pumpAndSettle();
+      expect(opened, isTrue);
+    });
+
+    testWidgets('без трека кнопки карты нет', (tester) async {
+      await _pumpHost(tester, size: portrait, data: _data());
+
+      expect(find.byKey(const ValueKey('elevation-chart-map')), findsNothing);
     });
 
     testWidgets('закрывается крестиком', (tester) async {
