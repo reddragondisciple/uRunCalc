@@ -536,6 +536,30 @@ void main() {
     expect(find.text('5 мин'), findsOneWidget);
   });
 
+  testWidgets('в горизонтальном режиме панель сбоку, в портретном — сверху', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final cache = _FakeCache();
+    await _pumpScreen(tester, basemap: MapBasemap.none, cache: cache);
+
+    final panel = find.byKey(const ValueKey('track-map-panel'));
+    final portrait = tester.getSize(panel);
+    expect(portrait.width, greaterThan(300));
+
+    tester.view.physicalSize = const Size(800, 400);
+    await tester.pumpAndSettle();
+
+    final landscape = tester.getSize(panel);
+    expect(landscape.width, lessThan(60));
+    expect(landscape.height, greaterThan(portrait.height));
+    expect(find.text('Тестовая дистанция'), findsOneWidget);
+  });
+
   testWidgets('карта строится с сетевым провайдером тайлов по умолчанию', (
     tester,
   ) async {

@@ -752,22 +752,33 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       body: Stack(
         children: [
           Positioned.fill(child: _buildMap(bounds)),
-          Positioned(
-            top: padding.top + 8,
-            left: padding.left + 8,
-            right: padding.right + 8,
-            child: _buildTopBar(),
-          ),
+          if (landscape)
+            // Горизонтальный режим: панель остаётся сбоку (слева), а не
+            // растягивается по верхней кромке экрана. Иконки внутри не
+            // поворачиваются — так они читаются без лишней нагрузки.
+            Positioned(
+              top: padding.top + 8,
+              bottom: padding.bottom + 8,
+              left: padding.left + 8,
+              child: _buildSideBar(),
+            )
+          else
+            Positioned(
+              top: padding.top + 8,
+              left: padding.left + 8,
+              right: padding.right + 8,
+              child: _buildTopBar(),
+            ),
           if (_pendingKind != null)
             Positioned(
-              top: padding.top + 72,
-              left: padding.left + 12,
+              top: padding.top + (landscape ? 8 : 72),
+              left: padding.left + (landscape ? 68 : 12),
               right: padding.right + 12,
               child: _buildAddMarkHint(),
             ),
           if (landscape)
-            // В горизонтальном режиме подсказка и легенда не должны налезать
-            // на кнопки: держим их в узкой колонке справа.
+            // В горизонтальном режиме легенда живёт справа, чтобы не
+            // налезать на боковую панель.
             Positioned(
               right: padding.right + 12,
               bottom: padding.bottom + 12,
@@ -1155,17 +1166,13 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
 
   Widget _buildTopBar() {
     return Material(
+      key: const ValueKey('track-map-panel'),
       color: AppColors.surface.withValues(alpha: 0.92),
       elevation: 6,
       borderRadius: BorderRadius.circular(14),
       child: Row(
         children: [
-          IconButton(
-            key: const ValueKey('track-map-close'),
-            tooltip: AppStrings.elevationChartClose,
-            icon: const Icon(Icons.close),
-            onPressed: () => Navigator.of(context).maybePop(),
-          ),
+          _closeButton(),
           Expanded(
             child: Text(
               widget.data.title,
@@ -1174,34 +1181,94 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
-          if (widget.onManualMarksChanged != null)
-            IconButton(
-              key: const ValueKey('track-map-add-mark'),
-              tooltip: AppStrings.trackMapAddMark,
-              icon: Icon(
-                _pendingKind != null
-                    ? Icons.add_location_alt
-                    : Icons.add_location_alt_outlined,
-              ),
-              color: _pendingKind != null ? AppColors.accent : null,
-              onPressed: _pendingKind != null
-                  ? _cancelPlacement
-                  : _startMarkPlacement,
-            ),
-          IconButton(
-            key: const ValueKey('track-map-basemap'),
-            tooltip: AppStrings.trackMapLayers,
-            icon: const Icon(Icons.layers_outlined),
-            onPressed: _showLayersSheet,
-          ),
-          IconButton(
-            key: const ValueKey('track-map-save'),
-            tooltip: AppStrings.trackMapSave,
-            icon: const Icon(Icons.download_for_offline_outlined),
-            onPressed: _saveRegion,
-          ),
+          if (widget.onManualMarksChanged != null) _addMarkButton(),
+          _layersButton(),
+          _saveButton(),
         ],
       ),
+    );
+  }
+
+  /// Вертикальная панель для горизонтального режима.
+  ///
+  /// Заголовок повёрнут вдоль полосы, кнопки остаются прямыми. Панель
+  /// прижата к левой кромке и не перестраивается под верхнюю кромку
+  /// ландшафтного экрана.
+  Widget _buildSideBar() {
+    return Material(
+      key: const ValueKey('track-map-panel'),
+      color: AppColors.surface.withValues(alpha: 0.92),
+      elevation: 6,
+      borderRadius: BorderRadius.circular(14),
+      child: SizedBox(
+        width: 52,
+        child: Column(
+          children: [
+            _closeButton(),
+            Expanded(
+              child: RotatedBox(
+                quarterTurns: 3,
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(
+                      widget.data.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (widget.onManualMarksChanged != null) _addMarkButton(),
+            _layersButton(),
+            _saveButton(),
+            const SizedBox(height: 4),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _closeButton() {
+    return IconButton(
+      key: const ValueKey('track-map-close'),
+      tooltip: AppStrings.elevationChartClose,
+      icon: const Icon(Icons.close),
+      onPressed: () => Navigator.of(context).maybePop(),
+    );
+  }
+
+  Widget _addMarkButton() {
+    return IconButton(
+      key: const ValueKey('track-map-add-mark'),
+      tooltip: AppStrings.trackMapAddMark,
+      icon: Icon(
+        _pendingKind != null
+            ? Icons.add_location_alt
+            : Icons.add_location_alt_outlined,
+      ),
+      color: _pendingKind != null ? AppColors.accent : null,
+      onPressed: _pendingKind != null ? _cancelPlacement : _startMarkPlacement,
+    );
+  }
+
+  Widget _layersButton() {
+    return IconButton(
+      key: const ValueKey('track-map-basemap'),
+      tooltip: AppStrings.trackMapLayers,
+      icon: const Icon(Icons.layers_outlined),
+      onPressed: _showLayersSheet,
+    );
+  }
+
+  Widget _saveButton() {
+    return IconButton(
+      key: const ValueKey('track-map-save'),
+      tooltip: AppStrings.trackMapSave,
+      icon: const Icon(Icons.download_for_offline_outlined),
+      onPressed: _saveRegion,
     );
   }
 
