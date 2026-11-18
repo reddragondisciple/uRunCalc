@@ -73,6 +73,7 @@ Future<void> _pumpScreen(
   WidgetTester tester, {
   required MapBasemap basemap,
   required _FakeCache cache,
+  TrackMapData? data,
   Future<List<TrackMapTrack>> Function()? loader,
   TileProvider Function(MapBasemap)? providerBuilder,
   List<ManualCoverageMark> manualMarks = const <ManualCoverageMark>[],
@@ -82,7 +83,7 @@ Future<void> _pumpScreen(
   await tester.pumpWidget(
     MaterialApp(
       home: TrackMapScreen(
-        data: _data(),
+        data: data ?? _data(),
         initialBasemap: basemap,
         cacheManager: cache,
         allTracksLoader: loader,
@@ -123,7 +124,7 @@ void main() {
     expect(cache.saveCalls, 0);
   });
 
-  testWidgets('переключатель всех треков вызывает загрузчик', (tester) async {
+  testWidgets('треки мероприятия загружаются автоматически', (tester) async {
     var loaded = false;
     final cache = _FakeCache();
     await _pumpScreen(
@@ -136,11 +137,12 @@ void main() {
       },
     );
 
-    await tester.tap(find.byKey(const ValueKey('track-map-show-all')));
-    await tester.pumpAndSettle();
-
     expect(loaded, isTrue);
-    expect(find.text(AppStrings.trackMapAllEmpty), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('track-map-basemap')));
+    await tester.pumpAndSettle();
+    expect(find.text(AppStrings.trackMapLayers), findsOneWidget);
+    expect(find.text(AppStrings.trackMapLayersNoTracks), findsOneWidget);
   });
 
   testWidgets('повторное сохранение предупреждает о потере района', (
@@ -345,14 +347,15 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('track-map-add-mark')));
     await tester.pumpAndSettle();
-    expect(find.text(AppStrings.trackMapAddMarkHint), findsOneWidget);
-
-    await tester.tapAt(const Offset(100, 500));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pumpAndSettle();
-    expect(find.text(AppStrings.trackMapAddMark), findsWidgets);
+    // Сначала диалог типа метки, потом постановка на карте.
+    expect(find.text(AppStrings.trackMapMarkTypeTitle), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('track-map-mark-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.text(AppStrings.trackMapMarkPointHint), findsOneWidget);
+
+    await tester.tap(find.byType(FlutterMap));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
 
     expect(saved, isNotNull);
@@ -365,6 +368,172 @@ void main() {
       findsOneWidget,
     );
     expect(find.text(AppStrings.trackMapMarkAdded), findsOneWidget);
+  });
+
+  testWidgets('метка-участок ставится двумя касаниями', (tester) async {
+    final cache = _FakeCache();
+    List<ManualCoverageMark>? saved;
+    var distance = 1000.0;
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      onMarks: (marks) => saved = marks,
+      distanceResolver: (point) {
+        final value = distance;
+        distance += 800;
+        return value;
+      },
+    );
+
+    await tester.tap(find.byKey(const ValueKey('track-map-add-mark')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('track-map-mark-kind-bog')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('track-map-mark-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.text(AppStrings.trackMapMarkStartHint), findsOneWidget);
+
+    final mapCenter = tester.getCenter(find.byType(FlutterMap));
+    await tester.tapAt(mapCenter);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text(AppStrings.trackMapMarkEndHint), findsOneWidget);
+
+    await tester.tapAt(mapCenter + const Offset(60, 0));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+
+    expect(saved, isNotNull);
+    expect(saved, hasLength(1));
+    expect(saved!.first.kind, ManualCoverageKind.bog);
+    expect(saved!.first.isSection, isTrue);
+    expect(saved!.first.distanceM, 1000);
+    expect(saved!.first.endDistanceM, 1800);
+    expect(find.text(AppStrings.trackMapMarkSectionAdded), findsOneWidget);
+  });
+
+  testWidgets('короткий участок не добавляется', (tester) async {
+    final cache = _FakeCache();
+    List<ManualCoverageMark>? saved;
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      onMarks: (marks) => saved = marks,
+      distanceResolver: (point) => 1000,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('track-map-add-mark')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('track-map-mark-kind-sand')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('track-map-mark-confirm')));
+    await tester.pumpAndSettle();
+
+    final mapCenter = tester.getCenter(find.byType(FlutterMap));
+    await tester.tapAt(mapCenter);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.tapAt(mapCenter + const Offset(60, 0));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+
+    expect(saved, isNull);
+    expect(find.text(AppStrings.trackMapMarkTooShort), findsOneWidget);
+  });
+
+  testWidgets('в слоях карты есть чекбоксы треков и режимы основного', (
+    tester,
+  ) async {
+    final cache = _FakeCache();
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      loader: () async => [
+        TrackMapTrack(
+          id: 'other',
+          label: 'Другая дистанция',
+          colorValue: 0xFF2196F3,
+          segments: const [
+            [LatLng(55.80, 37.70), LatLng(55.81, 37.71)],
+          ],
+          lengthM: 5000,
+        ),
+      ],
+    );
+
+    await tester.tap(find.byKey(const ValueKey('track-map-basemap')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('track-map-display-color')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('track-map-display-elevation')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('track-map-display-coverage')),
+      findsOneWidget,
+    );
+    final checkbox = find.byKey(const ValueKey('track-map-track-other'));
+    expect(checkbox, findsOneWidget);
+
+    await tester.tap(checkbox);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
+  });
+
+  testWidgets('карточка ПП показывает лимит, план и стоянку', (tester) async {
+    final cache = _FakeCache();
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      data: TrackMapData(
+        title: 'Тестовая дистанция',
+        tracks: [
+          TrackMapTrack(
+            id: 'current',
+            label: 'Тест',
+            colorValue: 0xFFFF9800,
+            segments: const [
+              [LatLng(55.75, 37.60), LatLng(55.76, 37.62)],
+            ],
+            markers: const [
+              TrackMapMarker(
+                point: LatLng(55.755, 37.61),
+                label: 'ПП 1',
+                kind: TrackMapMarkerKind.checkpoint,
+                number: 1,
+                distanceM: 12000,
+                limitMinutes: 90,
+                planMinutes: 85,
+                stopSeconds: 300,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey('track-map-marker-ПП 1-checkpoint')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Тест · ПП 1'), findsOneWidget);
+    expect(find.text(AppStrings.trackMapCheckpointDistance), findsOneWidget);
+    expect(find.text('12 км'), findsOneWidget);
+    expect(find.text(AppStrings.trackMapCheckpointLimit), findsOneWidget);
+    expect(find.text('1:30'), findsOneWidget);
+    expect(find.text(AppStrings.trackMapCheckpointPlan), findsOneWidget);
+    expect(find.text('1:25'), findsOneWidget);
+    expect(find.text(AppStrings.trackMapCheckpointStop), findsOneWidget);
+    expect(find.text('5 мин'), findsOneWidget);
   });
 
   testWidgets('карта строится с сетевым провайдером тайлов по умолчанию', (

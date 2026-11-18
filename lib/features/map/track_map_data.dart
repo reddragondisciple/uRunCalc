@@ -3,8 +3,11 @@ import 'dart:math' as math;
 import 'package:latlong2/latlong.dart';
 
 import '../../core/app_strings.dart';
+import '../gpx/gpx_parser.dart';
 import '../gpx/gpx_track.dart';
 import '../gpx/parsed_track.dart';
+import '../pace/environment_data.dart';
+import '../pace/pace_calculations.dart';
 
 /// Тип точки на карте: от него зависит цвет и иконка маркера.
 enum TrackMapMarkerKind { start, finish, checkpoint, waypoint }
@@ -15,11 +18,49 @@ class TrackMapMarker {
     required this.point,
     required this.label,
     this.kind = TrackMapMarkerKind.checkpoint,
+    this.number,
+    this.distanceM,
+    this.limitMinutes,
+    this.planMinutes,
+    this.stopSeconds,
   });
 
   final LatLng point;
   final String label;
   final TrackMapMarkerKind kind;
+
+  /// Номер ПП для кружка на второстепенных треках. `null` — старт/финиш/wpt.
+  final int? number;
+
+  /// Километраж от `Start`, м.
+  final double? distanceM;
+
+  /// Лимитное время прибытия на ПП, минуты от старта.
+  final int? limitMinutes;
+
+  /// Плановое время прибытия на ПП, минуты от старта.
+  final int? planMinutes;
+
+  /// Время стоянки на ПП, секунды.
+  final int? stopSeconds;
+}
+
+/// Вершина упрощённой линии: координата плюс то, что нужно для раскраски по
+/// высоте и покрытию.
+class TrackMapVertex {
+  const TrackMapVertex({
+    required this.point,
+    this.distanceM = 0,
+    this.elevationM,
+  });
+
+  final LatLng point;
+
+  /// Километраж от `Start`, м.
+  final double distanceM;
+
+  /// Высота, м. `null` — в GPX нет `ele`.
+  final double? elevationM;
 }
 
 /// Один трек на карте: разбитые по `trkseg` линии и маркеры.
@@ -28,12 +69,30 @@ class TrackMapTrack {
     required this.id,
     required this.label,
     required this.colorValue,
-    required List<List<LatLng>> segments,
-    List<TrackMapMarker> markers = const <TrackMapMarker>[],
-  }) : segments = List<List<LatLng>>.unmodifiable([
-         for (final segment in segments) List<LatLng>.unmodifiable(segment),
-       ]),
-       markers = List<TrackMapMarker>.unmodifiable(markers);
+    List<List<LatLng>>? segments,
+    List<List<TrackMapVertex>>? vertices,
+    List<TrackMapMarker>? markers,
+    List<SurfaceRun>? coverage,
+    double? lengthM,
+    this.isPrimary = false,
+  }) : assert(
+         segments != null || vertices != null,
+         'Нужны segments или vertices',
+       ),
+       _vertices = _freezeVertices(
+         vertices ??
+             [
+               for (final segment in segments!)
+                 [for (final point in segment) TrackMapVertex(point: point)],
+             ],
+       ),
+       markers = List<TrackMapMarker>.unmodifiable(
+         markers ?? const <TrackMapMarker>[],
+       ),
+       coverage = List<SurfaceRun>.unmodifiable(
+         coverage ?? const <SurfaceRun>[],
+       ),
+       lengthM = lengthM ?? _maxDistance(vertices);
 
   final String id;
   final String label;
@@ -41,17 +100,98 @@ class TrackMapTrack {
   /// Цвет в формате ARGB (`Color.toARGB32`).
   final int colorValue;
 
-  final List<List<LatLng>> segments;
+  final List<List<TrackMapVertex>> _vertices;
   final List<TrackMapMarker> markers;
 
-  bool get isEmpty => segments.every((segment) => segment.isEmpty);
+  /// Участки покрытия, если для трека их считали. Используются режимом
+  /// «покрытие»; ручные метки уже применены к этому списку.
+  final List<SurfaceRun> coverage;
+
+  /// Длина трека, м. По ней считаются цвета треков мероприятия.
+  final double lengthM;
+
+  /// Основной трек: рисуется толще, подписи всегда видны.
+  final bool isPrimary;
+
+  List<List<TrackMapVertex>> get vertices => _vertices;
+
+  late final List<List<LatLng>> segments = List<List<LatLng>>.unmodifiable([
+    for (final segment in _vertices)
+      List<LatLng>.unmodifiable([for (final vertex in segment) vertex.point]),
+  ]);
+
+  bool get isEmpty =>
+      _vertices.every((segment) => segment.length < 2) && markers.isEmpty;
+
+  TrackMapTrack copyWith({int? colorValue, bool? isPrimary}) {
+    return TrackMapTrack(
+      id: id,
+      label: label,
+      colorValue: colorValue ?? this.colorValue,
+      vertices: _vertices,
+      markers: markers,
+      coverage: coverage,
+      lengthM: lengthM,
+      isPrimary: isPrimary ?? this.isPrimary,
+    );
+  }
 
   /// Границы трека вместе с маркерами: авторские `wpt` могут стоять чуть в
   /// стороне от линии, но должны попасть в кадр.
   TrackMapBounds? get bounds => TrackMapBounds.tryFromPoints([
-    ...segments.expand((segment) => segment),
+    ..._vertices.expand((segment) => segment.map((v) => v.point)),
     ...markers.map((marker) => marker.point),
   ]);
+
+  /// Точка трека на километраже [distanceM]. Для участков ручных меток.
+  LatLng? pointAtDistance(double distanceM) {
+    TrackMapVertex? best;
+    var bestDelta = double.infinity;
+    for (final segment in _vertices) {
+      for (final vertex in segment) {
+        final delta = (vertex.distanceM - distanceM).abs();
+        if (delta < bestDelta) {
+          best = vertex;
+          bestDelta = delta;
+        }
+      }
+    }
+    return best?.point;
+  }
+
+  /// Кусок линии между километражами — для отрисовки участка ручной метки.
+  List<LatLng> pointsBetween(double fromM, double toM) {
+    final from = math.min(fromM, toM);
+    final to = math.max(fromM, toM);
+    final points = <LatLng>[];
+    for (final segment in _vertices) {
+      for (final vertex in segment) {
+        if (vertex.distanceM < from || vertex.distanceM > to) continue;
+        points.add(vertex.point);
+      }
+    }
+    return points;
+  }
+
+  static List<List<TrackMapVertex>> _freezeVertices(
+    List<List<TrackMapVertex>> vertices,
+  ) {
+    return List<List<TrackMapVertex>>.unmodifiable([
+      for (final segment in vertices)
+        List<TrackMapVertex>.unmodifiable(segment),
+    ]);
+  }
+
+  static double _maxDistance(List<List<TrackMapVertex>>? vertices) {
+    if (vertices == null) return 0;
+    var maxDistance = 0.0;
+    for (final segment in vertices) {
+      for (final vertex in segment) {
+        if (vertex.distanceM > maxDistance) maxDistance = vertex.distanceM;
+      }
+    }
+    return maxDistance;
+  }
 }
 
 /// Все треки, которые показывает один экран карты.
@@ -129,8 +269,9 @@ class TrackMapBounds {
 /// Собирает трек для карты: упрощает геометрию, режет её по `trkseg` и
 /// добавляет маркеры.
 ///
-/// Точки берём из `wpt` GPX. Если их нет — из колонок таблицы: старт, ПП и
-/// финиш ставятся в точку трека на соответствующем километраже.
+/// Точки берём из колонок таблицы: старт, ПП и финиш ставятся в точку трека на
+/// соответствующем километраже и получают лимит, план и стоянку. Авторские
+/// `wpt` из GPX добавляются отдельными маркерами, если не совпали с ПП.
 TrackMapTrack buildTrackMapTrack({
   required String id,
   required String label,
@@ -138,15 +279,29 @@ TrackMapTrack buildTrackMapTrack({
   required ParsedTrack parsed,
   required List<String> distanceValues,
   required List<String> notes,
+  List<String> limitTimes = const <String>[],
+  List<String> planTimes = const <String>[],
+  List<int> stopsSec = const <int>[],
+  List<SurfaceRun> coverage = const <SurfaceRun>[],
+  bool isPrimary = false,
   int maxPoints = 8000,
 }) {
-  final track = parsed.track;
   return TrackMapTrack(
     id: id,
     label: label,
     colorValue: colorValue,
-    segments: simplifyTrackSegments(track, maxPoints: maxPoints),
-    markers: buildTrackMapMarkers(parsed, distanceValues, notes),
+    vertices: simplifyTrackVertices(parsed, maxPoints: maxPoints),
+    markers: buildTrackMapMarkers(
+      parsed,
+      distanceValues,
+      notes,
+      limitTimes: limitTimes,
+      planTimes: planTimes,
+      stopsSec: stopsSec,
+    ),
+    coverage: coverage,
+    lengthM: parsed.metrics.totalDistance2d,
+    isPrimary: isPrimary,
   );
 }
 
@@ -154,6 +309,50 @@ TrackMapTrack buildTrackMapTrack({
 ///
 /// Для обзорной карты равномерное прореживание по шагу достаточно и работает
 /// за один проход: 200 тысяч точек не должны превращаться в тяжёлую полилинию.
+/// Вместе с координатой берём километраж и высоту: по ним линия красится в
+/// режимах «подъём» и «покрытие».
+List<List<TrackMapVertex>> simplifyTrackVertices(
+  ParsedTrack parsed, {
+  int maxPoints = 8000,
+}) {
+  final track = parsed.track;
+  if (track.length == 0 || maxPoints <= 0) {
+    return const <List<TrackMapVertex>>[];
+  }
+  final step = math.max(1, (track.length / maxPoints).ceil());
+  final starts = track.segmentStarts;
+  final cum = parsed.metrics.cumDist2d;
+  final segments = <List<TrackMapVertex>>[];
+
+  TrackMapVertex vertexAt(int index) {
+    final ele = track.eles[index];
+    return TrackMapVertex(
+      point: LatLng(track.lats[index], track.lons[index]),
+      distanceM: parsed.distanceFromStartM(cum[index]),
+      elevationM: ele.isFinite ? ele : null,
+    );
+  }
+
+  for (var index = 0; index < starts.length; index++) {
+    final start = starts[index];
+    final end = index + 1 < starts.length ? starts[index + 1] : track.length;
+    if (end <= start) continue;
+
+    final vertices = <TrackMapVertex>[];
+    for (var i = start; i < end; i += step) {
+      vertices.add(vertexAt(i));
+    }
+    final last = vertexAt(end - 1);
+    if (vertices.isEmpty || vertices.last.point != last.point) {
+      vertices.add(last);
+    }
+    if (vertices.isNotEmpty) segments.add(vertices);
+  }
+  return segments;
+}
+
+/// Упрощённые линии без дополнительных данных. Оставлено для тестов и для
+/// случаев, когда нужна только геометрия.
 List<List<LatLng>> simplifyTrackSegments(
   GpxTrack track, {
   int maxPoints = 8000,
@@ -179,34 +378,55 @@ List<List<LatLng>> simplifyTrackSegments(
   return segments;
 }
 
-/// Маркеры трека: `wpt` важнее таблицы, потому что это авторские точки.
+/// Маркеры трека.
+///
+/// Основа — колонки таблицы: у ПП есть лимит, план и стоянка. Если километраж
+/// в таблице не заполнен, показываем `wpt` из GPX. Авторские точки, которые не
+/// совпали с ПП, добавляются отдельными маркерами.
 List<TrackMapMarker> buildTrackMapMarkers(
   ParsedTrack parsed,
   List<String> distanceValues,
-  List<String> notes,
-) {
+  List<String> notes, {
+  List<String> limitTimes = const <String>[],
+  List<String> planTimes = const <String>[],
+  List<int> stopsSec = const <int>[],
+}) {
   final track = parsed.track;
-  if (track.waypoints.isNotEmpty) {
-    return [
-      for (final waypoint in track.waypoints)
-        if (waypoint.lat.isFinite && waypoint.lon.isFinite)
-          TrackMapMarker(
-            point: LatLng(waypoint.lat, waypoint.lon),
-            label: waypoint.name.trim().isEmpty
-                ? AppStrings.trackMapWaypoint
-                : waypoint.name.trim(),
-            kind: TrackMapMarkerKind.waypoint,
-          ),
-    ];
-  }
+  final waypoints = [
+    for (final waypoint in track.waypoints)
+      if (waypoint.lat.isFinite && waypoint.lon.isFinite)
+        (
+          point: LatLng(waypoint.lat, waypoint.lon),
+          label: waypoint.name.trim(),
+        ),
+  ];
+
   if (track.length == 0 || distanceValues.isEmpty) {
-    return const <TrackMapMarker>[];
+    return [
+      for (final waypoint in waypoints)
+        TrackMapMarker(
+          point: waypoint.point,
+          label: waypoint.label.isEmpty
+              ? AppStrings.trackMapWaypoint
+              : waypoint.label,
+          kind: TrackMapMarkerKind.waypoint,
+        ),
+    ];
   }
 
   final total = parsed.metrics.totalDistance2d;
+  final limit = PaceTableCalculator.elapsedByColumn(
+    limitTimes,
+    columns: distanceValues.length,
+  );
+  final plan = PaceTableCalculator.elapsedByColumn(
+    planTimes,
+    columns: distanceValues.length,
+  );
+
   final markers = <TrackMapMarker>[];
   for (var index = 0; index < distanceValues.length; index++) {
-    final km = _parseKm(distanceValues[index]);
+    final km = parseDistanceKm(distanceValues[index]);
     if (km == null || km < 0) continue;
 
     // Километраж таблицы отсчитывается от точки `Start`, а cumDist2d — от
@@ -218,10 +438,13 @@ List<TrackMapMarker> buildTrackMapMarkers(
     final isStart = index == 0;
     final isFinish = index == distanceValues.length - 1;
     final note = index < notes.length ? notes[index].trim() : '';
+    final waypoint = _nearestWaypoint(waypoints, point);
     final label = isStart
         ? AppStrings.paceTrackStartLabel
         : isFinish
         ? AppStrings.paceTrackFinishLabel
+        : waypoint != null && waypoint.isNotEmpty
+        ? waypoint
         : (note.isEmpty ? AppStrings.trackMapCheckpoint(index) : note);
 
     markers.add(
@@ -233,13 +456,64 @@ List<TrackMapMarker> buildTrackMapMarkers(
             : isFinish
             ? TrackMapMarkerKind.finish
             : TrackMapMarkerKind.checkpoint,
+        number: isStart || isFinish ? null : index,
+        distanceM: km * 1000,
+        limitMinutes: limit[index],
+        planMinutes: plan[index],
+        stopSeconds: index < stopsSec.length ? stopsSec[index] : null,
+      ),
+    );
+  }
+
+  // Авторские точки, которые не совпали с ПП, показываем отдельными маркерами.
+  for (final waypoint in waypoints) {
+    final matched = markers.any(
+      (marker) =>
+          haversineMeters(
+            marker.point.latitude,
+            marker.point.longitude,
+            waypoint.point.latitude,
+            waypoint.point.longitude,
+          ) <
+          200,
+    );
+    if (matched) continue;
+    markers.add(
+      TrackMapMarker(
+        point: waypoint.point,
+        label: waypoint.label.isEmpty
+            ? AppStrings.trackMapWaypoint
+            : waypoint.label,
+        kind: TrackMapMarkerKind.waypoint,
       ),
     );
   }
   return markers;
 }
 
-double? _parseKm(String value) {
+String? _nearestWaypoint(
+  List<({LatLng point, String label})> waypoints,
+  LatLng point,
+) {
+  ({LatLng point, String label})? best;
+  var bestMeters = 200.0;
+  for (final waypoint in waypoints) {
+    final meters = haversineMeters(
+      point.latitude,
+      point.longitude,
+      waypoint.point.latitude,
+      waypoint.point.longitude,
+    );
+    if (meters < bestMeters) {
+      best = waypoint;
+      bestMeters = meters;
+    }
+  }
+  return best?.label;
+}
+
+/// Километраж таблицы: `«12,5»` или `«12.5»`.
+double? parseDistanceKm(String value) {
   final normalized = value.trim().replaceAll(',', '.');
   if (normalized.isEmpty) return null;
   final parsed = double.tryParse(normalized);

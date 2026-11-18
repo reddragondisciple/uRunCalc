@@ -222,6 +222,8 @@ class FactorProfile {
         SurfaceType.mud: 1.45,
         SurfaceType.snowPacked: 1.35,
         SurfaceType.snowDeep: 1.90,
+        SurfaceType.rock: 1.28,
+        SurfaceType.ice: 1.55,
         SurfaceType.unknown: 1.10,
       },
       wetness: const {

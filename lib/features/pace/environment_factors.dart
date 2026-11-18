@@ -126,6 +126,9 @@ ShoeSurfaceClass shoeSurfaceClass({
       return ShoeSurfaceClass.snowPacked;
     case SurfaceType.snowDeep:
       return ShoeSurfaceClass.snowDeep;
+    case SurfaceType.rock:
+    case SurfaceType.ice:
+      return ShoeSurfaceClass.wetDirt;
     case SurfaceType.dirt:
     case SurfaceType.ground:
     case SurfaceType.compacted:

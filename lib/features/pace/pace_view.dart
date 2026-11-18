@@ -27,6 +27,7 @@ import '../gpx/track_parse.dart';
 import '../gpx/track_parse_async.dart';
 import '../gpx/track_store.dart';
 import '../map/manual_coverage_mark.dart';
+import '../map/manual_coverage_overlay.dart';
 import '../map/track_map_data.dart';
 import '../map/track_map_screen.dart';
 import 'elevation_cell_text.dart';
@@ -383,6 +384,7 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   List<PlanSegment>? _cachedPlanSegments;
   ParsedTrack? _cachedPlanTrack;
   EnvironmentData? _cachedPlanEnvironment;
+  List<ManualCoverageMark>? _cachedPlanMarks;
   List<String> _cachedPlanDistances = const [];
   int _cachedPlanColumns = -1;
 

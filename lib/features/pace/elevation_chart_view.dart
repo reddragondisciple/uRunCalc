@@ -54,6 +54,8 @@ String surfaceTypeLabel(SurfaceType type) => switch (type) {
   SurfaceType.mud => 'Грязь',
   SurfaceType.snowPacked => 'Укатанный снег',
   SurfaceType.snowDeep => 'Глубокий снег',
+  SurfaceType.rock => 'Курумник',
+  SurfaceType.ice => 'Лёд',
   SurfaceType.unknown => 'Неизвестно',
 };
 
@@ -90,14 +92,16 @@ List<SurfaceShare> surfaceShares(
   EnvironmentData? environment, {
   double? fromKm,
   double? toKm,
+  List<SurfaceRun>? runs,
 }) {
-  if (environment == null || environment.surface.isEmpty) return const [];
+  final source = runs ?? environment?.surface;
+  if (source == null || source.isEmpty) return const [];
   final fromM = (fromKm ?? double.negativeInfinity) * 1000;
   final toM = (toKm ?? double.infinity) * 1000;
   final lengths = <SurfaceType, double>{};
   final weightedFactors = <SurfaceType, double>{};
   var total = 0.0;
-  for (final run in environment.surface) {
+  for (final run in source) {
     final start = math.max(run.startM, fromM);
     final end = math.min(run.endM, toM);
     final length = end - start;
@@ -197,6 +201,8 @@ Color surfaceOverlayColor(SurfaceType type) => switch (type) {
   SurfaceType.mud => const Color(0xFF4E342E),
   SurfaceType.snowPacked => const Color(0xFFB3E5FC),
   SurfaceType.snowDeep => const Color(0xFFE1F5FE),
+  SurfaceType.rock => const Color(0xFF9E9E9E),
+  SurfaceType.ice => const Color(0xFF80DEEA),
   SurfaceType.unknown => const Color(0xFF8D6E63),
 };
 
@@ -231,6 +237,7 @@ class ElevationProfilePainter extends CustomPainter {
     required this.markers,
     this.touchKm,
     this.environment,
+    this.surfaceRuns,
     this.manualMarks = const <ManualCoverageMark>[],
   });
 
@@ -242,6 +249,9 @@ class ElevationProfilePainter extends CustomPainter {
 
   /// Покрытие, мокрость, болота, броды и погода. `null` — слой не рисуется.
   final EnvironmentData? environment;
+
+  /// Участки покрытия с ручными метками. `null` — берём из [environment].
+  final List<SurfaceRun>? surfaceRuns;
 
   /// Ручные метки покрытия. Рисуются пунктиром цветом типа.
   final List<ManualCoverageMark> manualMarks;
@@ -352,8 +362,8 @@ class ElevationProfilePainter extends CustomPainter {
     Size size,
     double Function(double) xOf,
   ) {
-    final env = environment;
-    if (env == null || env.surface.isEmpty) return;
+    final runs = surfaceRuns ?? environment?.surface;
+    if (runs == null || runs.isEmpty) return;
 
     final bottom = size.height;
     const bogTop = 13.0;
@@ -361,7 +371,7 @@ class ElevationProfilePainter extends CustomPainter {
     const wetnessY = 5.0;
     const surfaceY = 1.5;
 
-    for (final run in env.surface) {
+    for (final run in runs) {
       final startKm = run.startM / 1000;
       final endKm = run.endM / 1000;
       if (endKm < fromKm || startKm > toKm) continue;
@@ -427,14 +437,32 @@ class ElevationProfilePainter extends CustomPainter {
       final km = distanceM / 1000;
       if (km < fromKm || km > toKm) continue;
       final paint = Paint()
-        ..color = switch (mark.kind) {
-          ManualCoverageKind.ford => const Color(0xFF40C4FF),
-          ManualCoverageKind.bog => const Color(0xFF8D6E63),
-          ManualCoverageKind.sand => const Color(0xFFFFB74D),
-          ManualCoverageKind.other => Colors.grey,
-        }
+        ..color = mark.kind.color
         ..strokeWidth = 2.4;
       final x = xOf(km);
+      final endM = mark.toDistanceM;
+      if (endM != null) {
+        // Участок: полупрозрачная полоса и пунктирные границы.
+        final endKm = endM / 1000;
+        if (endKm < fromKm || km > toKm) continue;
+        final left = xOf(math.max(km, fromKm));
+        final right = xOf(math.min(endKm, toKm));
+        canvas.drawRect(
+          Rect.fromLTRB(left, 0, right, size.height),
+          Paint()..color = mark.kind.color.withValues(alpha: 0.16),
+        );
+        for (final edge in [left, right]) {
+          _drawDashedLine(
+            canvas,
+            Offset(edge, 0),
+            Offset(edge, size.height),
+            paint,
+            dash: 6,
+            gap: 3,
+          );
+        }
+        continue;
+      }
       _drawDashedLine(
         canvas,
         Offset(x, 0),
@@ -556,6 +584,7 @@ class ElevationChartData {
     required this.totalDescentM,
     required this.boundariesKm,
     this.environment,
+    this.surfaceRuns,
     this.manualMarks = const <ManualCoverageMark>[],
     this.flatPaceSecPerKm = 360,
     this.onMap,
@@ -572,6 +601,9 @@ class ElevationChartData {
 
   /// Покрытие, мокрость, болота, броды и погода. `null` — слои не рисуются.
   final EnvironmentData? environment;
+
+  /// Участки покрытия с ручными метками. `null` — берём из [environment].
+  final List<SurfaceRun>? surfaceRuns;
 
   /// Ручные метки покрытия: пунктир в профиле.
   final List<ManualCoverageMark> manualMarks;
@@ -765,6 +797,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
       data.environment,
       fromKm: _fromKm,
       toKm: _toKm,
+      runs: data.surfaceRuns,
     );
     final weather = weatherContribution(
       data.environment,
@@ -931,6 +964,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                             markers: data.markers,
                             touchKm: _touchKm,
                             environment: data.environment,
+                            surfaceRuns: data.surfaceRuns,
                             manualMarks: data.manualMarks,
                           ),
                         ),

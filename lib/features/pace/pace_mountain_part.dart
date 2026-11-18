@@ -320,6 +320,7 @@ extension _PaceMountainPart on _PaceViewState {
     _cachedPlanSegments = null;
     _cachedPlanTrack = null;
     _cachedPlanEnvironment = null;
+    _cachedPlanMarks = null;
     _cachedPlanColumns = -1;
     _cachedProfile = null;
     _cachedProfileTrack = null;
@@ -571,18 +572,8 @@ extension _PaceMountainPart on _PaceViewState {
     final files = _trackFiles;
     if (files == null) return const <TrackMapTrack>[];
 
-    const palette = [
-      Color(0xFF4CAF50),
-      Color(0xFFFFB74D),
-      Color(0xFF64B5F6),
-      Color(0xFFBA68C8),
-      Color(0xFF4DD0E1),
-      Color(0xFFE57373),
-    ];
-
     final event = _controller.eventNamed(_controller.selectedEvent);
     final tracks = <TrackMapTrack>[];
-    var colorIndex = 0;
 
     for (final distance in event.distances) {
       final isCurrent = distance.name == _controller.selectedDistance;
@@ -627,10 +618,21 @@ extension _PaceMountainPart on _PaceViewState {
             label:
                 '${distance.name} · '
                 '${slot == 'backup' ? AppStrings.paceTrackBackup : AppStrings.paceTrackPrimary}',
-            colorValue: palette[colorIndex++ % palette.length].toARGB32(),
+            // Цвет назначит карта по длине трека среди всех треков мероприятия.
+            colorValue: AppColors.result.toARGB32(),
             parsed: parsed,
             distanceValues: distanceValues,
             notes: notes,
+            limitTimes: isCurrent
+                ? _tableTimes
+                : (table?.times ?? const <String>[]),
+            planTimes: isCurrent
+                ? _planTimes
+                : (table?.planTimes ?? const <String>[]),
+            stopsSec: isCurrent
+                ? _stopsSec
+                : (table?.mountain.stopsSec ?? const <int>[]),
+            isPrimary: false,
           ),
         );
       }
@@ -638,12 +640,10 @@ extension _PaceMountainPart on _PaceViewState {
     return tracks;
   }
 
-  /// Километраж от `Start` для произвольной точки карты: ближайшая точка
-  /// трека плюс подводка. `null` — трек пуст, метка останется без километража.
-  double Function(LatLng point)? _mapDistanceResolver(ParsedTrack parsed) {
+  /// Индекс ближайшей точки трека. Общий поиск для километража и привязки.
+  int Function(LatLng point)? _mapNearestIndex(ParsedTrack parsed) {
     final track = parsed.track;
     if (track.length == 0) return null;
-    final cum = parsed.metrics.cumDist2d;
     return (point) {
       var bestIndex = 0;
       var bestDistance = double.infinity;
@@ -659,8 +659,40 @@ extension _PaceMountainPart on _PaceViewState {
           bestIndex = i;
         }
       }
-      return parsed.distanceFromStartM(cum[bestIndex]);
+      return bestIndex;
     };
+  }
+
+  /// Километраж от `Start` для произвольной точки карты: ближайшая точка
+  /// трека плюс подводка. `null` — трек пуст, метка останется без километража.
+  double Function(LatLng point)? _mapDistanceResolver(ParsedTrack parsed) {
+    final nearest = _mapNearestIndex(parsed);
+    if (nearest == null) return null;
+    final cum = parsed.metrics.cumDist2d;
+    return (point) => parsed.distanceFromStartM(cum[nearest(point)]);
+  }
+
+  /// Ближайшая точка трека: касание по карте притягивается к линии.
+  LatLng Function(LatLng point)? _mapSnapResolver(ParsedTrack parsed) {
+    final nearest = _mapNearestIndex(parsed);
+    if (nearest == null) return null;
+    final track = parsed.track;
+    return (point) {
+      final index = nearest(point);
+      return LatLng(track.lats[index], track.lons[index]);
+    };
+  }
+
+  /// Участки покрытия с ручными метками: одна точка правды для карты, профиля
+  /// и коэффициентов плана.
+  List<SurfaceRun> _coverageRunsWithMarks() {
+    final environment = _environmentData;
+    if (environment == null) return const <SurfaceRun>[];
+    return applyManualCoverageOverrides(
+      environment.surface,
+      _manualMarks,
+      profile: _factorProfile,
+    );
   }
 
   /// Открывает полноэкранную карту по активному треку.
@@ -734,6 +766,11 @@ extension _PaceMountainPart on _PaceViewState {
           parsed: parsed,
           distanceValues: _tableDistances,
           notes: _notes,
+          limitTimes: _tableTimes,
+          planTimes: _planTimes,
+          stopsSec: _stopsSec,
+          coverage: _coverageRunsWithMarks(),
+          isPrimary: true,
         ),
       ],
     );
@@ -747,6 +784,7 @@ extension _PaceMountainPart on _PaceViewState {
         _update(() => _manualMarks = List<ManualCoverageMark>.of(marks));
       },
       distanceResolver: _mapDistanceResolver(parsed),
+      snapResolver: _mapSnapResolver(parsed),
     );
   }
 
@@ -783,6 +821,7 @@ extension _PaceMountainPart on _PaceViewState {
       totalDescentM: elevation?.totalDescentM ?? 0,
       boundariesKm: [for (final km in kms) ?km],
       environment: _environmentData,
+      surfaceRuns: _coverageRunsWithMarks(),
       manualMarks: _manualMarks,
       onMap: _mapTrackSlot == null ? null : _openTrackMap,
     );

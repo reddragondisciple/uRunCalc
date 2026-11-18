@@ -71,7 +71,7 @@ void main() {
     expect(markers[2].point.longitude, closeTo(0.009, 1e-6));
   });
 
-  test('wpt важнее таблицы', () {
+  test('wpt добавляется к отметкам таблицы', () {
     final track = _track(
       lats: const [0, 0, 0],
       lons: const [0, 0.0045, 0.009],
@@ -85,10 +85,15 @@ void main() {
       const ['', ''],
     );
 
-    expect(markers.length, 1);
-    expect(markers.single.kind, TrackMapMarkerKind.waypoint);
-    expect(markers.single.label, 'Болото');
-    expect(markers.single.point, const LatLng(10, 20));
+    // Отметки таблицы остаются: у ПП есть лимит, план и стоянка. Авторский
+    // wpt идёт отдельным маркером, потому что он далеко от трека.
+    expect(markers.length, 3);
+    expect(markers[0].kind, TrackMapMarkerKind.start);
+    expect(markers[1].kind, TrackMapMarkerKind.finish);
+    final waypoint = markers.last;
+    expect(waypoint.kind, TrackMapMarkerKind.waypoint);
+    expect(waypoint.label, 'Болото');
+    expect(waypoint.point, const LatLng(10, 20));
   });
 
   test('маркеры учитывают подводку старта', () {

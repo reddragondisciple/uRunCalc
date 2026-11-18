@@ -9,16 +9,18 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/app_strings.dart';
 import '../../theme/app_colors.dart';
+import 'main_track_style.dart';
 import 'manual_coverage_mark.dart';
 import 'map_basemap.dart';
 import 'map_tile_cache.dart';
+import 'track_color_scale.dart';
 import 'track_map_data.dart';
 
 /// Полноэкранная карта трека.
 ///
-/// Слой подложки переключается без пересоздания экрана, кнопка сохранения
-/// защищает уже загруженные тайлы текущего района, а переключатель «все треки»
-/// подгружает остальные дистанции мероприятия по требованию.
+/// Слой подложки, набор треков и вид основного трека переключаются в шторке
+/// «Слои карты», кнопка сохранения защищает уже загруженные тайлы текущего
+/// района. Ручные метки ставятся с выбором типа и меняют покрытие участка.
 class TrackMapScreen extends StatefulWidget {
   const TrackMapScreen({
     super.key,
@@ -31,11 +33,12 @@ class TrackMapScreen extends StatefulWidget {
     this.manualMarks = const <ManualCoverageMark>[],
     this.onManualMarksChanged,
     this.distanceResolver,
+    this.snapResolver,
   });
 
   final TrackMapData data;
 
-  /// Догружает остальные треки мероприятия. `null` — переключателя нет.
+  /// Догружает треки остальных дистанций мероприятия. `null` — других нет.
   final Future<List<TrackMapTrack>> Function()? allTracksLoader;
 
   /// Начальная подложка. `null` — читаем сохранённую настройку.
@@ -59,6 +62,9 @@ class TrackMapScreen extends StatefulWidget {
 
   /// Километраж от `Start` для точки карты. `null` — расстояние не считается.
   final double Function(LatLng point)? distanceResolver;
+
+  /// Ближайшая точка трека: касание по карте притягивается к линии.
+  final LatLng Function(LatLng point)? snapResolver;
 
   @override
   State<TrackMapScreen> createState() => _TrackMapScreenState();
@@ -88,13 +94,22 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   TileProvider? _tileProvider;
   bool _ready = false;
 
-  bool _showAllTracks = false;
-  bool _allTracksLoaded = false;
-  bool _loadingAllTracks = false;
-  List<TrackMapTrack> _allTracks = const <TrackMapTrack>[];
+  /// Треки остальных дистанций и слотов мероприятия.
+  List<TrackMapTrack> _secondary = const <TrackMapTrack>[];
+  final Set<String> _selectedTrackIds = <String>{};
+  bool _loadingTracks = false;
+  bool _tracksRequested = false;
+  int? _primaryColorValue;
+
+  MainTrackDisplay _display = MainTrackDisplay.color;
 
   List<ManualCoverageMark> _manualMarks = const <ManualCoverageMark>[];
-  bool _addingMark = false;
+
+  /// Выбранный тип метки и подсказка: ждём точку или конец участка.
+  ManualCoverageKind? _pendingKind;
+  String _pendingComment = '';
+  LatLng? _sectionStart;
+  double? _sectionStartM;
 
   @override
   void initState() {
@@ -134,6 +149,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       _ready = true;
     });
     if (cache != null) unawaited(cache.prune());
+    unawaited(_loadOtherTracks());
   }
 
   TileProvider _buildTileProvider(MapBasemap basemap) {
@@ -182,9 +198,68 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     unawaited(_basemapStore.save(basemap));
   }
 
+  /// Догружает треки мероприятия в фоне: по их длине считаются цвета, а в
+  /// «Слоях карты» появляются чекбоксы.
+  Future<void> _loadOtherTracks() async {
+    final loader = widget.allTracksLoader;
+    if (loader == null || _tracksRequested) return;
+    _tracksRequested = true;
+    if (!mounted) return;
+    setState(() => _loadingTracks = true);
+    try {
+      final tracks = await loader();
+      if (!mounted) return;
+      final colored = _applyLengthColors(tracks);
+      setState(() {
+        _secondary = colored;
+        _loadingTracks = false;
+      });
+    } catch (error) {
+      debugPrint('uRunCalc: не удалось загрузить треки мероприятия: $error');
+      if (!mounted) return;
+      setState(() => _loadingTracks = false);
+      _showMessage(AppStrings.trackMapLoadError);
+    }
+  }
+
+  /// Красит треки по длине: основной — самый длинный или по своему месту.
+  List<TrackMapTrack> _applyLengthColors(List<TrackMapTrack> others) {
+    final primary = _primaryTrack;
+    if (primary == null) return others;
+    final lengths = <double>[
+      primary.lengthM,
+      for (final track in others) track.lengthM,
+    ];
+    final colors = trackColorsByLength(lengths);
+    _primaryColorValue = colors.isEmpty ? null : colors.first;
+    return [
+      for (var index = 0; index < others.length; index++)
+        others[index].copyWith(
+          colorValue: colors.length > index + 1
+              ? colors[index + 1]
+              : others[index].colorValue,
+        ),
+    ];
+  }
+
+  TrackMapTrack? get _primaryTrack {
+    for (final track in widget.data.tracks) {
+      if (!track.isEmpty) return track;
+    }
+    return widget.data.tracks.isEmpty ? null : widget.data.tracks.first;
+  }
+
+  TrackMapTrack? get _primaryWithColor {
+    final primary = _primaryTrack;
+    if (primary == null) return null;
+    final color = _primaryColorValue;
+    return color == null ? primary : primary.copyWith(colorValue: color);
+  }
+
   List<TrackMapTrack> get _visibleTracks => [
-    ...widget.data.tracks,
-    if (_showAllTracks) ..._allTracks,
+    ?_primaryWithColor,
+    for (final track in _secondary)
+      if (_selectedTrackIds.contains(track.id)) track,
   ];
 
   TrackMapBounds? get _visibleBounds {
@@ -193,6 +268,15 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       final trackBounds = track.bounds;
       if (trackBounds == null) continue;
       bounds = bounds == null ? trackBounds : bounds.union(trackBounds);
+    }
+    for (final mark in _manualMarks) {
+      if (!mark.isValid) continue;
+      final markBounds = TrackMapBounds.tryFromPoints([
+        LatLng(mark.lat, mark.lon),
+        if (mark.isSection) LatLng(mark.endLat!, mark.endLon!),
+      ]);
+      if (markBounds == null) continue;
+      bounds = bounds == null ? markBounds : bounds.union(markBounds);
     }
     return bounds;
   }
@@ -224,42 +308,6 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         ),
       );
     });
-  }
-
-  Future<void> _toggleAllTracks(bool value) async {
-    if (!value) {
-      setState(() => _showAllTracks = false);
-      _fitVisibleTracks();
-      return;
-    }
-    setState(() => _showAllTracks = true);
-
-    final loader = widget.allTracksLoader;
-    if (loader == null) return;
-    if (_allTracksLoaded) {
-      _fitVisibleTracks();
-      return;
-    }
-
-    setState(() => _loadingAllTracks = true);
-    try {
-      final tracks = await loader();
-      if (!mounted) return;
-      setState(() {
-        _allTracks = tracks;
-        _allTracksLoaded = true;
-      });
-      if (tracks.isEmpty) {
-        _showMessage(AppStrings.trackMapAllEmpty);
-      } else {
-        _fitVisibleTracks();
-      }
-    } catch (error) {
-      debugPrint('uRunCalc: не удалось загрузить треки мероприятия: $error');
-      if (mounted) _showMessage(AppStrings.trackMapLoadError);
-    } finally {
-      if (mounted) setState(() => _loadingAllTracks = false);
-    }
   }
 
   Future<void> _saveRegion() async {
@@ -353,28 +401,102 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     );
   }
 
-  Future<void> _addMarkAt(LatLng point) async {
+  // Ручные метки.
+
+  Future<void> _startMarkPlacement() async {
     if (widget.onManualMarksChanged == null) return;
     final result = await _showMarkDialog(
-      title: AppStrings.trackMapAddMark,
+      title: AppStrings.trackMapMarkTypeTitle,
       initialKind: ManualCoverageKind.ford,
     );
     if (result == null || !mounted) return;
+    setState(() {
+      _pendingKind = result.kind;
+      _pendingComment = result.comment;
+      _sectionStart = null;
+      _sectionStartM = null;
+    });
+  }
 
+  void _cancelPlacement() {
+    setState(() {
+      _pendingKind = null;
+      _pendingComment = '';
+      _sectionStart = null;
+      _sectionStartM = null;
+    });
+  }
+
+  void _handleMapTap(LatLng point) {
+    final kind = _pendingKind;
+    if (kind == null) return;
+    final snapped = widget.snapResolver?.call(point) ?? point;
+    final distance = widget.distanceResolver?.call(snapped);
+
+    if (!kind.isSection) {
+      final mark = ManualCoverageMark(
+        lat: snapped.latitude,
+        lon: snapped.longitude,
+        kind: kind,
+        comment: _pendingComment,
+        distanceM: distance,
+        createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      setState(() {
+        _manualMarks = [..._manualMarks, mark];
+        _pendingKind = null;
+        _pendingComment = '';
+      });
+      _notifyMarksChanged();
+      _showMessage(AppStrings.trackMapMarkAdded);
+      return;
+    }
+
+    if (_sectionStart == null) {
+      setState(() {
+        _sectionStart = snapped;
+        _sectionStartM = distance;
+      });
+      return;
+    }
+
+    final startM = _sectionStartM;
+    final endM = distance;
+    if (startM == null || endM == null) {
+      // Без километража участок не построить: трек не загружен.
+      _showMessage(AppStrings.trackMapMarkOffTrack);
+      return;
+    }
+    if ((endM - startM).abs() < 20) {
+      _showMessage(AppStrings.trackMapMarkTooShort);
+      return;
+    }
+
+    final start = _sectionStart!;
+    final startDistance = math.min(startM, endM);
+    final endDistance = math.max(startM, endM);
+    final startPoint = startM <= endM ? start : snapped;
+    final endPoint = startM <= endM ? snapped : start;
     final mark = ManualCoverageMark(
-      lat: point.latitude,
-      lon: point.longitude,
-      kind: result.kind,
-      comment: result.comment,
-      distanceM: widget.distanceResolver?.call(point),
+      lat: startPoint.latitude,
+      lon: startPoint.longitude,
+      distanceM: startDistance,
+      endLat: endPoint.latitude,
+      endLon: endPoint.longitude,
+      endDistanceM: endDistance,
+      kind: kind,
+      comment: _pendingComment,
       createdAtMs: DateTime.now().millisecondsSinceEpoch,
     );
     setState(() {
       _manualMarks = [..._manualMarks, mark];
-      _addingMark = false;
+      _pendingKind = null;
+      _pendingComment = '';
+      _sectionStart = null;
+      _sectionStartM = null;
     });
     _notifyMarksChanged();
-    _showMessage(AppStrings.trackMapMarkAdded);
+    _showMessage(AppStrings.trackMapMarkSectionAdded);
   }
 
   Future<void> _editMarkAt(int index) async {
@@ -436,6 +558,9 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
                           color: _markKindColor(option),
                         ),
                         title: Text(_markKindLabel(option)),
+                        subtitle: option.isSection
+                            ? const Text(AppStrings.trackMapMarkEndHint)
+                            : null,
                         trailing: kind == option
                             ? const Icon(Icons.check, color: AppColors.accent)
                             : null,
@@ -486,25 +611,131 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     );
   }
 
-  String _markKindLabel(ManualCoverageKind kind) => switch (kind) {
-    ManualCoverageKind.ford => AppStrings.trackMapMarkFord,
-    ManualCoverageKind.bog => AppStrings.trackMapMarkBog,
-    ManualCoverageKind.sand => AppStrings.trackMapMarkSand,
-    ManualCoverageKind.other => AppStrings.trackMapMarkOther,
-  };
+  String _markKindLabel(ManualCoverageKind kind) => kind.label;
 
-  IconData _markKindIcon(ManualCoverageKind kind) => switch (kind) {
-    ManualCoverageKind.ford => Icons.waves,
-    ManualCoverageKind.bog => Icons.grass,
-    ManualCoverageKind.sand => Icons.landscape_outlined,
-    ManualCoverageKind.other => Icons.place_outlined,
-  };
+  IconData _markKindIcon(ManualCoverageKind kind) => kind.icon;
 
-  Color _markKindColor(ManualCoverageKind kind) => switch (kind) {
-    ManualCoverageKind.ford => const Color(0xFF40C4FF),
-    ManualCoverageKind.bog => const Color(0xFF8D6E63),
-    ManualCoverageKind.sand => const Color(0xFFFFB74D),
-    ManualCoverageKind.other => Colors.grey,
+  Color _markKindColor(ManualCoverageKind kind) => kind.color;
+
+  // Слои карты.
+
+  Future<void> _showLayersSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            void refresh(VoidCallback action) {
+              setSheetState(action);
+              if (mounted) setState(action);
+            }
+
+            return SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      AppStrings.trackMapLayers,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    const _SectionLabel(AppStrings.trackMapBasemap),
+                    for (final basemap in MapBasemap.values)
+                      RadioListTile<MapBasemap>(
+                        key: ValueKey('track-map-basemap-${basemap.id}'),
+                        value: basemap,
+                        // ignore: deprecated_member_use
+                        groupValue: _basemap,
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(basemap.label),
+                        // ignore: deprecated_member_use
+                        onChanged: (value) {
+                          if (value == null) return;
+                          refresh(() => _setBasemap(value));
+                        },
+                      ),
+                    const Divider(),
+                    const _SectionLabel(AppStrings.trackMapLayersTracks),
+                    if (_loadingTracks)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            SizedBox(width: 12),
+                            Expanded(
+                              child: Text(AppStrings.trackMapLayersLoading),
+                            ),
+                          ],
+                        ),
+                      )
+                    else if (_secondary.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Text(AppStrings.trackMapLayersNoTracks),
+                      )
+                    else
+                      for (final track in _secondary)
+                        CheckboxListTile(
+                          key: ValueKey('track-map-track-${track.id}'),
+                          value: _selectedTrackIds.contains(track.id),
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          secondary: _TrackColorDot(
+                            color: Color(track.colorValue),
+                          ),
+                          title: Text(track.label),
+                          onChanged: (value) {
+                            refresh(() {
+                              if (value ?? false) {
+                                _selectedTrackIds.add(track.id);
+                              } else {
+                                _selectedTrackIds.remove(track.id);
+                              }
+                            });
+                            if (value ?? false) _fitVisibleTracks();
+                          },
+                        ),
+                    const Divider(),
+                    const _SectionLabel(AppStrings.trackMapLayersMainTrack),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final mode in MainTrackDisplay.values)
+                          ChoiceChip(
+                            key: ValueKey('track-map-display-${mode.name}'),
+                            label: Text(_displayLabel(mode)),
+                            selected: _display == mode,
+                            onSelected: (_) => refresh(() => _display = mode),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  String _displayLabel(MainTrackDisplay mode) => switch (mode) {
+    MainTrackDisplay.color => AppStrings.trackMapDisplayColor,
+    MainTrackDisplay.elevation => AppStrings.trackMapDisplayElevation,
+    MainTrackDisplay.coverage => AppStrings.trackMapDisplayCoverage,
   };
 
   @override
@@ -514,29 +745,39 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     }
 
     final bounds = _visibleBounds;
+    final padding = MediaQuery.paddingOf(context);
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
     return Scaffold(
       body: Stack(
         children: [
           Positioned.fill(child: _buildMap(bounds)),
           Positioned(
-            top: MediaQuery.paddingOf(context).top + 8,
-            left: 8,
-            right: 8,
+            top: padding.top + 8,
+            left: padding.left + 8,
+            right: padding.right + 8,
             child: _buildTopBar(),
           ),
-          if (_addingMark)
+          if (_pendingKind != null)
             Positioned(
-              top: MediaQuery.paddingOf(context).top + 72,
-              left: 12,
-              right: 12,
+              top: padding.top + 72,
+              left: padding.left + 12,
+              right: padding.right + 12,
               child: _buildAddMarkHint(),
             ),
-          if (widget.allTracksLoader != null)
+          if (landscape)
+            // В горизонтальном режиме подсказка и легенда не должны налезать
+            // на кнопки: держим их в узкой колонке справа.
             Positioned(
-              left: 12,
-              right: 12,
-              bottom: MediaQuery.paddingOf(context).bottom + 12,
-              child: _buildAllTracksCard(),
+              right: padding.right + 12,
+              bottom: padding.bottom + 12,
+              child: _buildProjectionLegend(),
+            )
+          else
+            Positioned(
+              left: padding.left + 12,
+              bottom: padding.bottom + 12,
+              child: _buildProjectionLegend(),
             ),
         ],
       ),
@@ -544,6 +785,12 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   }
 
   Widget _buildMap(TrackMapBounds? bounds) {
+    final primary = _primaryWithColor;
+    final secondary = [
+      for (final track in _secondary)
+        if (_selectedTrackIds.contains(track.id)) track,
+    ];
+
     return FlutterMap(
       mapController: _mapController,
       options: MapOptions(
@@ -562,9 +809,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         interactionOptions: const InteractionOptions(
           flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
         ),
-        onTap: (_, point) {
-          if (_addingMark) unawaited(_addMarkAt(point));
-        },
+        onTap: (_, point) => _handleMapTap(point),
       ),
       children: [
         if (_basemap.hasTiles && _tileProvider != null)
@@ -576,29 +821,11 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
             userAgentPackageName: 'com.reddragondisciple.uruncalc',
             tileProvider: _tileProvider,
           ),
-        PolylineLayer(
-          simplificationTolerance: 0.4,
-          polylines: [
-            for (final track in _visibleTracks)
-              for (final segment in track.segments)
-                if (segment.length >= 2)
-                  Polyline(
-                    points: segment,
-                    strokeWidth: 4,
-                    color: Color(track.colorValue),
-                    borderStrokeWidth: 1.2,
-                    borderColor: Colors.black54,
-                  ),
-          ],
-        ),
+        PolylineLayer(polylines: _buildPolylines(primary, secondary)),
         MarkerLayer(markers: _buildMarkers()),
         if (_basemap.hasTiles)
-          // Карточка «все треки» занимает низ экрана: приподнимаем подпись
-          // источника, чтобы она не оказалась под ней.
           Padding(
-            padding: EdgeInsets.only(
-              bottom: widget.allTracksLoader == null ? 0 : 92,
-            ),
+            padding: const EdgeInsets.only(bottom: 4),
             child: RichAttributionWidget(
               showFlutterMapAttribution: false,
               attributions: [TextSourceAttribution(_basemap.attribution)],
@@ -608,38 +835,173 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     );
   }
 
+  List<Polyline> _buildPolylines(
+    TrackMapTrack? primary,
+    List<TrackMapTrack> secondary,
+  ) {
+    final polylines = <Polyline>[
+      // Второстепенные треки — тоньше, полупрозрачнее и всегда под основным.
+      for (final track in secondary)
+        ...buildTrackPolylines(
+          track,
+          display: MainTrackDisplay.color,
+          strokeWidth: secondaryTrackWidth,
+          color: Color(
+            track.colorValue,
+          ).withValues(alpha: secondaryTrackOpacity),
+        ),
+      if (primary != null)
+        ...buildOverlapHalos(primary: primary, secondary: secondary),
+      if (primary != null)
+        ...buildTrackPolylines(
+          primary,
+          display: _display,
+          strokeWidth: primaryTrackWidth,
+        ),
+      ..._manualSectionPolylines(primary),
+    ];
+    return polylines;
+  }
+
+  /// Участки ручных меток — поверх трека, цветом типа покрытия.
+  List<Polyline> _manualSectionPolylines(TrackMapTrack? primary) {
+    if (primary == null) return const [];
+    final result = <Polyline>[];
+    for (final mark in _manualMarks) {
+      if (!mark.isSection || !mark.isValid) continue;
+      final from = mark.fromDistanceM;
+      final to = mark.toDistanceM;
+      if (from == null || to == null) continue;
+      final points = primary.pointsBetween(from, to);
+      if (points.length < 2) continue;
+      result.add(
+        Polyline(
+          points: points,
+          strokeWidth: primaryTrackWidth + 3,
+          color: _markKindColor(mark.kind).withValues(alpha: 0.55),
+        ),
+      );
+    }
+    return result;
+  }
+
   List<Marker> _buildMarkers() {
     final markers = <Marker>[];
-    for (final track in _visibleTracks) {
+    final primary = _primaryWithColor;
+    if (primary != null) {
+      for (final marker in primary.markers) {
+        markers.add(_primaryMarker(primary, marker));
+      }
+    }
+    for (final track in _secondary) {
+      if (!_selectedTrackIds.contains(track.id)) continue;
       for (final marker in track.markers) {
-        final (icon, color) = switch (marker.kind) {
-          TrackMapMarkerKind.start => (Icons.play_arrow, AppColors.focus),
-          TrackMapMarkerKind.finish => (Icons.flag, AppColors.accent),
-          TrackMapMarkerKind.checkpoint => (Icons.circle, AppColors.result),
-          TrackMapMarkerKind.waypoint => (Icons.place, Colors.lightBlue),
-        };
-        markers.add(
-          Marker(
-            point: marker.point,
-            width: 26,
-            height: 26,
-            child: Tooltip(
-              message: marker.label,
+        if (marker.kind == TrackMapMarkerKind.waypoint) continue;
+        markers.add(_secondaryMarker(track, marker));
+      }
+    }
+    markers.addAll(_manualMarkers());
+    return markers;
+  }
+
+  Marker _primaryMarker(TrackMapTrack track, TrackMapMarker marker) {
+    final (icon, color) = switch (marker.kind) {
+      TrackMapMarkerKind.start => (Icons.play_arrow, AppColors.focus),
+      TrackMapMarkerKind.finish => (Icons.flag, AppColors.accent),
+      TrackMapMarkerKind.checkpoint => (Icons.circle, AppColors.result),
+      TrackMapMarkerKind.waypoint => (Icons.place, Colors.lightBlue),
+    };
+    return Marker(
+      point: marker.point,
+      width: 190,
+      height: 34,
+      child: GestureDetector(
+        key: ValueKey('track-map-marker-${marker.label}-${marker.kind.name}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _showMarkerCard(track, marker),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.7),
+                shape: BoxShape.circle,
+                border: Border.all(color: color, width: 1.5),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(3),
+                child: Icon(icon, size: 15, color: color),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Flexible(
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.65),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: color, width: 1.5),
+                  color: Colors.black.withValues(alpha: 0.62),
+                  borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, size: 16, color: color),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  child: Text(
+                    marker.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Marker _secondaryMarker(TrackMapTrack track, TrackMapMarker marker) {
+    final color = Color(track.colorValue);
+    final label = marker.number != null
+        ? '${marker.number}'
+        : marker.kind == TrackMapMarkerKind.start
+        ? 'С'
+        : 'Ф';
+    return Marker(
+      point: marker.point,
+      width: 24,
+      height: 24,
+      child: GestureDetector(
+        key: ValueKey('track-map-secondary-marker-${track.id}-$label'),
+        onTap: () => _showMarkerCard(track, marker),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.65),
+            shape: BoxShape.circle,
+            border: Border.all(color: color, width: 1.6),
+          ),
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: color,
               ),
             ),
           ),
-        );
-      }
-    }
-    for (var i = 0; i < _manualMarks.length; i++) {
-      final mark = _manualMarks[i];
+        ),
+      ),
+    );
+  }
+
+  List<Marker> _manualMarkers() {
+    final markers = <Marker>[];
+    for (var index = 0; index < _manualMarks.length; index++) {
+      final mark = _manualMarks[index];
       if (!mark.isValid) continue;
       final color = _markKindColor(mark.kind);
       markers.add(
@@ -652,10 +1014,10 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
                 ? _markKindLabel(mark.kind)
                 : '${_markKindLabel(mark.kind)}: ${mark.comment}',
             child: GestureDetector(
-              key: ValueKey('track-map-manual-mark-$i'),
+              key: ValueKey('track-map-manual-mark-$index'),
               onTap: widget.onManualMarksChanged == null
                   ? null
-                  : () => unawaited(_editMarkAt(i)),
+                  : () => unawaited(_editMarkAt(index)),
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: Colors.black.withValues(alpha: 0.72),
@@ -668,8 +1030,127 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
           ),
         ),
       );
+      if (mark.isSection) {
+        markers.add(
+          Marker(
+            point: LatLng(mark.endLat!, mark.endLon!),
+            width: 18,
+            height: 18,
+            child: GestureDetector(
+              key: ValueKey('track-map-manual-mark-end-$index'),
+              onTap: widget.onManualMarksChanged == null
+                  ? null
+                  : () => unawaited(_editMarkAt(index)),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.85),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.black54, width: 1.5),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
     }
     return markers;
+  }
+
+  void _showMarkerCard(TrackMapTrack track, TrackMapMarker marker) {
+    final rows = <Widget>[];
+    if (marker.distanceM != null) {
+      rows.add(
+        _markerRow(
+          AppStrings.trackMapCheckpointDistance,
+          _formatDistance(marker.distanceM!),
+        ),
+      );
+    }
+    if (marker.limitMinutes != null) {
+      rows.add(
+        _markerRow(
+          AppStrings.trackMapCheckpointLimit,
+          _formatElapsed(marker.limitMinutes!),
+        ),
+      );
+    }
+    if (marker.planMinutes != null) {
+      rows.add(
+        _markerRow(
+          AppStrings.trackMapCheckpointPlan,
+          _formatElapsed(marker.planMinutes!),
+        ),
+      );
+    }
+    if (marker.stopSeconds != null && marker.stopSeconds! > 0) {
+      rows.add(
+        _markerRow(
+          AppStrings.trackMapCheckpointStop,
+          _formatStop(marker.stopSeconds!),
+        ),
+      );
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: AppColors.surface,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${track.label} · ${marker.label}',
+                  style: Theme.of(sheetContext).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                if (rows.isEmpty)
+                  const Text(AppStrings.trackMapNoTime)
+                else
+                  ...rows,
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _markerRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          SizedBox(width: 110, child: Text(label)),
+          Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+
+  String _formatDistance(double meters) {
+    final km = meters / 1000;
+    return '${km.toStringAsFixed(km >= 10 ? 0 : 1)} км';
+  }
+
+  String _formatElapsed(int minutes) {
+    if (minutes <= 0) return AppStrings.trackMapNoTime;
+    final hours = minutes ~/ 60;
+    final rest = minutes % 60;
+    return '$hours:${rest.toString().padLeft(2, '0')}';
+  }
+
+  String _formatStop(int seconds) {
+    if (seconds <= 0) return AppStrings.trackMapNoTime;
+    final totalMinutes = (seconds / 60).round();
+    if (totalMinutes < 60) return '$totalMinutes мин';
+    final hours = totalMinutes ~/ 60;
+    final rest = totalMinutes % 60;
+    return rest == 0 ? '$hours ч' : '$hours ч $rest мин';
   }
 
   Widget _buildTopBar() {
@@ -698,39 +1179,20 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
               key: const ValueKey('track-map-add-mark'),
               tooltip: AppStrings.trackMapAddMark,
               icon: Icon(
-                _addingMark
+                _pendingKind != null
                     ? Icons.add_location_alt
                     : Icons.add_location_alt_outlined,
               ),
-              color: _addingMark ? AppColors.accent : null,
-              onPressed: () => setState(() => _addingMark = !_addingMark),
+              color: _pendingKind != null ? AppColors.accent : null,
+              onPressed: _pendingKind != null
+                  ? _cancelPlacement
+                  : _startMarkPlacement,
             ),
-          PopupMenuButton<MapBasemap>(
+          IconButton(
             key: const ValueKey('track-map-basemap'),
-            tooltip: AppStrings.trackMapBasemap,
-            initialValue: _basemap,
-            onSelected: _setBasemap,
+            tooltip: AppStrings.trackMapLayers,
             icon: const Icon(Icons.layers_outlined),
-            itemBuilder: (context) => [
-              for (final basemap in MapBasemap.values)
-                PopupMenuItem<MapBasemap>(
-                  value: basemap,
-                  child: Row(
-                    children: [
-                      if (basemap.id == _basemap.id)
-                        const Icon(
-                          Icons.check,
-                          size: 18,
-                          color: AppColors.accent,
-                        )
-                      else
-                        const SizedBox(width: 18),
-                      const SizedBox(width: 8),
-                      Text(basemap.label),
-                    ],
-                  ),
-                ),
-            ],
+            onPressed: _showLayersSheet,
           ),
           IconButton(
             key: const ValueKey('track-map-save'),
@@ -744,6 +1206,12 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   }
 
   Widget _buildAddMarkHint() {
+    final kind = _pendingKind!;
+    final text = !kind.isSection
+        ? AppStrings.trackMapMarkPointHint
+        : _sectionStart == null
+        ? AppStrings.trackMapMarkStartHint
+        : AppStrings.trackMapMarkEndHint;
     return Material(
       color: AppColors.surface.withValues(alpha: 0.94),
       elevation: 6,
@@ -752,17 +1220,12 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Row(
           children: [
-            const Icon(Icons.touch_app, size: 20, color: AppColors.accent),
+            Icon(_markKindIcon(kind), size: 20, color: _markKindColor(kind)),
             const SizedBox(width: 8),
-            const Expanded(
-              child: Text(
-                AppStrings.trackMapAddMarkHint,
-                style: TextStyle(fontSize: 13),
-              ),
-            ),
+            Expanded(child: Text(text, style: const TextStyle(fontSize: 13))),
             TextButton(
               key: const ValueKey('track-map-add-mark-cancel'),
-              onPressed: () => setState(() => _addingMark = false),
+              onPressed: _cancelPlacement,
               child: const Text(AppStrings.cancel),
             ),
           ],
@@ -771,26 +1234,82 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     );
   }
 
-  Widget _buildAllTracksCard() {
+  /// Подпись к режиму «подъём» и «покрытие»: без неё цвета не читаются.
+  Widget _buildProjectionLegend() {
+    if (_display == MainTrackDisplay.color) return const SizedBox.shrink();
+    const labels = <(String, Color)>[
+      ('ровно', Color(0xFF4CAF50)),
+      ('3%', Color(0xFFCDDC39)),
+      ('6%', Color(0xFFFF9800)),
+      ('10%', Color(0xFFF44336)),
+      ('15%+', Color(0xFFB71C1C)),
+    ];
+    final items = _display == MainTrackDisplay.elevation
+        ? labels
+        : const <(String, Color)>[
+            ('асфальт', Color(0xFFB0BEC5)),
+            ('грунт', Color(0xFF8D6E63)),
+            ('трава', Color(0xFF66BB6A)),
+            ('песок', Color(0xFFE6C86E)),
+            ('грязь', Color(0xFF4E342E)),
+          ];
     return Material(
-      color: AppColors.surface.withValues(alpha: 0.92),
-      elevation: 6,
-      borderRadius: BorderRadius.circular(14),
-      child: SwitchListTile(
-        key: const ValueKey('track-map-show-all'),
-        value: _showAllTracks,
-        onChanged: _loadingAllTracks ? null : _toggleAllTracks,
-        secondary: _loadingAllTracks
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.route_outlined),
-        title: const Text(AppStrings.trackMapShowAll),
-        subtitle: const Text(AppStrings.trackMapShowAllHint),
-        dense: true,
+      color: AppColors.surface.withValues(alpha: 0.82),
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final item in items)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(width: 10, height: 4, color: item.$2),
+                    const SizedBox(width: 4),
+                    Text(item.$1, style: const TextStyle(fontSize: 10)),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 2),
+      child: Text(
+        text,
+        style: Theme.of(
+          context,
+        ).textTheme.labelLarge?.copyWith(color: AppColors.result),
+      ),
+    );
+  }
+}
+
+class _TrackColorDot extends StatelessWidget {
+  const _TrackColorDot({required this.color});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 14,
+      height: 14,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
   }
 }
@@ -803,6 +1322,7 @@ Future<void> showTrackMap(
   List<ManualCoverageMark> manualMarks = const <ManualCoverageMark>[],
   ValueChanged<List<ManualCoverageMark>>? onManualMarksChanged,
   double Function(LatLng point)? distanceResolver,
+  LatLng Function(LatLng point)? snapResolver,
 }) {
   return Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
@@ -813,6 +1333,7 @@ Future<void> showTrackMap(
         manualMarks: manualMarks,
         onManualMarksChanged: onManualMarksChanged,
         distanceResolver: distanceResolver,
+        snapResolver: snapResolver,
       ),
     ),
   );

@@ -81,6 +81,7 @@ extension _PacePlanPart on _PaceViewState {
     final environment = _environmentData;
     if (identical(parsed, _cachedPlanTrack) &&
         identical(environment, _cachedPlanEnvironment) &&
+        identical(_manualMarks, _cachedPlanMarks) &&
         _cachedPlanColumns == _columns &&
         listEquals(_cachedPlanDistances, _tableDistances) &&
         _cachedPlanSegments != null) {
@@ -104,6 +105,7 @@ extension _PacePlanPart on _PaceViewState {
           ];
     _cachedPlanTrack = parsed;
     _cachedPlanEnvironment = environment;
+    _cachedPlanMarks = _manualMarks;
     _cachedPlanColumns = _columns;
     _cachedPlanDistances = List<String>.of(_tableDistances);
     _cachedPlanSegments = segments;
@@ -111,13 +113,20 @@ extension _PacePlanPart on _PaceViewState {
   }
 
   /// Средний множитель окружения на сегменте `index → index+1`.
+  ///
+  /// Ручные метки-участки меняют покрытие: метка болота, песка, грязи,
+  /// курумника, реки или льда перекрывает автоматическую догадку на своём
+  /// отрезке.
   double _environmentFactorForSegment(int index) {
     final environment = _environmentData;
     if (environment == null || index + 1 >= _tableDistances.length) return 1.0;
     final startKm = parseDecimal(_tableDistances[index]) ?? 0;
     final endKm = parseDecimal(_tableDistances[index + 1]) ?? 0;
     if (endKm <= startKm) return 1.0;
-    return environment.factorBetween(startKm * 1000, endKm * 1000);
+    final runs = _manualMarks.isEmpty
+        ? environment.surface
+        : _coverageRunsWithMarks();
+    return factorBetweenRuns(runs, startKm * 1000, endKm * 1000);
   }
 
   /// Текст предпросмотра «Плоский 6:00 → расчётный 6:38, итог 12:34 (со

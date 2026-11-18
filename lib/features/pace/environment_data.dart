@@ -21,6 +21,8 @@ enum SurfaceType {
   mud,
   snowPacked,
   snowDeep,
+  rock,
+  ice,
   unknown,
 }
 

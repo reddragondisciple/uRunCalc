@@ -305,6 +305,15 @@ class AppStrings {
   static const String trackMapWaypoint = 'Точка';
   static String trackMapCheckpoint(int index) => 'ПП $index';
   static const String trackMapBasemap = 'Подложка';
+  static const String trackMapLayers = 'Слои карты';
+  static const String trackMapLayersTracks = 'Треки мероприятия';
+  static const String trackMapLayersMainTrack = 'Основной трек';
+  static const String trackMapLayersNoTracks =
+      'Других треков в мероприятии нет';
+  static const String trackMapLayersLoading = 'Загружаем треки мероприятия…';
+  static const String trackMapDisplayColor = 'Цвет';
+  static const String trackMapDisplayElevation = 'Подъём';
+  static const String trackMapDisplayCoverage = 'Покрытие';
   static const String trackMapSave = 'Сохранить карту для офлайна';
   static const String trackMapSaveTitle = 'Сохранить район?';
   static const String trackMapSaveWarning =
@@ -317,28 +326,43 @@ class AppStrings {
       'Сначала выберите растровую подложку';
   static const String trackMapCacheUnavailable =
       'Файловый кэш недоступен на этой платформе: карту кэширует браузер';
-  static const String trackMapShowAll = 'Все треки мероприятия';
-  static const String trackMapShowAllHint =
-      'Показать загруженные треки всех дистанций';
   static const String trackMapNoTrack =
       'Нет трека: сначала загрузите GPX в горном режиме';
   static const String trackMapLoadError = 'Не удалось загрузить треки';
-  static const String trackMapAllEmpty = 'Других загруженных треков нет';
   static const String trackMapNoPoints = 'В треке нет точек для карты';
   static const String trackMapLoading = 'Загружаем трек…';
+  static const String trackMapCheckpointLimit = 'Лимит';
+  static const String trackMapCheckpointPlan = 'План';
+  static const String trackMapCheckpointStop = 'Стоянка';
+  static const String trackMapCheckpointDistance = 'Километраж';
+  static const String trackMapNoTime = '—';
   static const String trackMapAddMark = 'Ручная метка';
   static const String trackMapAddMarkHint =
       'Коснитесь карты в месте метки. Показ и правка — тапом по метке.';
+  static const String trackMapMarkPointHint = 'Коснитесь точки на треке';
+  static const String trackMapMarkStartHint = 'Коснитесь начала участка';
+  static const String trackMapMarkEndHint =
+      'Коснитесь конца участка. Тип покроет отрезок между точками.';
+  static const String trackMapMarkTypeTitle = 'Тип отметки';
   static const String trackMapEditMark = 'Метка покрытия';
   static const String trackMapMarkFord = 'Брод';
   static const String trackMapMarkBog = 'Болото';
   static const String trackMapMarkSand = 'Песок';
+  static const String trackMapMarkMud = 'Грязь';
+  static const String trackMapMarkKurumlik = 'Курумник';
+  static const String trackMapMarkRiver = 'Река';
+  static const String trackMapMarkIce = 'Лёд';
   static const String trackMapMarkOther = 'Другое';
   static const String trackMapMarkComment = 'Комментарий';
   static const String trackMapMarkDelete = 'Удалить';
   static const String trackMapMarkAdded = 'Метка добавлена';
+  static const String trackMapMarkSectionAdded = 'Участок отмечен';
   static const String trackMapMarkDeleted = 'Метка удалена';
   static const String trackMapMarkSaved = 'Метка сохранена';
+  static const String trackMapMarkOffTrack =
+      'Точка далеко от трека: метка встанет на ближайшую точку';
+  static const String trackMapMarkTooShort =
+      'Участок слишком короткий: коснитесь дальше по треку';
 
   static String paceElevationSegmentTitle(String from, String to) =>
       'Участок $from – $to';
