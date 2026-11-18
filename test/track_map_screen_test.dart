@@ -524,12 +524,15 @@ void main() {
     const detailKey = ValueKey('track-map-marker-detail-ПП 1-checkpoint');
     expect(find.byKey(markerKey), findsOneWidget);
     expect(find.text('1'), findsOneWidget);
-    expect(find.text('ПП 1'), findsOneWidget);
+    // В свёрнутой подписи номерного ПП виден километраж, а не название.
+    expect(find.text('12 км'), findsOneWidget);
+    expect(find.text('ПП 1'), findsNothing);
     expect(find.byKey(detailKey), findsNothing);
 
     await tester.tap(find.byKey(markerKey));
     await tester.pumpAndSettle();
 
+    expect(find.text('ПП 1'), findsOneWidget);
     expect(find.byKey(detailKey), findsOneWidget);
     expect(find.text('12 км, лимит 1:30, план 1:25'), findsOneWidget);
     expect(find.text(AppStrings.trackMapCheckpointStop), findsNothing);
@@ -537,6 +540,115 @@ void main() {
     await tester.tap(find.byKey(markerKey));
     await tester.pumpAndSettle();
     expect(find.byKey(detailKey), findsNothing);
+    expect(find.text('12 км'), findsOneWidget);
+    expect(find.text('ПП 1'), findsNothing);
+  });
+
+  testWidgets('подпись вертикального трека встаёт сбоку от метки', (
+    tester,
+  ) async {
+    final cache = _FakeCache();
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      data: TrackMapData(
+        title: 'Тестовая дистанция',
+        tracks: [
+          TrackMapTrack(
+            id: 'current',
+            label: 'Тест',
+            colorValue: 0xFFFF9800,
+            vertices: const [
+              [
+                TrackMapVertex(point: LatLng(55.75, 37.60), distanceM: 0),
+                TrackMapVertex(point: LatLng(55.755, 37.60), distanceM: 556),
+                TrackMapVertex(point: LatLng(55.76, 37.60), distanceM: 1112),
+              ],
+            ],
+            markers: const [
+              TrackMapMarker(
+                point: LatLng(55.755, 37.60),
+                label: 'ПП 1',
+                kind: TrackMapMarkerKind.checkpoint,
+                number: 1,
+                distanceM: 556,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    const prefix = 'track-map-caption-placement-ПП 1-checkpoint-';
+    final sides = <String>[
+      for (final side in ['above', 'below', 'left', 'right'])
+        if (find.byKey(ValueKey('$prefix$side')).evaluate().isNotEmpty) side,
+    ];
+    expect(sides, hasLength(1));
+    expect(sides.single, anyOf('left', 'right'));
+  });
+
+  testWidgets('близкие подписи разводятся по разным сторонам', (tester) async {
+    final cache = _FakeCache();
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      data: TrackMapData(
+        title: 'Тестовая дистанция',
+        tracks: [
+          TrackMapTrack(
+            id: 'current',
+            label: 'Тест',
+            colorValue: 0xFFFF9800,
+            vertices: [
+              [
+                for (var index = 0; index <= 20; index++)
+                  TrackMapVertex(
+                    point: LatLng(55.75 + index * 0.0005, 37.60),
+                    distanceM: index * 55.6,
+                  ),
+              ],
+            ],
+            markers: const [
+              TrackMapMarker(
+                point: LatLng(55.75495, 37.60),
+                label: 'ПП 1',
+                kind: TrackMapMarkerKind.checkpoint,
+                number: 1,
+                distanceM: 550,
+              ),
+              TrackMapMarker(
+                point: LatLng(55.755, 37.60),
+                label: 'ПП 2',
+                kind: TrackMapMarkerKind.checkpoint,
+                number: 2,
+                distanceM: 556,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    String? sideOf(String stateKey) {
+      for (final side in ['above', 'below', 'left', 'right']) {
+        if (find
+            .byKey(ValueKey('track-map-caption-placement-$stateKey-$side'))
+            .evaluate()
+            .isNotEmpty) {
+          return side;
+        }
+      }
+      return null;
+    }
+
+    final first = sideOf('ПП 1-checkpoint');
+    final second = sideOf('ПП 2-checkpoint');
+    expect(first, isNotNull);
+    expect(second, isNotNull);
+    expect(first, isNot(second));
   });
 
   testWidgets('старт и финиш рядом показываются одной подписью', (

@@ -110,6 +110,11 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   /// самой подписи, без всплывающего окна.
   final Set<String> _expandedMarkerKeys = <String>{};
 
+  /// Масштаб, для которого разложены подписи. При зуме подписи пересобираются,
+  /// чтобы не накладываться друг на друга.
+  double? _captionZoom;
+  bool _captionLayoutScheduled = false;
+
   /// Выбранный тип метки и подсказка: ждём точку или конец участка.
   ManualCoverageKind? _pendingKind;
   String _pendingComment = '';
@@ -826,6 +831,8 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
           flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
         ),
         onTap: (_, point) => _handleMapTap(point),
+        onMapReady: _scheduleCaptionLayout,
+        onPositionChanged: _onMapPositionChanged,
       ),
       children: [
         if (_basemap.hasTiles && _tileProvider != null)
@@ -917,8 +924,15 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     final hiddenSecondary = <String>{};
     if (primary != null) {
       final color = Color(primary.colorValue);
+      final placements = _captionPlacements(groups, primary);
       for (final group in groups) {
-        markers.addAll(_primaryGroupMarkers(group, color));
+        markers.addAll(
+          _primaryGroupMarkers(
+            group,
+            color,
+            placements[group] ?? _CaptionPlacement.above,
+          ),
+        );
         if (!group.isWaypoint) {
           hiddenSecondary.addAll(_secondaryNear(group));
         }
@@ -971,7 +985,11 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     return groups;
   }
 
-  List<Marker> _primaryGroupMarkers(_CheckpointGroup group, Color color) {
+  List<Marker> _primaryGroupMarkers(
+    _CheckpointGroup group,
+    Color color,
+    _CaptionPlacement placement,
+  ) {
     final markers = <Marker>[_primaryBadge(group, color)];
     if (!group.isWaypoint) {
       final parts = _secondaryFlagParts(group);
@@ -979,7 +997,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         markers.add(_secondaryFlagMarker(group, parts));
       }
     }
-    markers.add(_primaryCaption(group));
+    markers.add(_primaryCaption(group, placement));
     return markers;
   }
 
@@ -1036,19 +1054,46 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     );
   }
 
-  /// Подпись над меткой. Детали раскрываются в ней же по нажатию.
-  Marker _primaryCaption(_CheckpointGroup group) {
+  /// Подпись рядом с меткой. Положение выбирается по направлению трека и
+  /// свободному месту, чтобы соседние подписи не накладывались.
+  Marker _primaryCaption(_CheckpointGroup group, _CaptionPlacement placement) {
     final expanded = _expandedMarkerKeys.contains(group.stateKey);
     final detail = expanded ? _markerDetail(group) : null;
+    final title = expanded ? group.label : _captionTitle(group);
+    final (alignment, childAlignment, padding) = switch (placement) {
+      _CaptionPlacement.above => (
+        Alignment.topCenter,
+        Alignment.bottomCenter,
+        const EdgeInsets.only(bottom: 26),
+      ),
+      _CaptionPlacement.below => (
+        Alignment.bottomCenter,
+        Alignment.topCenter,
+        const EdgeInsets.only(top: 26),
+      ),
+      _CaptionPlacement.left => (
+        Alignment.centerLeft,
+        Alignment.centerRight,
+        const EdgeInsets.only(right: 26),
+      ),
+      _CaptionPlacement.right => (
+        Alignment.centerRight,
+        Alignment.centerLeft,
+        const EdgeInsets.only(left: 26),
+      ),
+    };
     return Marker(
+      key: ValueKey(
+        'track-map-caption-placement-${group.stateKey}-${placement.name}',
+      ),
       point: group.anchor.point,
-      width: 232,
-      height: 132,
-      alignment: Alignment.topCenter,
+      width: 260,
+      height: 160,
+      alignment: alignment,
       child: Align(
-        alignment: Alignment.bottomCenter,
+        alignment: childAlignment,
         child: Padding(
-          padding: const EdgeInsets.only(bottom: 24),
+          padding: padding,
           child: GestureDetector(
             key: ValueKey('track-map-marker-caption-${group.stateKey}'),
             behavior: HitTestBehavior.deferToChild,
@@ -1072,7 +1117,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        group.label,
+                        title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -1106,6 +1151,223 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         ),
       ),
     );
+  }
+
+  /// В свёрнутой подписи номерного ПП показываем километраж, а не название.
+  String _captionTitle(_CheckpointGroup group) {
+    final marker = group.anchor;
+    if (!group.merged && marker.number != null && marker.distanceM != null) {
+      return _formatDistance(marker.distanceM!);
+    }
+    return group.label;
+  }
+
+  /// Раскладывает подписи по четырём сторонам метки: сначала предпочтительные
+  /// для направления трека, затем остальные. Пересечения с уже занятыми
+  /// подписями и метками штрафуются.
+  Map<_CheckpointGroup, _CaptionPlacement> _captionPlacements(
+    List<_CheckpointGroup> groups,
+    TrackMapTrack track,
+  ) {
+    final result = <_CheckpointGroup, _CaptionPlacement>{};
+    if (groups.isEmpty) return result;
+
+    final camera = _tryCamera();
+    final screen = <_CheckpointGroup, Offset>{};
+    if (camera != null) {
+      for (final group in groups) {
+        screen[group] = camera.latLngToScreenOffset(group.anchor.point);
+      }
+    }
+
+    // Бейджи меток тоже занимают место: подпись не должна их перекрывать.
+    final occupied = <Rect>[
+      for (final point in screen.values)
+        Rect.fromCenter(center: point, width: 34, height: 34),
+    ];
+    // Флаг соседних чекпойнтов стоит справа от метки — подпись туда не ставим.
+    for (final group in groups) {
+      final point = screen[group];
+      if (point == null || group.isWaypoint) continue;
+      if (_secondaryFlagParts(group).isEmpty) continue;
+      occupied.add(Rect.fromLTWH(point.dx + 16, point.dy - 9, 110, 18));
+    }
+
+    final ordered = List<_CheckpointGroup>.of(groups)
+      ..sort((a, b) {
+        final left = a.anchor.distanceM ?? double.infinity;
+        final right = b.anchor.distanceM ?? double.infinity;
+        return left.compareTo(right);
+      });
+
+    final viewport = camera == null
+        ? null
+        : Offset.zero & camera.nonRotatedSize;
+
+    for (final group in ordered) {
+      final expanded = _expandedMarkerKeys.contains(group.stateKey);
+      final size = _captionSize(group, expanded);
+      final candidates = _captionCandidates(group, track, camera);
+      final point = screen[group];
+      if (camera == null || point == null) {
+        result[group] = candidates.first;
+        continue;
+      }
+
+      var best = candidates.first;
+      var bestScore = double.infinity;
+      for (final candidate in candidates) {
+        final rect = _captionRect(point, size, candidate);
+        var score = 0.0;
+        for (final other in occupied) {
+          final overlap = rect.intersect(other);
+          if (overlap.width > 0 && overlap.height > 0) {
+            score += overlap.width * overlap.height;
+          }
+        }
+        if (viewport != null) {
+          final visible = rect.intersect(viewport);
+          final visibleArea = visible.width > 0 && visible.height > 0
+              ? visible.width * visible.height
+              : 0.0;
+          // Подпись за краем карты так же плоха, как наложение.
+          score += (rect.width * rect.height - visibleArea) * 2;
+        }
+        if (score < bestScore) {
+          best = candidate;
+          bestScore = score;
+        }
+        if (score == 0) break;
+      }
+      result[group] = best;
+      occupied.add(_captionRect(point, size, best));
+    }
+    return result;
+  }
+
+  /// Предпочтительные стороны: у вертикального трека — справа/слева, у
+  /// горизонтального — сверху/снизу.
+  List<_CaptionPlacement> _captionCandidates(
+    _CheckpointGroup group,
+    TrackMapTrack track,
+    MapCamera? camera,
+  ) {
+    final direction = _trackDirection(group, track, camera);
+    final vertical = direction == null
+        ? true
+        : direction.dy.abs() >= direction.dx.abs();
+    return vertical
+        ? const <_CaptionPlacement>[
+            _CaptionPlacement.right,
+            _CaptionPlacement.left,
+            _CaptionPlacement.above,
+            _CaptionPlacement.below,
+          ]
+        : const <_CaptionPlacement>[
+            _CaptionPlacement.above,
+            _CaptionPlacement.below,
+            _CaptionPlacement.right,
+            _CaptionPlacement.left,
+          ];
+  }
+
+  Offset? _trackDirection(
+    _CheckpointGroup group,
+    TrackMapTrack track,
+    MapCamera? camera,
+  ) {
+    final distance = group.anchor.distanceM;
+    if (distance == null) return null;
+    const windowM = 150.0;
+    final before = track.pointAtDistance(distance - windowM);
+    final after = track.pointAtDistance(distance + windowM);
+    if (before == null || after == null) return null;
+    if (camera != null) {
+      return camera.latLngToScreenOffset(after) -
+          camera.latLngToScreenOffset(before);
+    }
+    // Без камеры хватает знака компонент: масштаб по широте и долготе
+    // отличается только косинусом широты.
+    final lon =
+        (after.longitude - before.longitude) *
+        math.cos(before.latitude * math.pi / 180);
+    return Offset(lon, after.latitude - before.latitude);
+  }
+
+  ({double width, double height}) _captionSize(
+    _CheckpointGroup group,
+    bool expanded,
+  ) {
+    final title = expanded ? group.label : _captionTitle(group);
+    final detail = expanded ? _markerDetail(group) : null;
+    final titleWidth = title.length * 6.4 + 16;
+    final detailWidth = detail == null ? 0.0 : detail.length * 5.3 + 16;
+    final width = math.max(
+      56.0,
+      math.min(220.0, math.max(titleWidth, detailWidth)),
+    );
+    final height = detail == null ? 22.0 : 40.0;
+    return (width: width, height: height);
+  }
+
+  Rect _captionRect(
+    Offset point,
+    ({double width, double height}) size,
+    _CaptionPlacement placement,
+  ) {
+    const gap = 26.0;
+    final w = size.width;
+    final h = size.height;
+    return switch (placement) {
+      _CaptionPlacement.above => Rect.fromLTWH(
+        point.dx - w / 2,
+        point.dy - gap - h,
+        w,
+        h,
+      ),
+      _CaptionPlacement.below => Rect.fromLTWH(
+        point.dx - w / 2,
+        point.dy + gap,
+        w,
+        h,
+      ),
+      _CaptionPlacement.left => Rect.fromLTWH(
+        point.dx - gap - w,
+        point.dy - h / 2,
+        w,
+        h,
+      ),
+      _CaptionPlacement.right => Rect.fromLTWH(
+        point.dx + gap,
+        point.dy - h / 2,
+        w,
+        h,
+      ),
+    };
+  }
+
+  MapCamera? _tryCamera() {
+    try {
+      return _mapController.camera;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _scheduleCaptionLayout() {
+    if (_captionLayoutScheduled) return;
+    _captionLayoutScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _captionLayoutScheduled = false;
+      if (mounted) setState(() {});
+    });
+  }
+
+  void _onMapPositionChanged(MapCamera camera, bool hasGesture) {
+    final last = _captionZoom;
+    if (last != null && (camera.zoom - last).abs() < 0.05) return;
+    _captionZoom = camera.zoom;
+    _scheduleCaptionLayout();
   }
 
   String? _markerDetail(_CheckpointGroup group) {
@@ -1529,6 +1791,9 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     );
   }
 }
+
+/// Сторона метки, с которой стоит подпись.
+enum _CaptionPlacement { above, below, left, right }
 
 /// Один чекпойнт основного трека. Может объединять старт и финиш, если они
 /// стоят в пределах 200 м друг от друга.
