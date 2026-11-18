@@ -651,6 +651,71 @@ void main() {
     expect(first, isNot(second));
   });
 
+  testWidgets('одноимённые отметки не дублируют ключи при движении', (
+    tester,
+  ) async {
+    final cache = _FakeCache();
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      data: TrackMapData(
+        title: 'Тестовая дистанция',
+        tracks: [
+          TrackMapTrack(
+            id: 'current',
+            label: 'Тест',
+            colorValue: 0xFFFF9800,
+            vertices: const [
+              [
+                TrackMapVertex(point: LatLng(55.75, 37.60), distanceM: 0),
+                TrackMapVertex(point: LatLng(55.76, 37.60), distanceM: 1112),
+              ],
+            ],
+            markers: const [
+              TrackMapMarker(
+                point: LatLng(55.752, 37.60),
+                label: 'Брод',
+                kind: TrackMapMarkerKind.waypoint,
+              ),
+              TrackMapMarker(
+                point: LatLng(55.755, 37.60),
+                label: 'Брод',
+                kind: TrackMapMarkerKind.waypoint,
+              ),
+              TrackMapMarker(
+                point: LatLng(55.758, 37.60),
+                label: 'Брод',
+                kind: TrackMapMarkerKind.waypoint,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    // Одинаковые названия получают суффикс, поэтому ключи уникальны.
+    for (final key in [
+      'Брод-waypoint',
+      'Брод-waypoint-#1',
+      'Брод-waypoint-#2',
+    ]) {
+      expect(
+        find.byKey(ValueKey('track-map-marker-caption-$key')),
+        findsOneWidget,
+      );
+    }
+    expect(find.text('Брод'), findsNWidgets(3));
+
+    for (var i = 0; i < 5; i++) {
+      await tester.drag(find.byType(TrackMapScreen), const Offset(-60, -40));
+      await tester.pump();
+    }
+
+    // Старые копии подписей не накапливаются: их по-прежнему три.
+    expect(find.text('Брод'), findsNWidgets(3));
+  });
+
   testWidgets('старт и финиш рядом показываются одной подписью', (
     tester,
   ) async {

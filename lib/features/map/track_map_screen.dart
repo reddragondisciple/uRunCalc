@@ -957,6 +957,24 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   /// подпись «Старт / Финиш».
   List<_CheckpointGroup> _markerGroups(List<TrackMapMarker> markers) {
     final groups = <_CheckpointGroup>[];
+    // Одинаковые названия у нескольких точек (например, много «Бродов» из
+    // GPX) не должны давать одинаковые ключи: иначе `Stack` карты путает
+    // маркеры и оставляет их старые копии на экране.
+    final usedKeys = <String, int>{};
+    _CheckpointGroup groupOf(List<TrackMapMarker> list) {
+      if (list.length > 1) {
+        return _CheckpointGroup(list, stateKey: 'start-finish');
+      }
+      final anchor = list.first;
+      final base = '${anchor.label}-${anchor.kind.name}';
+      final count = usedKeys[base] ?? 0;
+      usedKeys[base] = count + 1;
+      return _CheckpointGroup(
+        list,
+        stateKey: count == 0 ? base : '$base-#$count',
+      );
+    }
+
     TrackMapMarker? start;
     TrackMapMarker? finish;
     for (final marker in markers) {
@@ -968,18 +986,18 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         finish = marker;
         continue;
       }
-      groups.add(_CheckpointGroup(<TrackMapMarker>[marker]));
+      groups.add(groupOf(<TrackMapMarker>[marker]));
     }
     if (start != null &&
         finish != null &&
         _distanceMeters(start.point, finish.point) <= _startFinishMergeMeters) {
-      groups.insert(0, _CheckpointGroup(<TrackMapMarker>[start, finish]));
+      groups.insert(0, groupOf(<TrackMapMarker>[start, finish]));
     } else {
       if (start != null) {
-        groups.add(_CheckpointGroup(<TrackMapMarker>[start]));
+        groups.add(groupOf(<TrackMapMarker>[start]));
       }
       if (finish != null) {
-        groups.add(_CheckpointGroup(<TrackMapMarker>[finish]));
+        groups.add(groupOf(<TrackMapMarker>[finish]));
       }
     }
     return groups;
@@ -1798,9 +1816,13 @@ enum _CaptionPlacement { above, below, left, right }
 /// Один чекпойнт основного трека. Может объединять старт и финиш, если они
 /// стоят в пределах 200 м друг от друга.
 class _CheckpointGroup {
-  const _CheckpointGroup(this.markers);
+  const _CheckpointGroup(this.markers, {required this.stateKey});
 
   final List<TrackMapMarker> markers;
+
+  /// Уникальный ключ подписи. Одинаковые названия соседних точек получают
+  /// суффикс `-#n`, чтобы ключи не повторялись.
+  final String stateKey;
 
   TrackMapMarker get anchor => markers.first;
 
@@ -1813,14 +1835,10 @@ class _CheckpointGroup {
             '${AppStrings.paceTrackFinishLabel}'
       : anchor.label;
 
-  /// Ключ раскрытой подписи. Живёт между перестройками карты.
-  String get stateKey =>
-      merged ? 'start-finish' : '${anchor.label}-${anchor.kind.name}';
-
   /// Ключ метки. Для одиночных точек сохранён прежний формат.
   String get markerKey => merged
       ? 'track-map-marker-$label-start-finish'
-      : 'track-map-marker-${anchor.label}-${anchor.kind.name}';
+      : 'track-map-marker-$stateKey';
 }
 
 class _SectionLabel extends StatelessWidget {
