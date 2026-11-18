@@ -618,7 +618,38 @@ flutter test test/sprint2_mountain_test.dart test/pace_state_controller_test.dar
    «Загрузить трек GPX» и выбор слота видны всегда, а не только при
    включённом горном режиме.
 8. **Документация.** Обновлены `docs/coverage-sources.md` (разделы 1.5–1.7
-   и чек-лист), `environment-conditions-status.md`, этот журнал и счётчик.
+   и чек-лист), `environment-conditions-status.md`, `gpx-mountain-mode.md`
+   (§4.1 и §8.1), этот журнал и счётчик.
+
+**Технические детали правок карты и меню:**
+
+- `lib/features/map/track_map_screen.dart`:
+  - метка ПП — отдельный `Marker` с `Alignment.center`, диаметр 44 px,
+    внутри круг 26 px с номером; цвет — `Color(track.colorValue)`;
+  - подпись — отдельный `Marker` с `Alignment.topCenter`; пузырь прижат к
+    метке отступом 24 px и не смещается в сторону;
+  - раскрытие хранится в `_expandedMarkerKeys` (`stateKey` вида
+    `ПП 1-checkpoint`), повторный тап сворачивает;
+  - старт и финиш группируются в `_CheckpointGroup` при расстоянии
+    ≤ 200 м (`haversineMeters`), подпись `Старт / Финиш`, на метке флаг;
+  - флаг второстепенных треков строится для выбранных треков в радиусе
+    ≤ 100 м; подписи `старт`/`финиш` или номер, цвета — цвета треков;
+  - метки второстепенных треков внутри этого радиуса скрываются, чтобы не
+    перекрывать основную; тап по второстепенным деталям больше не открывает
+    карточку;
+  - второстепенные полилинии рисуются без `alpha`;
+  - панель карты — `AppColors.surface.withValues(alpha: 0.78)`.
+- `lib/features/map/main_track_style.dart`: удалён неиспользуемый
+  `secondaryTrackOpacity`.
+- `lib/features/map/track_color_scale.dart`: насыщенность 0.92, яркость 1.0.
+- `lib/features/pace/pace_settings_menu.dart`: «Горный режим» перенесён к
+  «Покрытию»/«Погоде»; импорт GPX и слот трека вынесены из
+  `if (state.mountainMode)`.
+
+Ключи тестов: `track-map-marker-<label>-<kind>`,
+`track-map-marker-detail-<stateKey>`,
+`track-map-secondary-flag-<stateKey>`, `pace-settings-import-gpx`,
+`pace-settings-track-slot`. Коммит: `5c86502`.
 
 **Состояние на конец сессии:**
 
@@ -637,7 +668,7 @@ flutter test test/sprint2_mountain_test.dart test/pace_state_controller_test.dar
    ```bash
    git status
    dart format --output=none --set-exit-if-changed lib test
-   flutter analyze && flutter test   # ожидается 651 тест
+   flutter analyze && flutter test   # ожидается 654 теста
    ```
 
 3. Спринты 1–3 и 5 закрыты. В спринте 4 декомпозиция и производительность
