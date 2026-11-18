@@ -15,9 +15,6 @@ enum MainTrackDisplay { color, elevation, coverage }
 const double primaryTrackWidth = 4.5;
 const double secondaryTrackWidth = 2.25;
 
-/// Полупрозрачность второстепенных треков: они не должны спорить с основным.
-const double secondaryTrackOpacity = 0.62;
-
 /// Полосы под основным треком: цвет второстепенного трека, который лежит под
 /// ним, шириной чуть больше основного.
 const double overlapBorderWidth = 2.0;

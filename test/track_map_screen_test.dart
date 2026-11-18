@@ -487,7 +487,7 @@ void main() {
     expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
   });
 
-  testWidgets('карточка ПП показывает лимит, план и стоянку', (tester) async {
+  testWidgets('метка ПП раскрывает детали в самой подписи', (tester) async {
     final cache = _FakeCache();
     await _pumpScreen(
       tester,
@@ -520,20 +520,138 @@ void main() {
       ),
     );
 
-    await tester.tap(
-      find.byKey(const ValueKey('track-map-marker-ПП 1-checkpoint')),
-    );
+    const markerKey = ValueKey('track-map-marker-ПП 1-checkpoint');
+    const detailKey = ValueKey('track-map-marker-detail-ПП 1-checkpoint');
+    expect(find.byKey(markerKey), findsOneWidget);
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('ПП 1'), findsOneWidget);
+    expect(find.byKey(detailKey), findsNothing);
+
+    await tester.tap(find.byKey(markerKey));
     await tester.pumpAndSettle();
 
-    expect(find.text('Тест · ПП 1'), findsOneWidget);
-    expect(find.text(AppStrings.trackMapCheckpointDistance), findsOneWidget);
-    expect(find.text('12 км'), findsOneWidget);
-    expect(find.text(AppStrings.trackMapCheckpointLimit), findsOneWidget);
-    expect(find.text('1:30'), findsOneWidget);
-    expect(find.text(AppStrings.trackMapCheckpointPlan), findsOneWidget);
-    expect(find.text('1:25'), findsOneWidget);
-    expect(find.text(AppStrings.trackMapCheckpointStop), findsOneWidget);
-    expect(find.text('5 мин'), findsOneWidget);
+    expect(find.byKey(detailKey), findsOneWidget);
+    expect(find.text('12 км, лимит 1:30, план 1:25'), findsOneWidget);
+    expect(find.text(AppStrings.trackMapCheckpointStop), findsNothing);
+
+    await tester.tap(find.byKey(markerKey));
+    await tester.pumpAndSettle();
+    expect(find.byKey(detailKey), findsNothing);
+  });
+
+  testWidgets('старт и финиш рядом показываются одной подписью', (
+    tester,
+  ) async {
+    final cache = _FakeCache();
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      data: TrackMapData(
+        title: 'Тестовая дистанция',
+        tracks: [
+          TrackMapTrack(
+            id: 'current',
+            label: 'Тест',
+            colorValue: 0xFFFF9800,
+            segments: const [
+              [LatLng(55.75, 37.60), LatLng(55.76, 37.62)],
+            ],
+            markers: const [
+              TrackMapMarker(
+                point: LatLng(55.75, 37.60),
+                label: 'Старт',
+                kind: TrackMapMarkerKind.start,
+                distanceM: 0,
+              ),
+              TrackMapMarker(
+                point: LatLng(55.7505, 37.60),
+                label: 'Финиш',
+                kind: TrackMapMarkerKind.finish,
+                distanceM: 1000,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    expect(find.text('Старт / Финиш'), findsOneWidget);
+    expect(find.text('Финиш'), findsNothing);
+    expect(find.byIcon(Icons.flag), findsOneWidget);
+  });
+
+  testWidgets('флаг показывает чекпойнты второстепенных треков в 100 м', (
+    tester,
+  ) async {
+    final cache = _FakeCache();
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      data: TrackMapData(
+        title: 'Тестовая дистанция',
+        tracks: [
+          TrackMapTrack(
+            id: 'current',
+            label: 'Тест',
+            colorValue: 0xFFFF9800,
+            segments: const [
+              [LatLng(55.75, 37.60), LatLng(55.76, 37.62)],
+            ],
+            markers: const [
+              TrackMapMarker(
+                point: LatLng(55.75, 37.60),
+                label: 'ПП 1',
+                kind: TrackMapMarkerKind.checkpoint,
+                number: 1,
+                distanceM: 10000,
+              ),
+            ],
+          ),
+        ],
+      ),
+      loader: () async => [
+        TrackMapTrack(
+          id: 'other',
+          label: 'Другая дистанция',
+          colorValue: 0xFF2196F3,
+          segments: const [
+            [LatLng(55.7501, 37.60), LatLng(55.751, 37.601)],
+          ],
+          markers: const [
+            TrackMapMarker(
+              point: LatLng(55.7502, 37.60),
+              label: 'Старт',
+              kind: TrackMapMarkerKind.start,
+            ),
+            TrackMapMarker(
+              point: LatLng(55.7503, 37.60),
+              label: 'ПП 7',
+              kind: TrackMapMarkerKind.checkpoint,
+              number: 7,
+            ),
+          ],
+        ),
+      ],
+    );
+
+    await tester.tap(find.byKey(const ValueKey('track-map-basemap')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('track-map-track-other')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('track-map-secondary-flag-ПП 1-checkpoint')),
+      findsOneWidget,
+    );
+    expect(find.text('старт'), findsOneWidget);
+    expect(find.text('7'), findsOneWidget);
+    // Рядом стоящие метки второстепенного трека не дублируются.
+    expect(
+      find.byKey(const ValueKey('track-map-secondary-marker-other-С')),
+      findsNothing,
+    );
   });
 
   testWidgets('в горизонтальном режиме панель сбоку, в портретном — сверху', (

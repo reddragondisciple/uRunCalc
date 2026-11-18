@@ -29,43 +29,6 @@ class PaceSettingsMenu {
             ),
             const Divider(),
             SimpleDialogOption(
-              key: const ValueKey('pace-settings-mountain'),
-              onPressed: () => Navigator.pop(
-                dialogContext,
-                state.mountainMode
-                    ? PaceSettingsChoice.mountainOff
-                    : PaceSettingsChoice.mountainOn,
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    state.mountainMode
-                        ? Icons.check_box
-                        : Icons.check_box_outline_blank,
-                  ),
-                  const SizedBox(width: 8),
-                  const Expanded(child: Text(AppStrings.paceSettingsMountain)),
-                ],
-              ),
-            ),
-            if (state.mountainMode) ...[
-              SimpleDialogOption(
-                key: const ValueKey('pace-settings-import-gpx'),
-                onPressed: () =>
-                    Navigator.pop(dialogContext, PaceSettingsChoice.importGpx),
-                child: const Text(AppStrings.paceSettingsImportGpx),
-              ),
-              SimpleDialogOption(
-                key: const ValueKey('pace-settings-track-slot'),
-                onPressed: () =>
-                    Navigator.pop(dialogContext, PaceSettingsChoice.trackSlot),
-                child: Text(
-                  '${AppStrings.paceSettingsTrackSlot}: '
-                  '${state.activeSlotLabel}',
-                ),
-              ),
-            ],
-            SimpleDialogOption(
               key: const ValueKey('pace-settings-map'),
               onPressed: state.hasTrack
                   ? () => Navigator.pop(dialogContext, PaceSettingsChoice.map)
@@ -107,6 +70,26 @@ class PaceSettingsMenu {
               ),
             ),
             const Divider(),
+            SimpleDialogOption(
+              key: const ValueKey('pace-settings-mountain'),
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                state.mountainMode
+                    ? PaceSettingsChoice.mountainOff
+                    : PaceSettingsChoice.mountainOn,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    state.mountainMode
+                        ? Icons.check_box
+                        : Icons.check_box_outline_blank,
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(child: Text(AppStrings.paceSettingsMountain)),
+                ],
+              ),
+            ),
             _environmentOption(
               dialogContext,
               key: const ValueKey('pace-settings-surface'),
@@ -133,6 +116,22 @@ class PaceSettingsMenu {
               onPressed: () =>
                   Navigator.pop(dialogContext, PaceSettingsChoice.factors),
               child: const Text(AppStrings.paceSettingsFactors),
+            ),
+            const Divider(),
+            SimpleDialogOption(
+              key: const ValueKey('pace-settings-import-gpx'),
+              onPressed: () =>
+                  Navigator.pop(dialogContext, PaceSettingsChoice.importGpx),
+              child: const Text(AppStrings.paceSettingsImportGpx),
+            ),
+            SimpleDialogOption(
+              key: const ValueKey('pace-settings-track-slot'),
+              onPressed: () =>
+                  Navigator.pop(dialogContext, PaceSettingsChoice.trackSlot),
+              child: Text(
+                '${AppStrings.paceSettingsTrackSlot}: '
+                '${state.activeSlotLabel}',
+              ),
             ),
             const Divider(),
             SimpleDialogOption(

@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/app_strings.dart';
 import '../../theme/app_colors.dart';
+import '../gpx/gpx_parser.dart' show haversineMeters;
 import 'main_track_style.dart';
 import 'manual_coverage_mark.dart';
 import 'map_basemap.dart';
@@ -104,6 +105,10 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   MainTrackDisplay _display = MainTrackDisplay.color;
 
   List<ManualCoverageMark> _manualMarks = const <ManualCoverageMark>[];
+
+  /// Раскрытые подписи чекпойнтов: нажатие на метку показывает детали в
+  /// самой подписи, без всплывающего окна.
+  final Set<String> _expandedMarkerKeys = <String>{};
 
   /// Выбранный тип метки и подсказка: ждём точку или конец участка.
   ManualCoverageKind? _pendingKind;
@@ -851,15 +856,13 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     List<TrackMapTrack> secondary,
   ) {
     final polylines = <Polyline>[
-      // Второстепенные треки — тоньше, полупрозрачнее и всегда под основным.
+      // Второстепенные треки — тоньше основного, но полностью непрозрачные.
       for (final track in secondary)
         ...buildTrackPolylines(
           track,
           display: MainTrackDisplay.color,
           strokeWidth: secondaryTrackWidth,
-          color: Color(
-            track.colorValue,
-          ).withValues(alpha: secondaryTrackOpacity),
+          color: Color(track.colorValue),
         ),
       if (primary != null)
         ...buildOverlapHalos(primary: primary, secondary: secondary),
@@ -896,18 +899,39 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     return result;
   }
 
+  /// Старт и финиш ближе этого расстояния сливаются в одну подпись.
+  static const double _startFinishMergeMeters = 200;
+
+  /// Чекпойнты второстепенных треков ближе этого расстояния попадают во флаг.
+  static const double _secondaryFlagMeters = 100;
+
   List<Marker> _buildMarkers() {
     final markers = <Marker>[];
     final primary = _primaryWithColor;
+    final groups = primary == null
+        ? const <_CheckpointGroup>[]
+        : _markerGroups(primary.markers);
+
+    // Второстепенные метки рядом с основным чекпойнтом не дублируем: они
+    // показаны числами во флаге основной метки.
+    final hiddenSecondary = <String>{};
     if (primary != null) {
-      for (final marker in primary.markers) {
-        markers.add(_primaryMarker(primary, marker));
+      final color = Color(primary.colorValue);
+      for (final group in groups) {
+        markers.addAll(_primaryGroupMarkers(group, color));
+        if (!group.isWaypoint) {
+          hiddenSecondary.addAll(_secondaryNear(group));
+        }
       }
     }
+
     for (final track in _secondary) {
       if (!_selectedTrackIds.contains(track.id)) continue;
       for (final marker in track.markers) {
         if (marker.kind == TrackMapMarkerKind.waypoint) continue;
+        if (hiddenSecondary.contains(_secondaryMarkerKey(track, marker))) {
+          continue;
+        }
         markers.add(_secondaryMarker(track, marker));
       }
     }
@@ -915,63 +939,310 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     return markers;
   }
 
-  Marker _primaryMarker(TrackMapTrack track, TrackMapMarker marker) {
-    final (icon, color) = switch (marker.kind) {
-      TrackMapMarkerKind.start => (Icons.play_arrow, AppColors.focus),
-      TrackMapMarkerKind.finish => (Icons.flag, AppColors.accent),
-      TrackMapMarkerKind.checkpoint => (Icons.circle, AppColors.result),
-      TrackMapMarkerKind.waypoint => (Icons.place, Colors.lightBlue),
-    };
+  /// Группирует маркеры основного трека. Совпадающие старт и финиш дают одну
+  /// подпись «Старт / Финиш».
+  List<_CheckpointGroup> _markerGroups(List<TrackMapMarker> markers) {
+    final groups = <_CheckpointGroup>[];
+    TrackMapMarker? start;
+    TrackMapMarker? finish;
+    for (final marker in markers) {
+      if (marker.kind == TrackMapMarkerKind.start && start == null) {
+        start = marker;
+        continue;
+      }
+      if (marker.kind == TrackMapMarkerKind.finish && finish == null) {
+        finish = marker;
+        continue;
+      }
+      groups.add(_CheckpointGroup(<TrackMapMarker>[marker]));
+    }
+    if (start != null &&
+        finish != null &&
+        _distanceMeters(start.point, finish.point) <= _startFinishMergeMeters) {
+      groups.insert(0, _CheckpointGroup(<TrackMapMarker>[start, finish]));
+    } else {
+      if (start != null) {
+        groups.add(_CheckpointGroup(<TrackMapMarker>[start]));
+      }
+      if (finish != null) {
+        groups.add(_CheckpointGroup(<TrackMapMarker>[finish]));
+      }
+    }
+    return groups;
+  }
+
+  List<Marker> _primaryGroupMarkers(_CheckpointGroup group, Color color) {
+    final markers = <Marker>[_primaryBadge(group, color)];
+    if (!group.isWaypoint) {
+      final parts = _secondaryFlagParts(group);
+      if (parts.isNotEmpty) {
+        markers.add(_secondaryFlagMarker(group, parts));
+      }
+    }
+    markers.add(_primaryCaption(group));
+    return markers;
+  }
+
+  /// Метка ровно в точке трека: номер ПП цветом трека крупным шрифтом.
+  Marker _primaryBadge(_CheckpointGroup group, Color color) {
     return Marker(
-      point: marker.point,
-      width: 190,
-      height: 34,
-      child: GestureDetector(
-        key: ValueKey('track-map-marker-${marker.label}-${marker.kind.name}'),
-        behavior: HitTestBehavior.opaque,
-        onTap: () => _showMarkerCard(track, marker),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.7),
-                shape: BoxShape.circle,
-                border: Border.all(color: color, width: 1.5),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(3),
-                child: Icon(icon, size: 15, color: color),
-              ),
+      point: group.anchor.point,
+      width: 44,
+      height: 44,
+      alignment: Alignment.center,
+      child: Center(
+        child: GestureDetector(
+          key: ValueKey(group.markerKey),
+          behavior: HitTestBehavior.deferToChild,
+          onTap: group.isWaypoint ? null : () => _toggleMarker(group.stateKey),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.78),
+              shape: BoxShape.circle,
+              border: Border.all(color: color, width: 2),
             ),
-            const SizedBox(width: 4),
-            Flexible(
+            child: SizedBox(
+              width: 26,
+              height: 26,
+              child: Center(child: _badgeContent(group, color)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _badgeContent(_CheckpointGroup group, Color color) {
+    if (group.merged) {
+      return Icon(Icons.flag, size: 16, color: color);
+    }
+    final marker = group.anchor;
+    if (marker.kind == TrackMapMarkerKind.waypoint) {
+      return Icon(Icons.place, size: 15, color: color);
+    }
+    final label = marker.number != null
+        ? '${marker.number}'
+        : marker.kind == TrackMapMarkerKind.start
+        ? 'С'
+        : 'Ф';
+    return Text(
+      label,
+      style: TextStyle(
+        fontSize: 15,
+        fontWeight: FontWeight.w800,
+        color: color,
+        height: 1,
+      ),
+    );
+  }
+
+  /// Подпись над меткой. Детали раскрываются в ней же по нажатию.
+  Marker _primaryCaption(_CheckpointGroup group) {
+    final expanded = _expandedMarkerKeys.contains(group.stateKey);
+    final detail = expanded ? _markerDetail(group) : null;
+    return Marker(
+      point: group.anchor.point,
+      width: 232,
+      height: 132,
+      alignment: Alignment.topCenter,
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 24),
+          child: GestureDetector(
+            key: ValueKey('track-map-marker-caption-${group.stateKey}'),
+            behavior: HitTestBehavior.deferToChild,
+            onTap: group.isWaypoint
+                ? null
+                : () => _toggleMarker(group.stateKey),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 220),
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.62),
+                  color: Colors.black.withValues(alpha: 0.72),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
+                    horizontal: 7,
+                    vertical: 3,
                   ),
-                  child: Text(
-                    marker.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        group.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (detail != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1),
+                          child: Text(
+                            detail,
+                            key: ValueKey(
+                              'track-map-marker-detail-${group.stateKey}',
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 10,
+                              color: Colors.white70,
+                              height: 1.2,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );
+  }
+
+  String? _markerDetail(_CheckpointGroup group) {
+    if (group.merged) return null;
+    final marker = group.anchor;
+    if (marker.kind == TrackMapMarkerKind.waypoint) return null;
+    final parts = <String>[];
+    if (marker.distanceM != null) {
+      parts.add(_formatDistance(marker.distanceM!));
+    }
+    if (marker.limitMinutes != null) {
+      parts.add(
+        '${AppStrings.trackMapCheckpointLimit.toLowerCase()} '
+        '${_formatElapsed(marker.limitMinutes!)}',
+      );
+    }
+    if (marker.planMinutes != null) {
+      parts.add(
+        '${AppStrings.trackMapCheckpointPlan.toLowerCase()} '
+        '${_formatElapsed(marker.planMinutes!)}',
+      );
+    }
+    return parts.isEmpty ? null : parts.join(', ');
+  }
+
+  /// Флаг рядом с меткой: номера чекпойнтов второстепенных треков в 100 м.
+  Marker _secondaryFlagMarker(
+    _CheckpointGroup group,
+    List<(String, Color)> parts,
+  ) {
+    return Marker(
+      point: group.anchor.point,
+      width: 170,
+      height: 26,
+      alignment: Alignment.centerRight,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 16),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: DecoratedBox(
+              key: ValueKey('track-map-secondary-flag-${group.stateKey}'),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.62),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.flag_outlined,
+                      size: 11,
+                      color: Colors.white70,
+                    ),
+                    const SizedBox(width: 3),
+                    for (var index = 0; index < parts.length; index++) ...[
+                      if (index > 0)
+                        const Text(
+                          ', ',
+                          style: TextStyle(fontSize: 10, color: Colors.white70),
+                        ),
+                      Text(
+                        parts[index].$1,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: parts[index].$2,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<(String, Color)> _secondaryFlagParts(_CheckpointGroup group) {
+    final parts = <(String, Color)>[];
+    for (final track in _secondary) {
+      if (!_selectedTrackIds.contains(track.id)) continue;
+      for (final marker in track.markers) {
+        if (marker.kind == TrackMapMarkerKind.waypoint) continue;
+        if (_distanceMeters(group.anchor.point, marker.point) >
+            _secondaryFlagMeters) {
+          continue;
+        }
+        parts.add((_secondaryFlagLabel(marker), Color(track.colorValue)));
+      }
+    }
+    return parts;
+  }
+
+  Set<String> _secondaryNear(_CheckpointGroup group) {
+    final keys = <String>{};
+    for (final track in _secondary) {
+      if (!_selectedTrackIds.contains(track.id)) continue;
+      for (final marker in track.markers) {
+        if (marker.kind == TrackMapMarkerKind.waypoint) continue;
+        if (_distanceMeters(group.anchor.point, marker.point) <=
+            _secondaryFlagMeters) {
+          keys.add(_secondaryMarkerKey(track, marker));
+        }
+      }
+    }
+    return keys;
+  }
+
+  String _secondaryFlagLabel(TrackMapMarker marker) {
+    if (marker.number != null) return '${marker.number}';
+    return switch (marker.kind) {
+      TrackMapMarkerKind.start => 'старт',
+      TrackMapMarkerKind.finish => 'финиш',
+      _ => marker.label,
+    };
+  }
+
+  String _secondaryMarkerKey(TrackMapTrack track, TrackMapMarker marker) =>
+      '${track.id}|${marker.point.latitude}|${marker.point.longitude}'
+      '|${marker.kind.name}';
+
+  double _distanceMeters(LatLng a, LatLng b) =>
+      haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude);
+
+  void _toggleMarker(String key) {
+    setState(() {
+      if (!_expandedMarkerKeys.remove(key)) {
+        _expandedMarkerKeys.add(key);
+      }
+    });
   }
 
   Marker _secondaryMarker(TrackMapTrack track, TrackMapMarker marker) {
@@ -985,23 +1256,20 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       point: marker.point,
       width: 24,
       height: 24,
-      child: GestureDetector(
+      child: DecoratedBox(
         key: ValueKey('track-map-secondary-marker-${track.id}-$label'),
-        onTap: () => _showMarkerCard(track, marker),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.65),
-            shape: BoxShape.circle,
-            border: Border.all(color: color, width: 1.6),
-          ),
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: color,
-              ),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.65),
+          shape: BoxShape.circle,
+          border: Border.all(color: color, width: 1.6),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: color,
             ),
           ),
         ),
@@ -1067,82 +1335,6 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     return markers;
   }
 
-  void _showMarkerCard(TrackMapTrack track, TrackMapMarker marker) {
-    final rows = <Widget>[];
-    if (marker.distanceM != null) {
-      rows.add(
-        _markerRow(
-          AppStrings.trackMapCheckpointDistance,
-          _formatDistance(marker.distanceM!),
-        ),
-      );
-    }
-    if (marker.limitMinutes != null) {
-      rows.add(
-        _markerRow(
-          AppStrings.trackMapCheckpointLimit,
-          _formatElapsed(marker.limitMinutes!),
-        ),
-      );
-    }
-    if (marker.planMinutes != null) {
-      rows.add(
-        _markerRow(
-          AppStrings.trackMapCheckpointPlan,
-          _formatElapsed(marker.planMinutes!),
-        ),
-      );
-    }
-    if (marker.stopSeconds != null && marker.stopSeconds! > 0) {
-      rows.add(
-        _markerRow(
-          AppStrings.trackMapCheckpointStop,
-          _formatStop(marker.stopSeconds!),
-        ),
-      );
-    }
-
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: AppColors.surface,
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${track.label} · ${marker.label}',
-                  style: Theme.of(sheetContext).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                if (rows.isEmpty)
-                  const Text(AppStrings.trackMapNoTime)
-                else
-                  ...rows,
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _markerRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        children: [
-          SizedBox(width: 110, child: Text(label)),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
-        ],
-      ),
-    );
-  }
-
   String _formatDistance(double meters) {
     final km = meters / 1000;
     return '${km.toStringAsFixed(km >= 10 ? 0 : 1)} км';
@@ -1155,19 +1347,10 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     return '$hours:${rest.toString().padLeft(2, '0')}';
   }
 
-  String _formatStop(int seconds) {
-    if (seconds <= 0) return AppStrings.trackMapNoTime;
-    final totalMinutes = (seconds / 60).round();
-    if (totalMinutes < 60) return '$totalMinutes мин';
-    final hours = totalMinutes ~/ 60;
-    final rest = totalMinutes % 60;
-    return rest == 0 ? '$hours ч' : '$hours ч $rest мин';
-  }
-
   Widget _buildTopBar() {
     return Material(
       key: const ValueKey('track-map-panel'),
-      color: AppColors.surface.withValues(alpha: 0.92),
+      color: AppColors.surface.withValues(alpha: 0.78),
       elevation: 6,
       borderRadius: BorderRadius.circular(14),
       child: Row(
@@ -1197,7 +1380,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   Widget _buildSideBar() {
     return Material(
       key: const ValueKey('track-map-panel'),
-      color: AppColors.surface.withValues(alpha: 0.92),
+      color: AppColors.surface.withValues(alpha: 0.78),
       elevation: 6,
       borderRadius: BorderRadius.circular(14),
       child: SizedBox(
@@ -1345,6 +1528,34 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       ),
     );
   }
+}
+
+/// Один чекпойнт основного трека. Может объединять старт и финиш, если они
+/// стоят в пределах 200 м друг от друга.
+class _CheckpointGroup {
+  const _CheckpointGroup(this.markers);
+
+  final List<TrackMapMarker> markers;
+
+  TrackMapMarker get anchor => markers.first;
+
+  bool get merged => markers.length > 1;
+
+  bool get isWaypoint => anchor.kind == TrackMapMarkerKind.waypoint;
+
+  String get label => merged
+      ? '${AppStrings.paceTrackStartLabel} / '
+            '${AppStrings.paceTrackFinishLabel}'
+      : anchor.label;
+
+  /// Ключ раскрытой подписи. Живёт между перестройками карты.
+  String get stateKey =>
+      merged ? 'start-finish' : '${anchor.label}-${anchor.kind.name}';
+
+  /// Ключ метки. Для одиночных точек сохранён прежний формат.
+  String get markerKey => merged
+      ? 'track-map-marker-$label-start-finish'
+      : 'track-map-marker-${anchor.label}-${anchor.kind.name}';
 }
 
 class _SectionLabel extends StatelessWidget {

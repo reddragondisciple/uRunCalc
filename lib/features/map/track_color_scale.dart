@@ -11,8 +11,8 @@ const List<double> _trackHues = <double>[0, 32, 58, 120, 180, 220, 275];
 
 /// Насыщенность и яркость подобраны так, чтобы линии читались на растровой
 /// подложке и не сливались с ней.
-const double _saturation = 0.82;
-const double _value = 0.96;
+const double _saturation = 0.92;
+const double _value = 1.0;
 
 /// Оттенок для места [rank] из [total] треков.
 double trackHueForRank(int rank, int total) {

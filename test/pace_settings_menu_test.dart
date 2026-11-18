@@ -161,6 +161,20 @@ void main() {
     expect(opened, isTrue);
   });
 
+  testWidgets('GPX import stays visible without mountain mode', (tester) async {
+    await _pumpMenu(tester, state: state, actions: _actions());
+
+    expect(find.text(AppStrings.paceSettingsMountain), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('pace-settings-import-gpx')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('pace-settings-track-slot')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('coefficient editor opens from the gear menu', (tester) async {
     var factors = false;
     await _pumpMenu(
