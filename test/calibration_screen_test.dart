@@ -1,0 +1,134 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ultra_run_calc/features/pace/calibration.dart';
+import 'package:ultra_run_calc/features/pace/calibration_screen.dart';
+import 'package:ultra_run_calc/features/pace/calibration_store.dart';
+import 'package:ultra_run_calc/features/pace/environment_data.dart';
+import 'package:ultra_run_calc/features/pace/factor_profile.dart';
+import 'package:ultra_run_calc/features/pace/weather_summary.dart';
+
+CalibrationTrack _city({double gapKm = 0}) {
+  return CalibrationTrack(
+    id: 'city',
+    name: 'city.gpx',
+    scenario: CalibrationScenario.city,
+    totalKm: 10,
+    movingKm: 10,
+    gapKm: gapKm,
+    ascentM: 20,
+    flatPaceSecPerKm: 300,
+    classifiedShare: 1,
+    classes: const {
+      SurfaceType.asphalt: CalibrationAggregate(
+        distanceM: 10000,
+        flatSec: 3000,
+      ),
+    },
+    createdAt: DateTime.utc(2026, 1, 1),
+    city: 'Москва',
+    avgHeartRate: 150,
+    weather: const WeatherSummary(
+      mode: WeatherMode.historical,
+      tempMinC: 12,
+      tempMaxC: 20,
+      precipMm: 0,
+      humidityMinPct: 55,
+      humidityMaxPct: 70,
+      soilMoistureMin: 0.2,
+      soilMoistureMax: 0.3,
+    ),
+  );
+}
+
+CalibrationTrack _dirt() {
+  return CalibrationTrack(
+    id: 'dirt',
+    name: 'dirt.gpx',
+    scenario: CalibrationScenario.dirtDry,
+    totalKm: 10,
+    movingKm: 10,
+    ascentM: 120,
+    flatPaceSecPerKm: 330,
+    classifiedShare: 0,
+    classes: const {},
+    createdAt: DateTime.utc(2026, 1, 2),
+  );
+}
+
+void main() {
+  testWidgets('калибровка показывает результат и применяет коэффициент', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      CalibrationTrackStore.tracksKey: jsonEncode([
+        _city(gapKm: 2.5).toJson(),
+        _dirt().toJson(),
+      ]),
+    });
+
+    FactorProfile? applied;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                key: const ValueKey('open-calibration'),
+                onPressed: () async {
+                  applied = await Navigator.of(context).push<FactorProfile>(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          CalibrationScreen(profile: FactorProfile.defaults()),
+                    ),
+                  );
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('open-calibration')));
+    await tester.pumpAndSettle();
+    expect(find.text('Город / асфальт'), findsOneWidget);
+    expect(find.textContaining('Москва'), findsOneWidget);
+    expect(find.textContaining('ср. пульс 150'), findsOneWidget);
+    expect(find.textContaining('погода:'), findsOneWidget);
+    expect(find.textContaining('снег'), findsNothing);
+    expect(
+      find.text('10.0 км из 12.5 км — в файле пропуски времени'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('calibration-calculate')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('calibration-results')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.byKey(const ValueKey('calibration-results')), findsOneWidget);
+    expect(find.text('Грунт'), findsOneWidget);
+    expect(find.textContaining('1.10'), findsWidgets);
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('calibration-apply')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.byKey(const ValueKey('calibration-apply')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('calibration-apply')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Применить'));
+    await tester.pumpAndSettle();
+
+    expect(applied, isNotNull);
+    expect(applied!.surface[SurfaceType.dirt], closeTo(1.10, 0.001));
+  });
+}

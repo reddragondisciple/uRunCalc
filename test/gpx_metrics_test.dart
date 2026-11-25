@@ -162,9 +162,11 @@ void main() {
       final total = metrics.totalDistance2d;
       final segs = computeSegments(metrics, [0, total]);
       expect(segs.length, 1);
-      // Подъём 100 м, спуск 100 м на фикстуре (200 → 100 через 150).
+      // Подъём 100 м внутри первого сегмента. Спуск 200 → 150 приходится
+      // на стык сегментов и не считается пройденным, поэтому в треке
+      // остаётся спуск 150 → 100 = 50 м.
       expect(segs.first.ascentM, closeTo(100, 0.5));
-      expect(segs.first.descentM, closeTo(100, 0.5));
+      expect(segs.first.descentM, closeTo(50, 0.5));
     });
 
     test('граница внутри интервала делит перепад пропорционально', () {
@@ -186,6 +188,32 @@ void main() {
         beyond,
       ]);
       expect(segs.last.gapFactor, 1.0);
+    });
+
+    test('скачок между сегментами не входит в 2D-длину', () {
+      // Два сегмента по ~1.11 км, между ними «переезд» на 10 км.
+      final lats = Float64List.fromList([55.0, 55.01, 56.0, 56.01]);
+      final lons = Float64List.fromList([37.0, 37.0, 38.0, 38.0]);
+      final track = GpxTrack(
+        lats: lats,
+        lons: lons,
+        eles: Float64List.fromList([
+          double.nan,
+          double.nan,
+          double.nan,
+          double.nan,
+        ]),
+        segmentStarts: const [0, 2],
+        waypoints: const [],
+        droppedPoints: 0,
+      );
+      final metrics = computeTrackMetrics(track);
+      final first = haversineMeters(55.0, 37.0, 55.01, 37.0);
+      final second = haversineMeters(56.0, 38.0, 56.01, 38.0);
+      expect(metrics.totalDistance2d, closeTo(first + second, 0.01));
+      expect(metrics.totalDistance3d, closeTo(first + second, 0.01));
+      // Накопленный путь на стыке не прыгает.
+      expect(metrics.cumDist2d[2], closeTo(metrics.cumDist2d[1], 1e-9));
     });
 
     test('без высот gapFactor = 1 везде', () {

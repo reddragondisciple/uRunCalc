@@ -398,6 +398,7 @@ extension _PaceMountainPart on _PaceViewState {
     }
 
     _loadingTrack = true;
+    _trackLoadSettled = false;
     try {
       while (mounted) {
         final files = _trackFiles;
@@ -486,6 +487,10 @@ extension _PaceMountainPart on _PaceViewState {
       debugPrint('uRunCalc: не удалось прочитать трек: $error');
     } finally {
       _loadingTrack = false;
+      _trackLoadSettled = true;
+      // Если план новой дистанции пуст, после загрузки трека его можно
+      // заполнить прогнозом уже с высотами и окружением.
+      unawaited(_maybeAutofillPlan());
       if (_trackLoadQueued) {
         _trackLoadQueued = false;
         unawaited(_ensureTrackLoaded());

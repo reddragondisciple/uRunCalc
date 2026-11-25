@@ -71,6 +71,7 @@ GpxTrack parseGpx(String source) {
   final lons = <double>[];
   final eles = <double>[];
   final times = <double>[];
+  final hearts = <double>[];
   final segmentStarts = <int>[];
   var dropped = 0;
 
@@ -101,6 +102,7 @@ GpxTrack parseGpx(String source) {
       lons.add(lon);
       eles.add(_number(pt, 'ele') ?? double.nan);
       times.add(_timeSeconds(pt));
+      hearts.add(_heartRate(pt));
     }
   }
 
@@ -113,6 +115,7 @@ GpxTrack parseGpx(String source) {
     lons: Float64List.fromList(lons),
     eles: Float64List.fromList(eles),
     timesSec: Float64List.fromList(times),
+    heartRates: Float64List.fromList(hearts),
     segmentStarts: segmentStarts,
     waypoints: waypoints,
     droppedPoints: dropped,
@@ -152,6 +155,21 @@ double? _number(XmlElement element, String name) {
   final value = double.tryParse(raw.trim());
   if (value == null || !value.isFinite) return null;
   return value;
+}
+
+/// Пульс точки, уд/мин. `NaN`, если `hr` нет или он битый.
+double _heartRate(XmlElement element) {
+  final attribute = element.getAttribute('hr');
+  if (attribute != null) {
+    final value = double.tryParse(attribute.trim());
+    if (value != null && value.isFinite && value > 0) return value;
+  }
+  for (final node in element.descendants.whereType<XmlElement>()) {
+    if (node.name.local != 'hr') continue;
+    final value = double.tryParse(node.innerText.trim());
+    if (value != null && value.isFinite && value > 0) return value;
+  }
+  return double.nan;
 }
 
 /// Время точки в epoch seconds UTC. `NaN`, если `time` нет или он битый.

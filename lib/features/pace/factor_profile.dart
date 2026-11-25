@@ -215,7 +215,7 @@ class FactorProfile {
         SurfaceType.concrete: 1.01,
         SurfaceType.pavingStones: 1.03,
         SurfaceType.compacted: 1.05,
-        SurfaceType.dirt: 1.10,
+        SurfaceType.dirt: 1.05,
         SurfaceType.ground: 1.12,
         SurfaceType.grass: 1.15,
         SurfaceType.sand: 1.30,
@@ -224,7 +224,7 @@ class FactorProfile {
         SurfaceType.snowDeep: 1.90,
         SurfaceType.rock: 1.28,
         SurfaceType.ice: 1.55,
-        SurfaceType.unknown: 1.10,
+        SurfaceType.unknown: 1.05,
       },
       wetness: const {
         Wetness.dry: 1.00,
@@ -363,6 +363,23 @@ class FactorProfile {
       clampMin: 0.70,
       clampMax: 2.00,
     );
+  }
+
+  /// Копия профиля с заменёнными коэффициентами покрытия.
+  ///
+  /// Собирается через JSON, чтобы не дублировать десятки полей и сохранить
+  /// те же правила чтения, что и у профиля с диска.
+  FactorProfile withSurfaceFactors(Map<SurfaceType, double> factors) {
+    if (factors.isEmpty) return this;
+    final json = toJson();
+    final surface = Map<String, dynamic>.of(
+      (json['surface'] as Map).cast<String, dynamic>(),
+    );
+    for (final entry in factors.entries) {
+      surface[surfaceKey(entry.key)] = entry.value;
+    }
+    json['surface'] = surface;
+    return FactorProfile.tryFromJson(json);
   }
 
   Map<String, dynamic> toJson() {

@@ -60,17 +60,87 @@ extension _PacePlanPart on _PaceViewState {
     if (parsed == null || !parsed.track.hasElevation) return null;
     final segments = _planSegments();
     if (segments.isEmpty) return null;
+    final targetKm = totalDistanceKm(segments);
+    final prediction = await _predictAsphaltPace(targetKm);
+    if (!mounted) return null;
+    final stopsMin = _totalStopsMinutes;
+    final stopsSec = stopsMin * 60.0;
+    final pace = byTime ? (value - stopsSec) / targetKm : value;
     return showPlanInputDialog(
       context,
-      previewFor: (mode, stopsMin) {
-        final preview = _previewPlanInput(
-          mode: mode,
-          byTime: byTime,
-          value: value,
-          stopsMin: stopsMin,
-        );
-        return preview ?? AppStrings.paceInputPreviewUnavailable;
-      },
+      routeKm: targetKm,
+      prediction: prediction,
+      draft: PlanInputDraft(
+        mode: PlanInputMode.flatData,
+        distanceKm: targetKm,
+        paceSecPerKm: pace > 0 ? pace : null,
+        adjustedByTime: byTime,
+        adjustedTimeSec: byTime ? value : null,
+        stopsMin: stopsMin,
+      ),
+      previewFor: (choice) =>
+          _previewPlanInput(choice) ?? AppStrings.paceInputPreviewUnavailable,
+    );
+  }
+
+  /// Суммарные стоянки по промежуточным ПП, минуты (округлённо).
+  int get _totalStopsMinutes =>
+      (sumIntermediateStops(_stopsSecList(), _columns) / 60).round();
+
+  /// Пункт шестерёнки «Рассчитать план»: тот же диалог, что и при вводе
+  /// итогового времени или темпа.
+  Future<void> _showPlanCalculationDialog() async {
+    final targetKm = _totalTableDistance;
+    if (targetKm == null || targetKm <= 0) {
+      _showMessage(AppStrings.paceFillDistance);
+      return;
+    }
+    if (_planStartMinutes == null) {
+      _showMessage(AppStrings.paceFillStartTime);
+      return;
+    }
+    _hideKeyboard();
+    final prediction = await _predictAsphaltPace(targetKm);
+    if (!mounted) return;
+    final currentPace =
+        _planAnchor?.flatPaceSec ?? _overallPlannedPaceSeconds?.toDouble();
+    final choice = await showPlanInputDialog(
+      context,
+      routeKm: targetKm,
+      prediction: prediction,
+      draft: PlanInputDraft(
+        mode: PlanInputMode.flatData,
+        distanceKm: targetKm,
+        paceSecPerKm: currentPace,
+        stopsMin: _totalStopsMinutes,
+      ),
+      previewFor: (choice) =>
+          _previewPlanInput(choice) ?? AppStrings.paceInputPreviewUnavailable,
+    );
+    if (choice == null || !mounted) return;
+    _update(() {
+      if (_parseTimeBuffer(_planTimes[0]) == null) {
+        _planTimes[0] = _tableTimes[0];
+      }
+    });
+    _applyPlanChoice(choice);
+  }
+
+  /// Прогноз плоского темпа по личным асфальтовым трекам.
+  ///
+  /// Треки и профиль читаются один раз и кэшируются в состоянии. Если
+  /// асфальтовых треков нет, возвращает `null` — диалог предложит ввести
+  /// недавний забег вручную.
+  Future<PacePrediction?> _predictAsphaltPace(double targetKm) async {
+    if (!targetKm.isFinite || targetKm <= 0) return null;
+    final tracks = _calibrationTracks ??= await CalibrationTrackStore().load();
+    if (!mounted) return null;
+    final profile = _factorProfile ??= await FactorProfileStore().load();
+    if (!mounted) return null;
+    return predictAsphaltPace(
+      tracks: tracks,
+      profile: profile,
+      targetKm: targetKm,
     );
   }
 
@@ -131,23 +201,19 @@ extension _PacePlanPart on _PaceViewState {
 
   /// Текст предпросмотра «Плоский 6:00 → расчётный 6:38, итог 12:34 (со
   /// стоянками 45 мин)». Стоянки — суммарные минуты, распределяются по ПП.
-  String? _previewPlanInput({
-    required PlanInputMode mode,
-    required bool byTime,
-    required double value,
-    required int stopsMin,
-  }) {
+  String? _previewPlanInput(PlanInputChoice choice) {
     final segments = _planSegments();
-    final totalStopsSec = stopsMin * 60.0;
+    final totalStopsSec = choice.stopsMin * 60.0;
     final stops = distributeStops(
       columns: _columns,
       totalSec: totalStopsSec,
       current: _stopsSecList(),
     );
     final r = planFromInput(
-      mode: mode,
-      byTime: byTime,
-      value: value,
+      mode: choice.mode,
+      reference: choice.reference,
+      byTime: choice.byTime,
+      value: choice.value,
       segments: segments,
       stopsSec: stops,
       totalStopsSec: totalStopsSec,
@@ -158,16 +224,18 @@ extension _PacePlanPart on _PaceViewState {
     final moving = p.movingPaceSec == null
         ? ''
         : formatPaceSeconds(p.movingPaceSec!.round());
-    if (mode == PlanInputMode.flatData && p.flatPaceSec != null) {
+    if (p.flatPaceSec != null) {
       return '${AppStrings.paceInputPreviewFlat} '
           '${formatPaceSeconds(p.flatPaceSec!.round())} → '
           '${AppStrings.paceInputPreviewCalc} $moving, '
           '${AppStrings.paceInputPreviewTotal} $total '
-          '(${AppStrings.paceInputPreviewStops} $stopsMin ${AppStrings.paceInputMinutesShort})';
+          '(${AppStrings.paceInputPreviewStops} ${choice.stopsMin} '
+          '${AppStrings.paceInputMinutesShort})';
     }
     return '${AppStrings.paceInputPreviewCalc} $moving, '
         '${AppStrings.paceInputPreviewTotal} $total '
-        '(${AppStrings.paceInputPreviewStops} $stopsMin ${AppStrings.paceInputMinutesShort})';
+        '(${AppStrings.paceInputPreviewStops} ${choice.stopsMin} '
+        '${AppStrings.paceInputMinutesShort})';
   }
 
   String _hmText(int seconds) {
@@ -212,9 +280,10 @@ extension _PacePlanPart on _PaceViewState {
       final paceSeconds = (duration * 60 / distance).round();
       _applyPlanSchedule(paceSeconds, totalMinutes: duration);
       _setFlatAnchorFromTime(duration * 60.0);
+      _planSource = PlanSource.flat(paceSeconds.toDouble());
       _resetPlannedSummary();
     });
-    _applyPlanChoice(choice, byTime: true, value: duration * 60.0);
+    if (choice != null) _applyPlanChoice(choice);
     return true;
   }
 
@@ -253,9 +322,10 @@ extension _PacePlanPart on _PaceViewState {
       if (!planStartFilled) _planTimes[0] = _tableTimes[0];
       _applyPlanSchedule(pace);
       _setFlatAnchor(pace.toDouble());
+      _planSource = PlanSource.flat(pace.toDouble());
       _resetPlannedSummary();
     });
-    _applyPlanChoice(choice, byTime: false, value: pace.toDouble());
+    if (choice != null) _applyPlanChoice(choice);
     return true;
   }
 
@@ -334,13 +404,8 @@ extension _PacePlanPart on _PaceViewState {
   }
 
   /// Применяет выбор диалога: опора по режиму, стоянки — суммарные минуты,
-  /// распределённые по ПП. Без выбора (`null`) ничего не меняет.
-  void _applyPlanChoice(
-    PlanInputChoice? choice, {
-    required bool byTime,
-    required double value,
-  }) {
-    if (choice == null) return;
+  /// распределённые по ПП. Возвращает false, если данных недостаточно.
+  bool _applyPlanChoice(PlanInputChoice choice) {
     final totalStopsSec = choice.stopsMin * 60.0;
     final stops = distributeStops(
       columns: _columns,
@@ -349,18 +414,65 @@ extension _PacePlanPart on _PaceViewState {
     );
     final r = planFromInput(
       mode: choice.mode,
-      byTime: byTime,
-      value: value,
+      reference: choice.reference,
+      byTime: choice.byTime,
+      value: choice.value,
       segments: _planSegments(),
       stopsSec: stops,
       totalStopsSec: totalStopsSec,
     );
-    if (r == null) return;
+    if (r == null) return false;
+    final movingPace = r.preview.movingPaceSec;
+    final source = switch (choice.mode) {
+      PlanInputMode.flatData => _sourceFromChoice(
+        choice,
+        r.preview.flatPaceSec,
+      ),
+      PlanInputMode.withAdjustment =>
+        movingPace == null
+            ? const PlanSource.none()
+            : PlanSource.adjusted(movingPace),
+    };
     _update(() {
-      _planAnchor = _toPlanAnchor(r.anchor);
       _setStopsSecList(stops);
-      _recomputeMountainPlan();
+      _planSource = source;
+      if (_mountainEnabled) {
+        _planAnchor = _toPlanAnchor(r.anchor);
+        if (!_recomputeMountainPlan()) {
+          _planSource = const PlanSource.none();
+        }
+        return;
+      }
+      // Без горного режима опора не нужна: раскладываем ровным темпом.
+      if (movingPace == null || movingPace <= 0) return;
+      final totalMinutes = r.preview.totalSec == null
+          ? null
+          : (r.preview.totalSec! / 60).round();
+      _applyPlanSchedule(movingPace.round(), totalMinutes: totalMinutes);
     });
+    return true;
+  }
+
+  /// Источник для подписи «План» по введённому опорному забегу.
+  PlanSource _sourceFromChoice(PlanInputChoice choice, double? flatPaceSec) {
+    final reference = choice.reference;
+    if (reference == null) return const PlanSource.none();
+    return PlanSource.reference(
+      km: reference.distanceKm,
+      sec: reference.timeSec,
+      riegel: reference.riegel,
+      paceSec: flatPaceSec,
+    );
+  }
+
+  /// Источник для автозаполнения: самый длинный асфальтовый трек и Ригель.
+  PlanSource _sourceFromPrediction(PacePrediction prediction) {
+    return PlanSource.reference(
+      km: prediction.referenceKm,
+      sec: prediction.referenceKm * prediction.referenceFlatPaceSecPerKm,
+      riegel: true,
+      paceSec: prediction.flatPaceSecPerKm,
+    );
   }
 
   PlanAnchor _toPlanAnchor(PlanInputAnchor a) => switch (a.mode) {
@@ -431,6 +543,7 @@ extension _PacePlanPart on _PaceViewState {
 
   /// Ручная правка сегмента переводит опору в `manual` (§7.2).
   void _markManualAnchor() {
+    _planSource = const PlanSource.none();
     if (!_mountainEnabled) return;
     _planAnchor = const PlanAnchor.manual();
   }

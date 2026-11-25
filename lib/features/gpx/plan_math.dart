@@ -3,6 +3,8 @@
 /// Работает в секундах. Строки `ччмм` и UI сюда не попадают.
 library;
 
+import 'dart:math' as math;
+
 /// Сегмент плана между двумя колонками ПП.
 class PlanSegment {
   const PlanSegment({
@@ -344,7 +346,48 @@ RecomputedPlan? recomputePlan({
 }
 
 /// Режим ввода итога в диалоге «плоские / с поправкой» (§7.3).
+///
+/// [flatData] — ввод опорного забега (дистанция и время) или плоского темпа;
+/// к результату применяются GAP и окружение. [withAdjustment] — введённое
+/// время/темп уже учитывает высоты маршрута.
 enum PlanInputMode { flatData, withAdjustment }
+
+/// Опорный результат для «плоских данных»: дистанция и время.
+///
+/// [riegel] включает падение темпа: время на целевой дистанции
+/// `T = T0 · (D / D0)^k`. Без него темп считается ровным.
+class PlanReference {
+  const PlanReference({
+    required this.distanceKm,
+    required this.timeSec,
+    this.riegel = true,
+    this.exponent = 1.06,
+  });
+
+  final double distanceKm;
+  final double timeSec;
+  final bool riegel;
+
+  /// Показатель Ригеля. По умолчанию классический 1.06; для личных треков
+  /// передаётся подобранный `k`.
+  final double exponent;
+
+  bool get isValid =>
+      distanceKm.isFinite &&
+      distanceKm > 0 &&
+      timeSec.isFinite &&
+      timeSec > 0 &&
+      exponent.isFinite &&
+      exponent > 0;
+
+  /// Ровный темп, приведённый к [targetKm], сек/км.
+  double flatPaceAt(double targetKm) {
+    final pace = timeSec / distanceKm;
+    if (!riegel || targetKm <= 0) return pace;
+    final ratio = targetKm / distanceKm;
+    return pace * math.pow(ratio, exponent - 1).toDouble();
+  }
+}
 
 /// Итог для диалога и предпросмотра (в таблицу не попадает).
 class PlanPreview {
@@ -381,30 +424,29 @@ class PlanInputAnchor {
 
 /// Строит опору и предпросмотр по введённому итогу.
 ///
-/// [byTime] — ввод времени (`value` = сек итога), иначе ввод темпа
-/// (`value` = сек/км). [stopsSec] — стоянки по колонкам (сек), уже
-/// распределённые по ПП; [totalStopsSec] — их сумма.
+/// [mode] — «плоские данные» или «уже с поправкой». В плоском режиме нужен
+/// [reference]: опорная дистанция и время. В режиме с поправкой используются
+/// [byTime] (ввод итогового времени, `value` = сек) и [value] (ходовой темп,
+/// сек/км).
+/// [stopsSec] — стоянки по колонкам (сек), уже распределённые по ПП;
+/// [totalStopsSec] — их сумма.
 /// Возвращает null, если данных недостаточно.
 ({PlanInputAnchor anchor, PlanPreview preview})? planFromInput({
   required PlanInputMode mode,
-  required bool byTime,
-  required double value,
   required List<PlanSegment> segments,
   required List<double> stopsSec,
   required double totalStopsSec,
+  PlanReference? reference,
+  bool byTime = false,
+  double value = 0,
 }) {
   final distance = totalDistanceKm(segments);
-  if (distance <= 0 || value <= 0) return null;
+  if (distance <= 0) return null;
 
   if (mode == PlanInputMode.flatData) {
-    final p0 = byTime
-        ? flatPaceForTotalTime(
-            segments: segments,
-            stopsSec: stopsSec,
-            totalSec: value,
-          )
-        : value;
-    if (p0 == null || p0 <= 0) return null;
+    if (reference == null || !reference.isValid) return null;
+    final p0 = reference.flatPaceAt(distance);
+    if (!p0.isFinite || p0 <= 0) return null;
     final movingTotal = movingFromFlatPace(
       segments,
       p0,
@@ -419,6 +461,8 @@ class PlanInputAnchor {
       ),
     );
   }
+
+  if (value <= 0) return null;
 
   if (byTime) {
     final moving = movingForTargetTime(

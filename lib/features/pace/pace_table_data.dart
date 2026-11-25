@@ -1,6 +1,7 @@
 import '../map/manual_coverage_mark.dart';
 import 'environment_data.dart';
 import 'mountain_data.dart';
+import 'plan_source.dart';
 
 /// Источник, из которого посчитаны итоговые плановые показатели.
 enum PacePlannedSummarySource { none, pace, time }
@@ -28,6 +29,8 @@ class PaceTableData {
     this.plannedTimeOverride = '',
     this.plannedSummarySource = PacePlannedSummarySource.none,
     this.seeded = false,
+    this.autofillDone = false,
+    this.planSource = const PlanSource.none(),
     List<int> boldColumns = const <int>[],
     this.mountain = MountainData.empty,
     this.environment = EnvironmentSettings.empty,
@@ -90,6 +93,11 @@ class PaceTableData {
         data['plannedSummarySource'],
       ),
       seeded: data['seeded'] is bool ? data['seeded'] as bool : false,
+      autofillDone: data['autofillDone'] is bool
+          ? data['autofillDone'] as bool
+          : false,
+      planSource:
+          PlanSource.tryFromJson(data['planSource']) ?? const PlanSource.none(),
       boldColumns: boldColumns,
       mountain: MountainData.tryFromJson(data['mountain'], columns: columns),
       environment: EnvironmentSettings.tryFromJson(data['environment']),
@@ -114,6 +122,14 @@ class PaceTableData {
 
   /// Стартовые данные для этой таблицы уже применялись или проверялись.
   final bool seeded;
+
+  /// Автозаполнение плана прогнозом уже пробовали: не повторяем, даже если
+  /// пользователь потом очистил план вручную.
+  final bool autofillDone;
+
+  /// Откуда посчитан план: подпись ряда «План». Ручная правка сбрасывает в
+  /// [PlanSourceKind.none].
+  final PlanSource planSource;
   final List<int> boldColumns;
 
   /// Горный режим: стоянки, опора плана, треки и ручные высоты.
@@ -142,6 +158,8 @@ class PaceTableData {
       'plannedTimeOverride': plannedTimeOverride,
       'plannedSummarySource': plannedSummarySource.name,
       'seeded': seeded,
+      'autofillDone': autofillDone,
+      'planSource': planSource.toJson(),
       'boldColumns': boldColumns,
       'mountain': mountain.toJson(),
       'environment': environment.toJson(),

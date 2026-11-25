@@ -113,9 +113,10 @@ void main() {
     );
 
     final edited = applyManualCoverageOverrides(runs, [mark]);
-    // 200 м грунта (1.1) + 400 м песка (1.3) + 400 м грунта (1.1).
+    // 200 м грунта (1.1) + 400 м песка (1.1 × 1.30/1.05) + 400 м грунта
+    // (1.1): отношение берётся из стартового профиля.
     final factor = factorBetweenRuns(edited, 0, 1000);
-    expect(factor, closeTo(1.18, 1e-9));
+    expect(factor, closeTo(1.204761904761905, 1e-9));
     // Вне покрытия множитель нейтральный.
     expect(factorBetweenRuns(edited, 2000, 3000), 1.0);
   });

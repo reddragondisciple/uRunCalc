@@ -48,6 +48,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/build/
 
 # Release-подпись Android: ключи и пароли не коммитим
 /android/key.properties

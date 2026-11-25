@@ -66,8 +66,18 @@ TrackMetrics computeTrackMetrics(GpxTrack track) {
   final cum2 = List<double>.filled(n, 0);
   final cum3 = List<double>.filled(n, 0);
   final hasEle = track.hasElevation;
+  final segmentStarts = track.segmentStarts.toSet();
 
   for (var i = 1; i < n; i++) {
+    // Между сегментами записи может быть произвольный скачок координат
+    // (пауза, переезд, склейка файлов). Это не пройденный путь: длину
+    // считаем только внутри сегментов, иначе она раздувается на величину
+    // скачка.
+    if (segmentStarts.contains(i)) {
+      cum2[i] = cum2[i - 1];
+      cum3[i] = cum3[i - 1];
+      continue;
+    }
     final ds2 = haversineMeters(
       track.lats[i - 1],
       track.lons[i - 1],

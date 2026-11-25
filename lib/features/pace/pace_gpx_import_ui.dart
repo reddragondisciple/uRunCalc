@@ -2,11 +2,14 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/app_strings.dart';
+import '../../core/time_math.dart';
 import '../gpx/checkpoint_matching.dart';
 import '../gpx/gpx_import.dart';
 import '../gpx/gpx_parser.dart';
 import '../gpx/plan_math.dart';
 import '../gpx/track_parse.dart';
+import 'pace_calculations.dart';
+import 'pace_prediction.dart';
 
 /// Ошибка выбора/чтения файла трека. Текст уже готов для показа пользователю.
 class TrackFilePickException implements Exception {
@@ -44,7 +47,31 @@ class TrackFilePicker {
       throw const TrackFilePickException(AppStrings.paceTrackReadError);
     }
     if (file == null) return null;
+    return _read(file);
+  }
 
+  /// Выбирает несколько GPX за один системный диалог.
+  ///
+  /// Пустой список — пользователь отменил выбор. Если не удалось прочитать
+  /// конкретный файл, бросает [TrackFilePickException] с его именем.
+  static Future<List<PickedTrackFile>> pickMany() async {
+    List<XFile> files;
+    try {
+      files = await openFiles(
+        confirmButtonText: AppStrings.paceTrackImportTitle,
+      );
+    } catch (error) {
+      debugPrint('uRunCalc: файловый диалог недоступен: $error');
+      throw const TrackFilePickException(AppStrings.paceTrackReadError);
+    }
+    final result = <PickedTrackFile>[];
+    for (final file in files) {
+      result.add(await _read(file));
+    }
+    return result;
+  }
+
+  static Future<PickedTrackFile> _read(XFile file) async {
     try {
       // Размер проверяем до чтения, чтобы не тянуть в память гигантский файл.
       final bytes = await file.length();
@@ -279,91 +306,390 @@ String importErrorText(GpxImportError error) {
   }
 }
 
-/// Результат диалога «плоские / с поправкой».
-class PlanInputChoice {
-  const PlanInputChoice({required this.mode, required this.stopsMin});
+/// Начальные значения диалога плана.
+class PlanInputDraft {
+  const PlanInputDraft({
+    this.mode = PlanInputMode.withAdjustment,
+    this.distanceKm,
+    this.paceSecPerKm,
+    this.adjustedTimeSec,
+    this.riegel = true,
+    this.useTracks = false,
+    this.adjustedByTime = false,
+    this.stopsMin = 0,
+  });
 
   final PlanInputMode mode;
 
-  /// Суммарные стоянки, минуты (0 — без стоянок).
+  /// Опорная дистанция для «плоских данных». `null` — дистанция маршрута.
+  final double? distanceKm;
+
+  /// Начальный темп: плоский для [PlanInputMode.flatData] и ходовой для
+  /// [PlanInputMode.withAdjustment].
+  final double? paceSecPerKm;
+
+  /// Итоговое время режима «с поправкой», сек. Нужно, когда последним
+  /// правили время: из него восстанавливается ходовой темп.
+  final double? adjustedTimeSec;
+
+  final bool riegel;
+  final bool useTracks;
+
+  /// В режиме «с поправкой» последним правили время, а не темп.
+  final bool adjustedByTime;
   final int stopsMin;
 }
 
-/// Диалог ввода итога (§7.3): переключатель, стоянки и предпросмотр.
-/// [previewFor] строит текст предпросмотра по выбранному режиму и стоянкам.
+/// Результат диалога «плоские / с поправкой».
+class PlanInputChoice {
+  const PlanInputChoice({
+    required this.mode,
+    required this.stopsMin,
+    this.reference,
+    this.byTime = false,
+    this.value = 0,
+  });
+
+  final PlanInputMode mode;
+  final int stopsMin;
+
+  /// Опорный забег для [PlanInputMode.flatData].
+  final PlanReference? reference;
+
+  /// Для [PlanInputMode.withAdjustment]: введено время (`true`) или темп.
+  final bool byTime;
+  final double value;
+}
+
+/// Строит текст предпросмотра по текущему выбору диалога.
+typedef PlanPreviewBuilder = String Function(PlanInputChoice choice);
+
+/// Диалог ввода итога (§7.3): режим, опорный забег, треки, стоянки.
+///
+/// [routeKm] — дистанция маршрута: к ней приводится опорный забег и в ней
+/// измеряется темп режима «с поправкой». [prediction] — прогноз по личным
+/// трекам; если он есть, его можно подставить в поля одним переключателем.
 Future<PlanInputChoice?> showPlanInputDialog(
   BuildContext context, {
-  required String Function(PlanInputMode mode, int stopsMin) previewFor,
+  required double routeKm,
+  required PlanPreviewBuilder previewFor,
+  PacePrediction? prediction,
+  PlanInputDraft draft = const PlanInputDraft(),
 }) {
   return showDialog<PlanInputChoice>(
     context: context,
     builder: (dialogContext) {
-      return _PlanInputDialog(previewFor: previewFor);
+      return _PlanInputDialog(
+        routeKm: routeKm,
+        previewFor: previewFor,
+        prediction: prediction,
+        draft: draft,
+      );
     },
   );
 }
 
 class _PlanInputDialog extends StatefulWidget {
-  const _PlanInputDialog({required this.previewFor});
+  const _PlanInputDialog({
+    required this.routeKm,
+    required this.previewFor,
+    required this.prediction,
+    required this.draft,
+  });
 
-  final String Function(PlanInputMode mode, int stopsMin) previewFor;
+  final double routeKm;
+  final PlanPreviewBuilder previewFor;
+  final PacePrediction? prediction;
+  final PlanInputDraft draft;
 
   @override
   State<_PlanInputDialog> createState() => _PlanInputDialogState();
 }
 
 class _PlanInputDialogState extends State<_PlanInputDialog> {
-  PlanInputMode _mode = PlanInputMode.withAdjustment;
-  final _stopsController = TextEditingController(text: '0');
+  late PlanInputMode _mode;
+  final _stopsController = TextEditingController();
+  final _flatDistance = TextEditingController();
+  final _flatPace = TextEditingController();
+  final _flatTime = TextEditingController();
+  final _adjustedPace = TextEditingController();
+  final _adjustedTime = TextEditingController();
+  late bool _riegel;
+  late bool _useTracks;
+  bool _adjustedByTime = false;
+
+  double get _routeKm => widget.routeKm > 0 ? widget.routeKm : 1;
+
+  double get _exponent => _useTracks
+      ? (widget.prediction?.exponent ?? pacePredictionPriorExponent)
+      : pacePredictionPriorExponent;
+
+  int get _stopsMin => int.tryParse(_stopsController.text.trim()) ?? 0;
+
+  int get _stopsSec => _stopsMin * 60;
+
+  @override
+  void initState() {
+    super.initState();
+    final draft = widget.draft;
+    _mode = draft.mode;
+    _riegel = draft.riegel;
+    _useTracks = draft.useTracks && widget.prediction != null;
+    _adjustedByTime = draft.adjustedByTime;
+    _stopsController.text = '${draft.stopsMin}';
+
+    final distance = draft.distanceKm ?? _routeKm;
+    final pace = draft.paceSecPerKm;
+    final time = pace == null ? null : pace * distance;
+    _flatDistance.text = PaceTableCalculator.formatDistanceValue(distance);
+    _flatPace.text = pace == null ? '' : formatPaceSeconds(pace.round());
+    _flatTime.text = time == null ? '' : formatTimeInput(time.round());
+
+    if (draft.adjustedByTime) {
+      final sec = draft.adjustedTimeSec;
+      _adjustedTime.text = sec == null ? '' : formatTimeInput(sec.round());
+      _adjustedPace.text = sec == null
+          ? ''
+          : formatPaceSeconds(((sec - _stopsSec) / _routeKm).round());
+    } else {
+      _adjustedPace.text = pace == null ? '' : formatPaceSeconds(pace.round());
+      _adjustedTime.text = pace == null
+          ? ''
+          : formatTimeInput((pace * _routeKm + _stopsSec).round());
+    }
+
+    if (_useTracks) _fillFromPrediction();
+  }
 
   @override
   void dispose() {
     _stopsController.dispose();
+    _flatDistance.dispose();
+    _flatPace.dispose();
+    _flatTime.dispose();
+    _adjustedPace.dispose();
+    _adjustedTime.dispose();
     super.dispose();
   }
 
-  int get _stopsMin => int.tryParse(_stopsController.text.trim()) ?? 0;
+  bool get _flatValid {
+    final km = parseDecimal(_flatDistance.text);
+    final pace = parsePaceInput(_flatPace.text);
+    final time = parseTimeInput(_flatTime.text);
+    return km != null && km > 0 && pace != null && pace > 0 && time != null;
+  }
+
+  bool get _adjustedValid {
+    if (_adjustedByTime) {
+      final time = parseTimeInput(_adjustedTime.text);
+      return time != null && time > _stopsSec;
+    }
+    final pace = parsePaceInput(_adjustedPace.text);
+    return pace != null && pace > 0;
+  }
+
+  bool get _canConfirm =>
+      _mode == PlanInputMode.flatData ? _flatValid : _adjustedValid;
+
+  PlanInputChoice _buildChoice() {
+    if (_mode == PlanInputMode.flatData) {
+      final km = parseDecimal(_flatDistance.text) ?? 0;
+      final time = parseTimeInput(_flatTime.text) ?? 0;
+      return PlanInputChoice(
+        mode: _mode,
+        stopsMin: _stopsMin,
+        reference: km > 0 && time > 0
+            ? PlanReference(
+                distanceKm: km,
+                timeSec: time.toDouble(),
+                riegel: _riegel,
+                exponent: _exponent,
+              )
+            : null,
+      );
+    }
+    return PlanInputChoice(
+      mode: _mode,
+      stopsMin: _stopsMin,
+      byTime: _adjustedByTime,
+      value: _adjustedByTime
+          ? (parseTimeInput(_adjustedTime.text) ?? 0).toDouble()
+          : (parsePaceInput(_adjustedPace.text) ?? 0).toDouble(),
+    );
+  }
+
+  void _setText(TextEditingController controller, String text) {
+    if (controller.text == text) return;
+    controller.text = text;
+  }
+
+  /// Подставляет опорный забег из прогноза по трекам.
+  void _fillFromPrediction() {
+    final prediction = widget.prediction;
+    if (prediction == null) return;
+    final km = prediction.referenceKm;
+    final pace = prediction.referenceFlatPaceSecPerKm.round();
+    if (km <= 0 || pace <= 0) return;
+    _setText(_flatDistance, PaceTableCalculator.formatDistanceValue(km));
+    _setText(_flatPace, formatPaceSeconds(pace));
+    _setText(_flatTime, formatTimeInput((km * pace).round()));
+    _riegel = true;
+  }
+
+  void _onFlatDistanceChanged(String value) {
+    final km = parseDecimal(value);
+    final pace = parsePaceInput(_flatPace.text);
+    if (km != null && km > 0 && pace != null && pace > 0) {
+      _setText(_flatTime, formatTimeInput((km * pace).round()));
+    }
+    setState(() {});
+  }
+
+  void _onFlatPaceChanged(String value) {
+    final km = parseDecimal(_flatDistance.text);
+    final pace = parsePaceInput(value);
+    if (km != null && km > 0 && pace != null && pace > 0) {
+      _setText(_flatTime, formatTimeInput((km * pace).round()));
+    }
+    setState(() {});
+  }
+
+  void _onFlatTimeChanged(String value) {
+    final km = parseDecimal(_flatDistance.text);
+    final time = parseTimeInput(value);
+    if (km != null && km > 0 && time != null && time > 0) {
+      _setText(_flatPace, formatPaceSeconds((time / km).round()));
+    }
+    setState(() {});
+  }
+
+  void _onAdjustedPaceChanged(String value) {
+    _adjustedByTime = false;
+    final pace = parsePaceInput(value);
+    if (pace != null && pace > 0) {
+      _setText(
+        _adjustedTime,
+        formatTimeInput((pace * _routeKm + _stopsSec).round()),
+      );
+    }
+    setState(() {});
+  }
+
+  void _onAdjustedTimeChanged(String value) {
+    _adjustedByTime = true;
+    final time = parseTimeInput(value);
+    final moving = time == null ? null : time - _stopsSec;
+    if (moving != null && moving > 0) {
+      _setText(_adjustedPace, formatPaceSeconds((moving / _routeKm).round()));
+    }
+    setState(() {});
+  }
+
+  void _onStopsChanged(String value) {
+    if (!_adjustedByTime) {
+      final pace = parsePaceInput(_adjustedPace.text);
+      if (pace != null && pace > 0) {
+        _setText(
+          _adjustedTime,
+          formatTimeInput((pace * _routeKm + _stopsSec).round()),
+        );
+      }
+    }
+    setState(() {});
+  }
+
+  void _applyDistancePreset(String value) {
+    _setText(_flatDistance, value);
+    _onFlatDistanceChanged(value);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final choice = _buildChoice();
+    final prediction = widget.prediction;
     return AlertDialog(
       title: const Text(AppStrings.paceInputModeTitle),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SegmentedButton<PlanInputMode>(
-            key: const ValueKey('plan-input-mode'),
-            segments: const [
-              ButtonSegment(
-                value: PlanInputMode.flatData,
-                label: Text(AppStrings.paceInputModeFlat),
-              ),
-              ButtonSegment(
-                value: PlanInputMode.withAdjustment,
-                label: Text(AppStrings.paceInputModeAdjusted),
-              ),
-            ],
-            selected: {_mode},
-            onSelectionChanged: (selection) =>
-                setState(() => _mode = selection.first),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const ValueKey('plan-input-stops'),
-            controller: _stopsController,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: AppStrings.paceInputStopsLabel,
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              key: const ValueKey('plan-input-mode'),
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final mode in PlanInputMode.values)
+                  ChoiceChip(
+                    label: Text(_modeLabel(mode)),
+                    selected: _mode == mode,
+                    onSelected: (_) => setState(() => _mode = mode),
+                  ),
+              ],
             ),
-            onChanged: (_) => setState(() {}),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            widget.previewFor(_mode, _stopsMin),
-            key: const ValueKey('plan-input-preview'),
-          ),
-        ],
+            const SizedBox(height: 12),
+            if (_mode == PlanInputMode.flatData) ...[
+              _flatFields(),
+              const SizedBox(height: 4),
+              SwitchListTile(
+                key: const ValueKey('plan-input-use-tracks'),
+                value: _useTracks,
+                onChanged: prediction == null
+                    ? null
+                    : (enabled) {
+                        setState(() {
+                          _useTracks = enabled;
+                          if (enabled) _fillFromPrediction();
+                        });
+                      },
+                title: const Text(AppStrings.paceInputUseTracks),
+                subtitle: Text(
+                  prediction == null
+                      ? AppStrings.pacePredictionUnavailable
+                      : AppStrings.paceInputUseTracksHint,
+                ),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+              ),
+              if (_useTracks && prediction != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8, bottom: 4),
+                  child: Text(
+                    _predictionText(prediction),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              CheckboxListTile(
+                key: const ValueKey('plan-input-riegel'),
+                value: _riegel,
+                onChanged: (value) => setState(() => _riegel = value ?? false),
+                title: const Text(AppStrings.paceInputRiegel),
+                subtitle: const Text(AppStrings.paceInputRiegelHint),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+              ),
+            ] else ...[
+              _adjustedFields(),
+            ],
+            const SizedBox(height: 8),
+            TextField(
+              key: const ValueKey('plan-input-stops'),
+              controller: _stopsController,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: AppStrings.paceInputStopsLabel,
+                isDense: true,
+              ),
+              onChanged: _onStopsChanged,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              widget.previewFor(choice),
+              key: const ValueKey('plan-input-preview'),
+            ),
+          ],
+        ),
       ),
       actions: [
         TextButton(
@@ -371,13 +697,257 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
           child: const Text(AppStrings.cancel),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(
-            context,
-            PlanInputChoice(mode: _mode, stopsMin: _stopsMin),
-          ),
+          onPressed: !_canConfirm
+              ? null
+              : () => Navigator.pop(context, _buildChoice()),
           child: const Text(AppStrings.paceRecalcAction),
         ),
       ],
     );
   }
+
+  String _modeLabel(PlanInputMode mode) => switch (mode) {
+    PlanInputMode.flatData => AppStrings.paceInputModeFlat,
+    PlanInputMode.withAdjustment => AppStrings.paceInputModeAdjusted,
+  };
+
+  Widget _flatFields() {
+    return Column(
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('plan-input-flat-distance'),
+                controller: _flatDistance,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: AppStrings.paceInputDistance,
+                  isDense: true,
+                ),
+                onChanged: _onFlatDistanceChanged,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 2, top: 2),
+              child: _distancePresetButton(),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          key: const ValueKey('plan-input-flat-pace'),
+          controller: _flatPace,
+          keyboardType: TextInputType.datetime,
+          decoration: const InputDecoration(
+            labelText: AppStrings.paceInputPace,
+            isDense: true,
+          ),
+          onChanged: _onFlatPaceChanged,
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          key: const ValueKey('plan-input-flat-time'),
+          controller: _flatTime,
+          keyboardType: TextInputType.datetime,
+          decoration: const InputDecoration(
+            labelText: AppStrings.paceInputTime,
+            isDense: true,
+          ),
+          onChanged: _onFlatTimeChanged,
+        ),
+      ],
+    );
+  }
+
+  Widget _adjustedFields() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '${AppStrings.paceInputRouteDistance}: '
+          '${PaceTableCalculator.formatDistanceValue(_routeKm)} '
+          '${AppStrings.paceHintKm}',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          key: const ValueKey('plan-input-adjusted-pace'),
+          controller: _adjustedPace,
+          keyboardType: TextInputType.datetime,
+          decoration: const InputDecoration(
+            labelText: AppStrings.paceInputAdjustedPace,
+            isDense: true,
+          ),
+          onChanged: _onAdjustedPaceChanged,
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          key: const ValueKey('plan-input-adjusted-time'),
+          controller: _adjustedTime,
+          keyboardType: TextInputType.datetime,
+          decoration: const InputDecoration(
+            labelText: AppStrings.paceInputAdjustedTime,
+            isDense: true,
+          ),
+          onChanged: _onAdjustedTimeChanged,
+        ),
+      ],
+    );
+  }
+
+  /// Готовые дистанции, как в режиме Pace: марафон, полумарафон, 10 и 5 км.
+  Widget _distancePresetButton() {
+    return PopupMenuButton<String>(
+      key: const ValueKey('plan-input-distance-presets'),
+      tooltip: AppStrings.paceDistancePresets,
+      padding: EdgeInsets.zero,
+      onSelected: _applyDistancePreset,
+      itemBuilder: (context) => [
+        for (final value in const ['42.195', '21.097', '10', '5'])
+          PopupMenuItem<String>(
+            key: ValueKey('plan-input-distance-preset-$value'),
+            value: value,
+            child: Text(switch (value) {
+              '42.195' => '$value — ${AppStrings.paceMarathon}',
+              '21.097' => '$value — ${AppStrings.paceHalfMarathon}',
+              _ => '$value ${AppStrings.paceHintKm}',
+            }),
+          ),
+      ],
+      child: Container(
+        width: 34,
+        height: 40,
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: const Icon(Icons.arrow_drop_down, size: 20),
+      ),
+    );
+  }
+
+  String _predictionText(PacePrediction prediction) {
+    final pace = formatPaceSeconds(prediction.flatPaceSecPerKm.round());
+    final parts = <String>['${AppStrings.pacePredictionSummary}: $pace /км'];
+    parts.add(
+      '${AppStrings.pacePredictionAsphaltBasis}: ${prediction.asphaltTracks}',
+    );
+    if (prediction.trailTracks > 0) {
+      parts.add(
+        '${AppStrings.pacePredictionTrailBasis}: ${prediction.trailTracks}',
+      );
+    }
+    if (prediction.quality == PacePredictionQuality.rough) {
+      parts.add(AppStrings.pacePredictionRough);
+    }
+    if (prediction.extrapolated) {
+      parts.add(AppStrings.pacePredictionExtrapolated);
+    }
+    return parts.join(' · ');
+  }
+}
+
+/// Разбирает темп: `м:сс`, `мм:сс` или цифры (`430` = 4:30).
+///
+/// Цифры без двоеточия короче трёх знаков считаются минутами: `45` = 45:00.
+int? parsePaceInput(String text) {
+  final value = text.trim();
+  if (value.isEmpty) return null;
+  if (value.contains(':')) {
+    final parts = value.split(':');
+    if (parts.length != 2) return null;
+    final minutes = int.tryParse(parts[0].trim());
+    final seconds = int.tryParse(parts[1].trim());
+    if (minutes == null || seconds == null) return null;
+    if (minutes < 0 || seconds < 0 || seconds > 59) return null;
+    return minutes * 60 + seconds;
+  }
+  final digits = value.replaceAll(RegExp(r'\D'), '');
+  if (digits.isEmpty) return null;
+  if (digits.length <= 2) {
+    final minutes = int.tryParse(digits);
+    return minutes == null ? null : minutes * 60;
+  }
+  final buffer = digits.padLeft(4, '0');
+  final minutes = int.tryParse(buffer.substring(0, buffer.length - 2));
+  final seconds = int.tryParse(buffer.substring(buffer.length - 2));
+  if (minutes == null || seconds == null || seconds > 59) return null;
+  return minutes * 60 + seconds;
+}
+
+/// Разбирает время: `ч:мм:сс`, `ч:мм`, `мм:сс` или минуты.
+///
+/// Две части с первым числом больше 23 трактуются как минуты и секунды
+/// (`45:00` = 45 минут), иначе — как часы и минуты (`4:30` = 4 ч 30 мин).
+int? parseTimeInput(String text) {
+  final value = text.trim();
+  if (value.isEmpty) return null;
+  if (value.contains(':')) {
+    final parts = value.split(':');
+    if (parts.length == 2) {
+      final first = int.tryParse(parts[0].trim());
+      final second = int.tryParse(parts[1].trim());
+      if (first == null || second == null) return null;
+      if (first < 0 || second < 0 || second > 59) return null;
+      return first > 23 ? first * 60 + second : first * 3600 + second * 60;
+    }
+    return parseRaceDuration(value);
+  }
+  final digits = value.replaceAll(RegExp(r'\D'), '');
+  if (digits.isEmpty) return null;
+  final minutes = int.tryParse(digits);
+  return minutes == null ? null : minutes * 60;
+}
+
+/// Форматирует время для поля: `ч:мм` или `ч:мм:сс`.
+String formatTimeInput(int totalSeconds) {
+  final hours = totalSeconds ~/ 3600;
+  final minutes = (totalSeconds % 3600) ~/ 60;
+  final seconds = totalSeconds % 60;
+  final tail = minutes.toString().padLeft(2, '0');
+  if (seconds == 0) return '$hours:$tail';
+  return '$hours:$tail:${seconds.toString().padLeft(2, '0')}';
+}
+
+/// Разбирает время забега: `ч:мм`, `ч:мм:сс` или `д:чч:мм:сс`.
+///
+/// Две части трактуются как часы и минуты — так удобнее для марафона и
+/// ультры. Возвращает секунды или `null`, если формат неверный.
+int? parseRaceDuration(String text) {
+  final parts = text.trim().split(':');
+  if (parts.length < 2 || parts.length > 4) return null;
+
+  final values = <int>[];
+  for (final part in parts) {
+    final value = int.tryParse(part.trim());
+    if (value == null || value < 0) return null;
+    values.add(value);
+  }
+
+  final ok = switch (values.length) {
+    2 => values[1] <= 59,
+    3 => values[1] <= 59 && values[2] <= 59,
+    _ => values[1] <= 23 && values[2] <= 59 && values[3] <= 59,
+  };
+  if (!ok) return null;
+
+  final padded = <String>['0', '0', '0', '0'];
+  if (values.length == 2) {
+    padded[1] = values[0].toString();
+    padded[2] = values[1].toString();
+  } else if (values.length == 3) {
+    padded[1] = values[0].toString();
+    padded[2] = values[1].toString();
+    padded[3] = values[2].toString();
+  } else {
+    padded[0] = values[0].toString();
+    padded[1] = values[1].toString();
+    padded[2] = values[2].toString();
+    padded[3] = values[3].toString();
+  }
+  return parseDurationParts(padded);
 }

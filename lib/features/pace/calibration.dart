@@ -1,0 +1,987 @@
+/// Калибровка коэффициентов покрытия по личным трекам.
+///
+/// Чистая логика без Flutter: треки, агрегаты по покрытиям и регрессия.
+/// Экран только собирает треки и показывает результат.
+///
+/// Два режима:
+/// 1. внутритрековый контраст — если в треках есть и асфальт, и другое
+///    покрытие, свободный член на трек убирает день, погоду и бегуна;
+/// 2. сравнение с городским эталоном — если контраста нет, ровный темп
+///    раздела сравнивается с городским и помечается как грубая оценка.
+library;
+
+import 'dart:math' as math;
+
+import '../gpx/gap_model.dart';
+import '../gpx/parsed_track.dart';
+import 'weather_summary.dart';
+import 'environment_data.dart';
+
+/// Минимальная длина класса в треке, чтобы он попал в регрессию, м.
+const double calibrationMinClassM = 250;
+
+/// Минимальная суммарная длина класса для показа коэффициента, м.
+const double calibrationMinClassTotalM = 1000;
+
+/// Минимальная ходовая длина трека, м.
+const double calibrationMinTrackM = 1000;
+
+/// Стопки: разрыв больше 60 с или скорость ниже 0.7 м/с не считаем бегом.
+const double calibrationMaxGapSec = 60;
+const double calibrationMinSpeedMps = 0.7;
+const double calibrationMinIntervalM = 0.5;
+
+/// Сценарий загрузки треков.
+enum CalibrationScenario {
+  city(
+    key: 'city',
+    label: 'Город / асфальт',
+    hint: 'Точка отсчёта: ровный темп на асфальте',
+    targetSurface: SurfaceType.asphalt,
+    applicable: false,
+  ),
+  paving(
+    key: 'paving',
+    label: 'Плитка и бетон',
+    hint: 'Твёрдое покрытие: плитка, бетон, брусчатка',
+    targetSurface: SurfaceType.pavingStones,
+  ),
+  dirtDry(
+    key: 'dirt_dry',
+    label: 'Сухой грунт',
+    hint: 'Трейл по сухому грунту и утоптанным тропам',
+    targetSurface: SurfaceType.dirt,
+  ),
+  ground(
+    key: 'ground',
+    label: 'Лесная подстилка',
+    hint: 'Земля, корни, лесная тропа',
+    targetSurface: SurfaceType.ground,
+  ),
+  grass(
+    key: 'grass',
+    label: 'Трава и луга',
+    hint: 'Поле, луг, степь',
+    targetSurface: SurfaceType.grass,
+  ),
+  mud(
+    key: 'mud',
+    label: 'Грязь и мокрый грунт',
+    hint: 'Размокший грунт, грязь, насыщенная почва',
+    targetSurface: SurfaceType.mud,
+  ),
+  sand(
+    key: 'sand',
+    label: 'Песок',
+    hint: 'Песчаные участки и дюны',
+    targetSurface: SurfaceType.sand,
+  ),
+  snow(
+    key: 'snow',
+    label: 'Снег и лёд',
+    hint: 'Укатанный снег, наст, зимняя трасса',
+    targetSurface: SurfaceType.snowPacked,
+  ),
+  mountains(
+    key: 'mountains',
+    label: 'Горы и большие перепады',
+    hint: 'Проверка GAP: коэффициент не меняется',
+    targetSurface: null,
+    applicable: false,
+  );
+
+  const CalibrationScenario({
+    required this.key,
+    required this.label,
+    required this.hint,
+    required this.targetSurface,
+    this.applicable = true,
+  });
+
+  final String key;
+  final String label;
+  final String hint;
+  final SurfaceType? targetSurface;
+
+  /// Можно ли применять результат к профилю.
+  final bool applicable;
+
+  /// Подменяет тип покрытия с учётом сценария.
+  ///
+  /// Сценарий «грязь» переводит грунтовые классы в грязь: OSM и растр
+  /// описывают поверхность, но не обязательно её состояние. Сценарий
+  /// «сухой грунт» наоборот не даёт случайной грязи испортить оценку.
+  SurfaceType adjustType(SurfaceType type) {
+    if (this == CalibrationScenario.mud &&
+        (type == SurfaceType.dirt ||
+            type == SurfaceType.ground ||
+            type == SurfaceType.compacted)) {
+      return SurfaceType.mud;
+    }
+    if (this == CalibrationScenario.dirtDry && type == SurfaceType.mud) {
+      return SurfaceType.dirt;
+    }
+    return type;
+  }
+
+  static CalibrationScenario? fromKey(String key) {
+    for (final scenario in values) {
+      if (scenario.key == key) return scenario;
+    }
+    return null;
+  }
+}
+
+/// Сумма ровного времени и длины по одному покрытию в треке.
+class CalibrationAggregate {
+  const CalibrationAggregate({required this.distanceM, required this.flatSec});
+
+  final double distanceM;
+
+  /// Время, приведённое к плоскому по Minetti (`Σ dt / gapFactor`).
+  final double flatSec;
+
+  double get flatPaceSecPerKm => distanceM > 0 ? flatSec / distanceM * 1000 : 0;
+
+  CalibrationAggregate operator +(CalibrationAggregate other) {
+    return CalibrationAggregate(
+      distanceM: distanceM + other.distanceM,
+      flatSec: flatSec + other.flatSec,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {'m': distanceM, 's': flatSec};
+
+  static CalibrationAggregate? tryFromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final distance = _double(raw['m']);
+    final sec = _double(raw['s']);
+    if (distance == null || sec == null || distance <= 0 || sec <= 0) {
+      return null;
+    }
+    return CalibrationAggregate(distanceM: distance, flatSec: sec);
+  }
+}
+
+/// Итог одного загруженного трека. Сырые точки не храним: для расчёта
+/// достаточно агрегатов по покрытиям.
+class CalibrationTrack {
+  const CalibrationTrack({
+    required this.id,
+    required this.name,
+    required this.scenario,
+    required this.totalKm,
+    required this.movingKm,
+    required this.ascentM,
+    required this.flatPaceSecPerKm,
+    required this.classifiedShare,
+    required this.classes,
+    required this.createdAt,
+    this.gapKm = 0,
+    this.city,
+    this.region,
+    this.avgHeartRate,
+    this.weather,
+  });
+
+  final String id;
+  final String name;
+  final CalibrationScenario scenario;
+  final double totalKm;
+  final double movingKm;
+  final double ascentM;
+  final double flatPaceSecPerKm;
+
+  /// Длина интервалов, выпавших из расчёта из-за разрыва во времени
+  /// (пауза, переезд, склейка файлов), км.
+  final double gapKm;
+
+  /// Доля ходовой длины, для которой OSM/растр дали покрытие.
+  final double classifiedShare;
+  final Map<SurfaceType, CalibrationAggregate> classes;
+  final DateTime createdAt;
+
+  /// Город старта, если удалось определить.
+  final String? city;
+
+  /// Регион старта: показывается, когда города нет.
+  final String? region;
+
+  /// Средний пульс трека, уд/мин. `null` — в файле пульса нет.
+  final double? avgHeartRate;
+
+  /// Погода за время трека. `null` — данных нет.
+  final WeatherSummary? weather;
+
+  bool get hasAutoSurface => classifiedShare > 0.05;
+
+  /// В файле есть заметные пропуски времени: часть пути не попала в темп.
+  bool get hasTimeGaps => gapKm >= 0.5;
+
+  /// Полная длина трека по координатам, включая разрывы, км.
+  double get pathKm => totalKm + gapKm;
+
+  /// Город, а если его нет — регион.
+  String? get place => city ?? region;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'scenario': scenario.key,
+    'totalKm': totalKm,
+    'movingKm': movingKm,
+    'ascentM': ascentM,
+    'flatPace': flatPaceSecPerKm,
+    if (gapKm > 0) 'gapKm': gapKm,
+    'classified': classifiedShare,
+    'classes': {
+      for (final entry in classes.entries) entry.key.name: entry.value.toJson(),
+    },
+    'createdMs': createdAt.millisecondsSinceEpoch,
+    if (city != null) 'city': city,
+    if (region != null) 'region': region,
+    if (avgHeartRate != null) 'hr': avgHeartRate,
+    if (weather != null) 'weather': weather!.toJson(),
+  };
+
+  static CalibrationTrack? tryFromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    final name = raw['name'];
+    final scenario = raw['scenario'];
+    if (id is! String || name is! String || scenario is! String) return null;
+    final parsedScenario = CalibrationScenario.fromKey(scenario);
+    if (parsedScenario == null) return null;
+    final totalKm = _double(raw['totalKm']);
+    final movingKm = _double(raw['movingKm']);
+    final ascentM = _double(raw['ascentM']);
+    final flatPace = _double(raw['flatPace']);
+    if (totalKm == null ||
+        movingKm == null ||
+        ascentM == null ||
+        flatPace == null ||
+        movingKm <= 0) {
+      return null;
+    }
+    final classes = <SurfaceType, CalibrationAggregate>{};
+    final rawClasses = raw['classes'];
+    if (rawClasses is Map) {
+      for (final entry in rawClasses.entries) {
+        final type = _surfaceFromName(entry.key.toString());
+        final aggregate = CalibrationAggregate.tryFromJson(entry.value);
+        if (type != null && aggregate != null) classes[type] = aggregate;
+      }
+    }
+    final createdMs = _double(raw['createdMs']);
+    return CalibrationTrack(
+      id: id,
+      name: name,
+      scenario: parsedScenario,
+      totalKm: totalKm,
+      movingKm: movingKm,
+      ascentM: ascentM,
+      flatPaceSecPerKm: flatPace,
+      classifiedShare: _double(raw['classified']) ?? 0,
+      classes: classes,
+      createdAt: createdMs == null
+          ? DateTime.fromMillisecondsSinceEpoch(0)
+          : DateTime.fromMillisecondsSinceEpoch(createdMs.round()),
+      gapKm: _double(raw['gapKm']) ?? 0,
+      city: _string(raw['city']),
+      region: _string(raw['region']),
+      avgHeartRate: _double(raw['hr']),
+      weather: WeatherSummary.tryFromJson(raw['weather']),
+    );
+  }
+
+  static String? _string(dynamic value) {
+    if (value is! String) return null;
+    final text = value.trim();
+    return text.isEmpty ? null : text;
+  }
+}
+
+/// Результат сборки трека: либо агрегаты, либо понятная ошибка.
+class CalibrationBuildResult {
+  const CalibrationBuildResult.track(this.track) : error = null;
+  const CalibrationBuildResult.failure(this.error) : track = null;
+
+  final CalibrationTrack? track;
+  final String? error;
+}
+
+/// Считает ровный темп и агрегаты по покрытиям.
+///
+/// [surfaceRuns] — участки OSM/растра в метрах от старта. Если их нет или
+/// они не покрывают участок, используется покрытие сценария.
+CalibrationBuildResult buildCalibrationTrack({
+  required String id,
+  required String name,
+  required CalibrationScenario scenario,
+  required ParsedTrack parsed,
+  List<SurfaceRun> surfaceRuns = const [],
+  DateTime? createdAt,
+  String? city,
+  String? region,
+  WeatherSummary? weather,
+}) {
+  final track = parsed.track;
+  if (track.length < 2) {
+    return const CalibrationBuildResult.failure('В треке меньше двух точек.');
+  }
+  if (!track.hasTime) {
+    return const CalibrationBuildResult.failure(
+      'В треке нет времени — по нему нельзя считать темп.',
+    );
+  }
+  if (parsed.metrics.totalDistance2d < calibrationMinTrackM) {
+    return const CalibrationBuildResult.failure('Трек короче 1 км.');
+  }
+
+  final segments = track.segmentStarts.toSet();
+  final classes = <SurfaceType, CalibrationAggregate>{};
+  var movingM = 0.0;
+  var timedM = 0.0;
+  var gapM = 0.0;
+  var flatSec = 0.0;
+  var classifiedM = 0.0;
+
+  for (var i = 1; i < track.length; i++) {
+    if (segments.contains(i)) continue;
+    final dt = track.timesSec[i] - track.timesSec[i - 1];
+    final d = parsed.metrics.cumDist2d[i] - parsed.metrics.cumDist2d[i - 1];
+    if (!dt.isFinite || dt <= 0) {
+      gapM += d;
+      continue;
+    }
+    if (dt > calibrationMaxGapSec) {
+      // Координаты между точками разошлись, но времени на этот путь нет:
+      // это пауза или переезд. В темп не берём, но запоминаем, чтобы
+      // предупредить о неполном треке.
+      gapM += d;
+      continue;
+    }
+
+    // Дистанцию для карточки считаем только по интервалам с корректным
+    // временем. Иначе сегмент без времени раздувает «всего км», хотя в
+    // прогноз он не попадает.
+    timedM += d;
+    if (d < calibrationMinIntervalM || d / dt < calibrationMinSpeedMps) {
+      continue;
+    }
+
+    final grade = track.hasElevation
+        ? (track.eles[i] - track.eles[i - 1]) / d
+        : 0.0;
+    final intervalFlatSec = dt / gapFactor(grade);
+    final middle =
+        (parsed.metrics.cumDist2d[i - 1] + parsed.metrics.cumDist2d[i]) / 2;
+
+    final run = _runAt(surfaceRuns, middle);
+    var type = run?.type ?? scenario.targetSurface ?? SurfaceType.dirt;
+    if (run != null) classifiedM += d;
+    type = scenario.adjustType(type);
+
+    movingM += d;
+    flatSec += intervalFlatSec;
+    classes[type] =
+        (classes[type] ??
+            const CalibrationAggregate(distanceM: 0, flatSec: 0)) +
+        CalibrationAggregate(distanceM: d, flatSec: intervalFlatSec);
+  }
+
+  if (movingM < calibrationMinTrackM) {
+    return const CalibrationBuildResult.failure(
+      'Ходовой части меньше 1 км: слишком много стоянок.',
+    );
+  }
+
+  return CalibrationBuildResult.track(
+    CalibrationTrack(
+      id: id,
+      name: name,
+      scenario: scenario,
+      totalKm: timedM / 1000,
+      movingKm: movingM / 1000,
+      ascentM: parsed.totalAscentM,
+      flatPaceSecPerKm: flatSec / movingM * 1000,
+      classifiedShare: movingM > 0 ? classifiedM / movingM : 0,
+      classes: classes,
+      createdAt: createdAt ?? DateTime.now(),
+      gapKm: gapM / 1000,
+      city: city,
+      region: region,
+      avgHeartRate: track.averageHeartRate,
+      weather: weather,
+    ),
+  );
+}
+
+/// Откуда получен коэффициент.
+enum CalibrationMethod { withinTrack, baseline }
+
+/// Насколько результату можно доверять.
+enum CalibrationQuality { strong, rough, insufficient }
+
+/// Один коэффициент покрытия.
+class CalibrationFactor {
+  const CalibrationFactor({
+    required this.surface,
+    required this.factor,
+    required this.method,
+    required this.trackCount,
+    required this.distanceKm,
+    required this.quality,
+    this.low,
+    this.high,
+    this.scenarioLabel,
+  });
+
+  final SurfaceType surface;
+  final double factor;
+  final CalibrationMethod method;
+  final int trackCount;
+  final double distanceKm;
+  final CalibrationQuality quality;
+  final double? low;
+  final double? high;
+  final String? scenarioLabel;
+
+  bool get hasInterval => low != null && high != null;
+
+  bool get applicable =>
+      quality != CalibrationQuality.insufficient &&
+      factor.isFinite &&
+      factor > 0;
+}
+
+/// Проверка GAP по горным трекам: коэффициент не применяется.
+class CalibrationCheck {
+  const CalibrationCheck({
+    required this.label,
+    required this.ratio,
+    required this.trackCount,
+    required this.distanceKm,
+    this.low,
+    this.high,
+  });
+
+  final String label;
+  final double ratio;
+  final int trackCount;
+  final double distanceKm;
+  final double? low;
+  final double? high;
+}
+
+/// Итог калибровки.
+class CalibrationReport {
+  const CalibrationReport({
+    required this.factors,
+    required this.checks,
+    this.warning,
+  });
+
+  final List<CalibrationFactor> factors;
+  final List<CalibrationCheck> checks;
+  final String? warning;
+
+  bool get isEmpty => factors.isEmpty && checks.isEmpty;
+}
+
+/// Регрессия и сравнение с городским эталоном.
+class CalibrationEngine {
+  CalibrationEngine._();
+
+  static CalibrationReport fit(
+    List<CalibrationTrack> allTracks, {
+    int bootstrap = 300,
+  }) {
+    final tracks = allTracks
+        .where((track) => track.movingKm * 1000 >= calibrationMinTrackM)
+        .toList();
+    final city = tracks
+        .where((track) => track.scenario == CalibrationScenario.city)
+        .toList();
+    if (city.isEmpty) {
+      return const CalibrationReport(
+        factors: [],
+        checks: [],
+        warning:
+            'Добавьте хотя бы один городской трек: он задаёт точку отсчёта.',
+      );
+    }
+
+    final within = _fitWithinTrack(tracks, bootstrap);
+    final baseline = _fitBaseline(tracks, city, bootstrap);
+    final bySurface = <SurfaceType, CalibrationFactor>{};
+    for (final factor in baseline) {
+      bySurface[factor.surface] = factor;
+    }
+    // Внутритрековая оценка надёжнее: она не смешивает разные дни.
+    for (final factor in within) {
+      bySurface[factor.surface] = factor;
+    }
+    final factors = bySurface.values.toList()
+      ..sort((a, b) => a.surface.index.compareTo(b.surface.index));
+
+    final checks = _mountainChecks(tracks, city, bootstrap);
+    return CalibrationReport(
+      factors: factors,
+      checks: checks,
+      warning: factors.isEmpty && checks.isEmpty
+          ? 'Пока нет данных для коэффициентов: добавьте треки в разделы.'
+          : null,
+    );
+  }
+
+  static List<CalibrationFactor> _fitWithinTrack(
+    List<CalibrationTrack> tracks,
+    int bootstrap,
+  ) {
+    final candidates = <SurfaceType>{};
+    final totalDistance = <SurfaceType, double>{};
+    final trackCounts = <SurfaceType, int>{};
+    for (final track in tracks) {
+      for (final entry in track.classes.entries) {
+        totalDistance[entry.key] =
+            (totalDistance[entry.key] ?? 0) + entry.value.distanceM;
+        if (entry.value.distanceM >= calibrationMinClassM) {
+          candidates.add(entry.key);
+          trackCounts[entry.key] = (trackCounts[entry.key] ?? 0) + 1;
+        }
+      }
+    }
+    candidates.removeWhere(
+      (type) => (totalDistance[type] ?? 0) < calibrationMinClassTotalM,
+    );
+    if (!candidates.contains(SurfaceType.asphalt)) return const [];
+
+    // Класс оценивается внутри трека, только если он связан с асфальтом
+    // через треки, где встречаются оба покрытия. Иначе свободные члены
+    // треков поглотят весь эффект.
+    final dsu = _Dsu(SurfaceType.values.length);
+    for (final track in tracks) {
+      final present = [
+        for (final entry in track.classes.entries)
+          if (entry.value.distanceM >= calibrationMinClassM &&
+              candidates.contains(entry.key))
+            entry.key,
+      ];
+      for (var i = 1; i < present.length; i++) {
+        dsu.union(present[0].index, present[i].index);
+      }
+    }
+    final asphaltRoot = dsu.find(SurfaceType.asphalt.index);
+    final classes = {
+      for (final type in candidates)
+        if (dsu.find(type.index) == asphaltRoot) type,
+    };
+    if (classes.length < 2) return const [];
+
+    final observations = _observations(tracks, classes);
+    if (observations.isEmpty) return const [];
+    final beta = _solveFactors(observations, classes, ridge: true);
+    if (beta == null) return const [];
+
+    final samples = <SurfaceType, List<double>>{};
+    final rng = math.Random(7);
+    for (var b = 0; b < bootstrap; b++) {
+      final order = [
+        for (var i = 0; i < tracks.length; i++) rng.nextInt(tracks.length),
+      ];
+      final resampled = <CalibrationTrack>[
+        for (final index in order) tracks[index],
+      ];
+      final active = _classesInObservations(_observations(resampled, classes));
+      if (!active.contains(SurfaceType.asphalt)) continue;
+      final obs = _observations(resampled, active);
+      final fitted = _solveFactors(obs, active, ridge: true);
+      if (fitted == null) continue;
+      for (final entry in fitted.entries) {
+        if (entry.key == SurfaceType.asphalt) continue;
+        samples.putIfAbsent(entry.key, () => []).add(entry.value);
+      }
+    }
+
+    final result = <CalibrationFactor>[];
+    for (final type in classes) {
+      if (type == SurfaceType.asphalt) continue;
+      final factor = beta[type];
+      if (factor == null || factor <= 0) continue;
+      final values = samples[type] ?? const <double>[];
+      final enoughTracks = (trackCounts[type] ?? 0) >= 2;
+      final low = enoughTracks && values.length >= 30
+          ? _percentile(values, 0.025)
+          : null;
+      final high = enoughTracks && values.length >= 30
+          ? _percentile(values, 0.975)
+          : null;
+      final width = low != null && high != null ? high - low : 1.0;
+      final km = (totalDistance[type] ?? 0) / 1000;
+      final count = trackCounts[type] ?? 0;
+      final quality = count >= 2 && km >= 2 && width <= 0.12
+          ? CalibrationQuality.strong
+          : count >= 1 && km >= 1
+          ? CalibrationQuality.rough
+          : CalibrationQuality.insufficient;
+      result.add(
+        CalibrationFactor(
+          surface: type,
+          factor: factor,
+          low: low,
+          high: high,
+          method: CalibrationMethod.withinTrack,
+          trackCount: count,
+          distanceKm: km,
+          quality: quality,
+        ),
+      );
+    }
+    return result;
+  }
+
+  static List<CalibrationFactor> _fitBaseline(
+    List<CalibrationTrack> tracks,
+    List<CalibrationTrack> city,
+    int bootstrap,
+  ) {
+    final reference = _meanLogPace(city, SurfaceType.asphalt);
+    if (reference == null) return const [];
+
+    final result = <CalibrationFactor>[];
+    for (final scenario in CalibrationScenario.values) {
+      if (scenario == CalibrationScenario.city ||
+          !scenario.applicable ||
+          scenario.targetSurface == null) {
+        continue;
+      }
+      final group = tracks
+          .where((track) => track.scenario == scenario)
+          .toList();
+      if (group.isEmpty) continue;
+      final target = scenario.targetSurface!;
+      final groupMean = _meanLogPace(group, target);
+      if (groupMean == null) continue;
+      final factor = math.exp(groupMean - reference);
+      if (!factor.isFinite || factor <= 0) continue;
+
+      final values = <double>[];
+      final rng = math.Random(11);
+      for (var b = 0; b < bootstrap; b++) {
+        final groupSample = _resample(group, rng);
+        final citySample = _resample(city, rng);
+        final groupValue = _meanLogPace(groupSample, target);
+        final cityValue = _meanLogPace(citySample, SurfaceType.asphalt);
+        if (groupValue == null || cityValue == null) continue;
+        values.add(math.exp(groupValue - cityValue));
+      }
+      final low = group.length >= 2 && city.length >= 2 && values.length >= 30
+          ? _percentile(values, 0.025)
+          : null;
+      final high = group.length >= 2 && city.length >= 2 && values.length >= 30
+          ? _percentile(values, 0.975)
+          : null;
+      final width = low != null && high != null ? high - low : 1.0;
+      final quality = group.length >= 3 && width <= 0.10
+          ? CalibrationQuality.strong
+          : group.isNotEmpty
+          ? CalibrationQuality.rough
+          : CalibrationQuality.insufficient;
+      result.add(
+        CalibrationFactor(
+          surface: target,
+          factor: factor,
+          low: low,
+          high: high,
+          method: CalibrationMethod.baseline,
+          trackCount: group.length,
+          distanceKm: group.fold<double>(
+            0,
+            (sum, track) => sum + track.movingKm,
+          ),
+          quality: quality,
+          scenarioLabel: scenario.label,
+        ),
+      );
+    }
+    return result;
+  }
+
+  static List<CalibrationCheck> _mountainChecks(
+    List<CalibrationTrack> tracks,
+    List<CalibrationTrack> city,
+    int bootstrap,
+  ) {
+    final group = tracks
+        .where((track) => track.scenario == CalibrationScenario.mountains)
+        .toList();
+    if (group.isEmpty) return const [];
+    final groupMean = _meanLogPace(group, null);
+    final reference = _meanLogPace(city, SurfaceType.asphalt);
+    if (groupMean == null || reference == null) return const [];
+    final ratio = math.exp(groupMean - reference);
+    if (!ratio.isFinite || ratio <= 0) return const [];
+
+    final values = <double>[];
+    final rng = math.Random(13);
+    for (var b = 0; b < bootstrap; b++) {
+      final groupSample = _resample(group, rng);
+      final citySample = _resample(city, rng);
+      final groupValue = _meanLogPace(groupSample, null);
+      final cityValue = _meanLogPace(citySample, SurfaceType.asphalt);
+      if (groupValue == null || cityValue == null) continue;
+      values.add(math.exp(groupValue - cityValue));
+    }
+    return [
+      CalibrationCheck(
+        label: CalibrationScenario.mountains.label,
+        ratio: ratio,
+        low: group.length >= 2 && city.length >= 2 && values.length >= 30
+            ? _percentile(values, 0.025)
+            : null,
+        high: group.length >= 2 && city.length >= 2 && values.length >= 30
+            ? _percentile(values, 0.975)
+            : null,
+        trackCount: group.length,
+        distanceKm: group.fold<double>(0, (sum, track) => sum + track.movingKm),
+      ),
+    ];
+  }
+
+  /// Средний лог темпа по покрытию, если его хватает; иначе по треку целиком.
+  static double? _meanLogPace(
+    List<CalibrationTrack> tracks,
+    SurfaceType? surface,
+  ) {
+    var weighted = 0.0;
+    var weight = 0.0;
+    if (surface != null) {
+      for (final track in tracks) {
+        final aggregate = track.classes[surface];
+        if (aggregate == null || aggregate.distanceM < calibrationMinClassM) {
+          continue;
+        }
+        weighted += math.log(aggregate.flatPaceSecPerKm) * aggregate.distanceM;
+        weight += aggregate.distanceM;
+      }
+      if (weight < calibrationMinClassTotalM) {
+        weighted = 0;
+        weight = 0;
+      }
+    }
+    if (weight == 0) {
+      for (final track in tracks) {
+        weighted += math.log(track.flatPaceSecPerKm) * track.movingKm;
+        weight += track.movingKm;
+      }
+    }
+    if (weight <= 0) return null;
+    return weighted / weight;
+  }
+
+  static List<CalibrationTrack> _resample(
+    List<CalibrationTrack> tracks,
+    math.Random rng,
+  ) {
+    return [
+      for (var i = 0; i < tracks.length; i++)
+        tracks[rng.nextInt(tracks.length)],
+    ];
+  }
+
+  static List<_Observation> _observations(
+    List<CalibrationTrack> tracks,
+    Set<SurfaceType> classes,
+  ) {
+    final result = <_Observation>[];
+    for (var trackIndex = 0; trackIndex < tracks.length; trackIndex++) {
+      final track = tracks[trackIndex];
+      for (final type in classes) {
+        final aggregate = track.classes[type];
+        if (aggregate == null ||
+            aggregate.distanceM < calibrationMinClassM ||
+            aggregate.flatPaceSecPerKm <= 0) {
+          continue;
+        }
+        result.add(
+          _Observation(
+            trackIndex: trackIndex,
+            type: type,
+            y: math.log(aggregate.flatPaceSecPerKm),
+            weight: aggregate.distanceM,
+          ),
+        );
+      }
+    }
+    return result;
+  }
+
+  static Set<SurfaceType> _classesInObservations(
+    List<_Observation> observations,
+  ) {
+    return {for (final observation in observations) observation.type};
+  }
+
+  /// Решает нормальные уравнения с гребнем на коэффициентах классов.
+  ///
+  /// Свободные члены заводятся только для треков, у которых есть хотя бы
+  /// одно наблюдение: иначе неиспользуемый трек раздувает систему.
+  static Map<SurfaceType, double>? _solveFactors(
+    List<_Observation> observations,
+    Set<SurfaceType> classes, {
+    required bool ridge,
+  }) {
+    if (!observations.any((o) => o.type == SurfaceType.asphalt)) return null;
+    final activeTracks = <int, int>{};
+    for (final observation in observations) {
+      activeTracks.putIfAbsent(
+        observation.trackIndex,
+        () => activeTracks.length,
+      );
+    }
+    final ordered = classes.toList()
+      ..sort((a, b) => a.index.compareTo(b.index));
+    final betaIndex = <SurfaceType, int>{};
+    var size = activeTracks.length;
+    for (final type in ordered) {
+      if (type == SurfaceType.asphalt) continue;
+      betaIndex[type] = size++;
+    }
+    if (size <= 0 || observations.length < size) return null;
+
+    final matrix = List.generate(size, (_) => List<double>.filled(size, 0));
+    final rhs = List<double>.filled(size, 0);
+    var totalWeight = 0.0;
+    for (final observation in observations) {
+      final indices = <int>[activeTracks[observation.trackIndex]!];
+      final beta = betaIndex[observation.type];
+      if (beta != null) indices.add(beta);
+      for (final i in indices) {
+        rhs[i] += observation.weight * observation.y;
+        for (final j in indices) {
+          matrix[i][j] += observation.weight;
+        }
+      }
+      totalWeight += observation.weight;
+    }
+    if (ridge && betaIndex.isNotEmpty) {
+      final lambda = totalWeight / observations.length * 0.001;
+      for (final index in betaIndex.values) {
+        matrix[index][index] += lambda;
+      }
+    }
+    final solution = _solve(matrix, rhs);
+    if (solution == null) return null;
+
+    final result = <SurfaceType, double>{SurfaceType.asphalt: 1.0};
+    for (final entry in betaIndex.entries) {
+      final value = math.exp(solution[entry.value]);
+      if (!value.isFinite || value <= 0) return null;
+      result[entry.key] = value;
+    }
+    return result;
+  }
+
+  static List<double>? _solve(List<List<double>> matrix, List<double> rhs) {
+    final n = rhs.length;
+    for (var col = 0; col < n; col++) {
+      var pivot = col;
+      for (var row = col + 1; row < n; row++) {
+        if (matrix[row][col].abs() > matrix[pivot][col].abs()) pivot = row;
+      }
+      if (matrix[pivot][col].abs() < 1e-12) return null;
+      if (pivot != col) {
+        final row = matrix[pivot];
+        matrix[pivot] = matrix[col];
+        matrix[col] = row;
+        final value = rhs[pivot];
+        rhs[pivot] = rhs[col];
+        rhs[col] = value;
+      }
+      final divisor = matrix[col][col];
+      for (var row = col + 1; row < n; row++) {
+        final factor = matrix[row][col] / divisor;
+        if (factor == 0) continue;
+        for (var c = col; c < n; c++) {
+          matrix[row][c] -= factor * matrix[col][c];
+        }
+        rhs[row] -= factor * rhs[col];
+      }
+    }
+    final result = List<double>.filled(n, 0);
+    for (var row = n - 1; row >= 0; row--) {
+      var value = rhs[row];
+      for (var col = row + 1; col < n; col++) {
+        value -= matrix[row][col] * result[col];
+      }
+      result[row] = value / matrix[row][row];
+    }
+    return result;
+  }
+
+  static double _percentile(List<double> values, double fraction) {
+    final sorted = List<double>.of(values)..sort();
+    final index = ((sorted.length - 1) * fraction).round();
+    return sorted[index.clamp(0, sorted.length - 1)];
+  }
+}
+
+class _Observation {
+  const _Observation({
+    required this.trackIndex,
+    required this.type,
+    required this.y,
+    required this.weight,
+  });
+
+  final int trackIndex;
+  final SurfaceType type;
+  final double y;
+  final double weight;
+}
+
+class _Dsu {
+  _Dsu(int size) : _parent = List<int>.generate(size, (index) => index);
+
+  final List<int> _parent;
+
+  int find(int value) {
+    var root = value;
+    while (_parent[root] != root) {
+      root = _parent[root];
+    }
+    var current = value;
+    while (_parent[current] != current) {
+      final next = _parent[current];
+      _parent[current] = root;
+      current = next;
+    }
+    return root;
+  }
+
+  void union(int a, int b) {
+    final rootA = find(a);
+    final rootB = find(b);
+    if (rootA != rootB) _parent[rootB] = rootA;
+  }
+}
+
+SurfaceRun? _runAt(List<SurfaceRun> runs, double distanceM) {
+  for (final run in runs) {
+    if (distanceM >= run.startM && distanceM <= run.endM) return run;
+  }
+  return null;
+}
+
+SurfaceType? _surfaceFromName(String name) {
+  for (final type in SurfaceType.values) {
+    if (type.name == name) return type;
+  }
+  return null;
+}
+
+double? _double(dynamic value) {
+  if (value is num && value.isFinite) return value.toDouble();
+  return null;
+}

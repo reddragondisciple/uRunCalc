@@ -1,0 +1,396 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ultra_run_calc/features/gpx/track_parse.dart';
+import 'package:ultra_run_calc/features/pace/calibration.dart';
+import 'package:ultra_run_calc/features/pace/environment_data.dart';
+import 'package:ultra_run_calc/features/pace/factor_profile.dart';
+import 'package:ultra_run_calc/features/pace/weather_summary.dart';
+
+CalibrationTrack _track({
+  required String id,
+  required CalibrationScenario scenario,
+  Map<SurfaceType, ({double km, double pace})>? classes,
+  double? overallPace,
+  double km = 10,
+}) {
+  final aggregates = <SurfaceType, CalibrationAggregate>{};
+  var distance = 0.0;
+  var seconds = 0.0;
+  if (classes != null) {
+    for (final entry in classes.entries) {
+      final value = entry.value;
+      aggregates[entry.key] = CalibrationAggregate(
+        distanceM: value.km * 1000,
+        flatSec: value.pace * value.km,
+      );
+      distance += value.km;
+      seconds += value.pace * value.km;
+    }
+  } else {
+    distance = km;
+    seconds = (overallPace ?? 300) * km;
+  }
+  return CalibrationTrack(
+    id: id,
+    name: id,
+    scenario: scenario,
+    totalKm: distance,
+    movingKm: distance,
+    ascentM: 0,
+    flatPaceSecPerKm: distance > 0 ? seconds / distance : 0,
+    classifiedShare: classes == null ? 0 : 1,
+    classes: aggregates,
+    createdAt: DateTime.utc(2026, 1, 1),
+  );
+}
+
+String _gpx({int points = 12, int seconds = 30}) {
+  final start = DateTime.utc(2026, 1, 1);
+  final buffer = StringBuffer('<gpx><trk><trkseg>');
+  for (var i = 0; i < points; i++) {
+    final lat = 55 + i * 100 / 111111;
+    final time = start.add(Duration(seconds: i * seconds)).toIso8601String();
+    buffer.write(
+      '<trkpt lat="$lat" lon="37"><ele>100</ele><time>$time</time></trkpt>',
+    );
+  }
+  buffer.write('</trkseg></trk></gpx>');
+  return buffer.toString();
+}
+
+void main() {
+  group('buildCalibrationTrack', () {
+    test('считает ровный темп и раскладывает покрытие по участкам', () {
+      final parsed = parseTrackContent(
+        content: _gpx(),
+        withCandidates: false,
+      ).parsed!;
+      final built = buildCalibrationTrack(
+        id: 'a',
+        name: 'flat.gpx',
+        scenario: CalibrationScenario.dirtDry,
+        parsed: parsed,
+        surfaceRuns: const [
+          SurfaceRun(
+            startM: 0,
+            endM: 500,
+            type: SurfaceType.asphalt,
+            wetness: Wetness.dry,
+            confidence: 1,
+          ),
+          SurfaceRun(
+            startM: 500,
+            endM: 1200,
+            type: SurfaceType.dirt,
+            wetness: Wetness.dry,
+            confidence: 1,
+          ),
+        ],
+      );
+
+      final track = built.track!;
+      expect(track.flatPaceSecPerKm, closeTo(300, 1));
+      expect(track.classifiedShare, closeTo(1, 0.01));
+      expect(track.classes[SurfaceType.asphalt]!.distanceM, closeTo(500, 1));
+      expect(track.classes[SurfaceType.dirt]!.distanceM, closeTo(600, 1));
+    });
+
+    test('запоминает длину разрывов времени', () {
+      final start = DateTime.utc(2026, 1, 1);
+      final buffer = StringBuffer('<gpx><trk><trkseg>');
+      var seconds = 0;
+      void point(double lat) {
+        final time = start.add(Duration(seconds: seconds)).toIso8601String();
+        buffer.write(
+          '<trkpt lat="$lat" lon="37"><ele>100</ele>'
+          '<time>$time</time></trkpt>',
+        );
+      }
+
+      for (var i = 0; i < 12; i++) {
+        point(55 + i * 100 / 111111);
+        seconds += 10;
+      }
+      // Пауза на час: координаты уходят на 600 м, времени на путь нет.
+      final afterGap = 55 + (11 * 100 + 600) / 111111;
+      seconds += 3600;
+      point(afterGap);
+      for (var i = 1; i <= 5; i++) {
+        seconds += 10;
+        point(afterGap + i * 100 / 111111);
+      }
+      buffer.write('</trkseg></trk></gpx>');
+
+      final parsed = parseTrackContent(
+        content: buffer.toString(),
+        withCandidates: false,
+      ).parsed!;
+      final built = buildCalibrationTrack(
+        id: 'a',
+        name: 'gap.gpx',
+        scenario: CalibrationScenario.city,
+        parsed: parsed,
+      );
+
+      final track = built.track!;
+      expect(track.totalKm, closeTo(1.6, 0.03));
+      expect(track.gapKm, closeTo(0.6, 0.03));
+      expect(track.pathKm, closeTo(2.2, 0.05));
+      expect(track.hasTimeGaps, isTrue);
+    });
+
+    test('без растра использует покрытие раздела', () {
+      final parsed = parseTrackContent(
+        content: _gpx(),
+        withCandidates: false,
+      ).parsed!;
+      final built = buildCalibrationTrack(
+        id: 'a',
+        name: 'flat.gpx',
+        scenario: CalibrationScenario.grass,
+        parsed: parsed,
+      );
+
+      final track = built.track!;
+      expect(track.classifiedShare, 0);
+      expect(track.classes.keys, [SurfaceType.grass]);
+    });
+
+    test('трек без времени отклоняется', () {
+      const gpx =
+          '<gpx><trk><trkseg>'
+          '<trkpt lat="55" lon="37"><ele>100</ele></trkpt>'
+          '<trkpt lat="55.001" lon="37"><ele>100</ele></trkpt>'
+          '</trkseg></trk></gpx>';
+      final parsed = parseTrackContent(
+        content: gpx,
+        withCandidates: false,
+      ).parsed!;
+      final built = buildCalibrationTrack(
+        id: 'a',
+        name: 'no-time.gpx',
+        scenario: CalibrationScenario.dirtDry,
+        parsed: parsed,
+      );
+      expect(built.track, isNull);
+      expect(built.error, contains('времени'));
+    });
+  });
+
+  group('CalibrationEngine', () {
+    test('сравнивает раздел с городским эталоном', () {
+      final report = CalibrationEngine.fit([
+        _track(
+          id: 'city',
+          scenario: CalibrationScenario.city,
+          classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
+        ),
+        _track(
+          id: 'dirt',
+          scenario: CalibrationScenario.dirtDry,
+          overallPace: 330,
+        ),
+      ]);
+
+      final dirt = report.factors.single;
+      expect(dirt.surface, SurfaceType.dirt);
+      expect(dirt.factor, closeTo(1.10, 0.001));
+      expect(dirt.method, CalibrationMethod.baseline);
+      expect(dirt.quality, CalibrationQuality.rough);
+    });
+
+    test('внутритрековый контраст восстанавливает отношение', () {
+      final report = CalibrationEngine.fit([
+        _track(
+          id: 'a',
+          scenario: CalibrationScenario.city,
+          classes: {
+            SurfaceType.asphalt: (km: 5, pace: 300),
+            SurfaceType.dirt: (km: 5, pace: 330),
+          },
+        ),
+        _track(
+          id: 'b',
+          scenario: CalibrationScenario.dirtDry,
+          classes: {
+            SurfaceType.asphalt: (km: 5, pace: 310),
+            SurfaceType.dirt: (km: 5, pace: 341),
+          },
+        ),
+      ]);
+
+      final dirt = report.factors.single;
+      expect(dirt.surface, SurfaceType.dirt);
+      expect(dirt.factor, closeTo(1.10, 0.02));
+      expect(dirt.method, CalibrationMethod.withinTrack);
+      expect(dirt.hasInterval, isTrue);
+    });
+
+    test('внутритрековая оценка важнее сравнения с эталоном', () {
+      final report = CalibrationEngine.fit([
+        _track(
+          id: 'city',
+          scenario: CalibrationScenario.city,
+          classes: {
+            SurfaceType.asphalt: (km: 5, pace: 300),
+            SurfaceType.dirt: (km: 5, pace: 330),
+          },
+        ),
+        _track(
+          id: 'dirt',
+          scenario: CalibrationScenario.dirtDry,
+          overallPace: 400,
+        ),
+      ]);
+
+      final dirt = report.factors.single;
+      expect(dirt.factor, closeTo(1.10, 0.02));
+      expect(dirt.method, CalibrationMethod.withinTrack);
+    });
+
+    test('несвязанный класс уходит в сравнение с эталоном', () {
+      final report = CalibrationEngine.fit([
+        _track(
+          id: 'city',
+          scenario: CalibrationScenario.city,
+          classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
+        ),
+        _track(
+          id: 'dirt',
+          scenario: CalibrationScenario.dirtDry,
+          overallPace: 330,
+        ),
+      ]);
+
+      expect(report.factors.single.method, CalibrationMethod.baseline);
+    });
+
+    test('горный трек даёт проверку GAP, но не коэффициент', () {
+      final report = CalibrationEngine.fit([
+        _track(
+          id: 'city',
+          scenario: CalibrationScenario.city,
+          classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
+        ),
+        _track(
+          id: 'mountains',
+          scenario: CalibrationScenario.mountains,
+          overallPace: 360,
+        ),
+      ]);
+
+      expect(report.factors, isEmpty);
+      expect(report.checks.single.ratio, closeTo(1.20, 0.001));
+    });
+
+    test('без города возвращает подсказку', () {
+      final report = CalibrationEngine.fit([
+        _track(
+          id: 'dirt',
+          scenario: CalibrationScenario.dirtDry,
+          overallPace: 330,
+        ),
+      ]);
+      expect(report.factors, isEmpty);
+      expect(report.warning, contains('городской'));
+    });
+  });
+
+  test('CalibrationTrack переживает JSON', () {
+    final track = _track(
+      id: 'a',
+      scenario: CalibrationScenario.mud,
+      classes: {
+        SurfaceType.mud: (km: 3, pace: 400),
+        SurfaceType.dirt: (km: 2, pace: 350),
+      },
+    );
+    final restored = CalibrationTrack.tryFromJson(track.toJson())!;
+    expect(restored.id, track.id);
+    expect(restored.scenario, track.scenario);
+    expect(restored.movingKm, closeTo(track.movingKm, 1e-9));
+    expect(
+      restored.classes[SurfaceType.mud]!.flatPaceSecPerKm,
+      closeTo(400, 1e-9),
+    );
+  });
+
+  test('CalibrationTrack хранит длину разрывов и читает старый JSON', () {
+    final track = CalibrationTrack(
+      id: 'a',
+      name: 'a.gpx',
+      scenario: CalibrationScenario.city,
+      totalKm: 10,
+      movingKm: 9.5,
+      gapKm: 15,
+      ascentM: 10,
+      flatPaceSecPerKm: 300,
+      classifiedShare: 1,
+      classes: const {},
+      createdAt: DateTime.utc(2026, 1, 1),
+    );
+
+    expect(track.pathKm, closeTo(25, 1e-9));
+    expect(track.hasTimeGaps, isTrue);
+    final restored = CalibrationTrack.tryFromJson(track.toJson())!;
+    expect(restored.gapKm, closeTo(15, 1e-9));
+
+    final legacy = Map<String, dynamic>.from(track.toJson())..remove('gapKm');
+    final old = CalibrationTrack.tryFromJson(legacy)!;
+    expect(old.gapKm, 0);
+    expect(old.hasTimeGaps, isFalse);
+  });
+
+  test('CalibrationTrack переживает JSON с местом, пульсом и погодой', () {
+    final track = CalibrationTrack(
+      id: 'a',
+      name: 'a.gpx',
+      scenario: CalibrationScenario.city,
+      totalKm: 21.1,
+      movingKm: 21,
+      ascentM: 10,
+      flatPaceSecPerKm: 300,
+      classifiedShare: 1,
+      classes: const {},
+      createdAt: DateTime.utc(2026, 1, 1),
+      city: 'Москва',
+      region: 'Москва',
+      avgHeartRate: 148,
+      weather: const WeatherSummary(
+        mode: WeatherMode.historical,
+        tempMinC: -3,
+        tempMaxC: 2,
+        precipMm: 4,
+        humidityMinPct: 70,
+        humidityMaxPct: 90,
+        soilMoistureMin: 0.3,
+        soilMoistureMax: 0.5,
+        snowDepthMinM: 0.02,
+        snowDepthMaxM: 0.06,
+      ),
+    );
+
+    final restored = CalibrationTrack.tryFromJson(track.toJson())!;
+    expect(restored.city, 'Москва');
+    expect(restored.region, 'Москва');
+    expect(restored.place, 'Москва');
+    expect(restored.avgHeartRate, 148);
+    expect(restored.weather!.tempMinC, -3);
+    expect(restored.weather!.snowDepthMaxM, 0.06);
+    expect(restored.weather!.isNormals, isFalse);
+  });
+
+  test('withSurfaceFactors меняет только выбранные коэффициенты', () {
+    final profile = FactorProfile.defaults();
+    final updated = profile.withSurfaceFactors({
+      SurfaceType.dirt: 1.07,
+      SurfaceType.mud: 1.40,
+    });
+    expect(updated.surface[SurfaceType.dirt], 1.07);
+    expect(updated.surface[SurfaceType.mud], 1.40);
+    expect(
+      updated.surface[SurfaceType.asphalt],
+      profile.surface[SurfaceType.asphalt],
+    );
+    expect(updated.wetness[Wetness.wet], profile.wetness[Wetness.wet]);
+  });
+}

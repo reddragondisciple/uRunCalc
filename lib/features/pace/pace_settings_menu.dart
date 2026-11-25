@@ -27,6 +27,22 @@ class PaceSettingsMenu {
                   Navigator.pop(dialogContext, PaceSettingsChoice.columns),
               child: const Text(AppStrings.paceSettingsColumns),
             ),
+            SimpleDialogOption(
+              key: const ValueKey('pace-settings-recalculate-plan'),
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                PaceSettingsChoice.recalculatePlan,
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.calculate_outlined),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(AppStrings.paceSettingsRecalculatePlan),
+                  ),
+                ],
+              ),
+            ),
             const Divider(),
             SimpleDialogOption(
               key: const ValueKey('pace-settings-map'),
@@ -117,6 +133,12 @@ class PaceSettingsMenu {
                   Navigator.pop(dialogContext, PaceSettingsChoice.factors),
               child: const Text(AppStrings.paceSettingsFactors),
             ),
+            SimpleDialogOption(
+              key: const ValueKey('pace-settings-calibration'),
+              onPressed: () =>
+                  Navigator.pop(dialogContext, PaceSettingsChoice.calibration),
+              child: const Text(AppStrings.paceSettingsCalibration),
+            ),
             const Divider(),
             SimpleDialogOption(
               key: const ValueKey('pace-settings-import-gpx'),
@@ -151,6 +173,8 @@ class PaceSettingsMenu {
     switch (choice) {
       case PaceSettingsChoice.columns:
         await actions.onColumns();
+      case PaceSettingsChoice.recalculatePlan:
+        await actions.onRecalculatePlan();
       case PaceSettingsChoice.mountainOn:
         actions.onMountainChanged(true);
       case PaceSettingsChoice.mountainOff:
@@ -169,6 +193,8 @@ class PaceSettingsMenu {
         await actions.onShoes();
       case PaceSettingsChoice.factors:
         await actions.onFactors();
+      case PaceSettingsChoice.calibration:
+        await actions.onCalibration();
     }
   }
 
@@ -197,6 +223,7 @@ class PaceSettingsMenu {
 
 enum PaceSettingsChoice {
   columns,
+  recalculatePlan,
   mountainOn,
   mountainOff,
   importGpx,
@@ -206,6 +233,7 @@ enum PaceSettingsChoice {
   weather,
   shoes,
   factors,
+  calibration,
 }
 
 /// Состояние, которое меню показывает.
@@ -235,6 +263,7 @@ class PaceSettingsState {
 class PaceSettingsActions {
   const PaceSettingsActions({
     required this.onColumns,
+    required this.onRecalculatePlan,
     required this.onMountainChanged,
     required this.onImportGpx,
     required this.onTrackSlot,
@@ -244,9 +273,11 @@ class PaceSettingsActions {
     required this.onWeather,
     required this.onShoes,
     required this.onFactors,
+    required this.onCalibration,
   });
 
   final Future<void> Function() onColumns;
+  final Future<void> Function() onRecalculatePlan;
   final void Function(bool enabled) onMountainChanged;
   final Future<void> Function() onImportGpx;
   final Future<void> Function() onTrackSlot;
@@ -256,4 +287,5 @@ class PaceSettingsActions {
   final Future<void> Function() onWeather;
   final Future<void> Function() onShoes;
   final Future<void> Function() onFactors;
+  final Future<void> Function() onCalibration;
 }

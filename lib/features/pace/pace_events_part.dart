@@ -426,6 +426,7 @@ extension _PaceEventsPart on _PaceViewState {
       ),
       actions: PaceSettingsActions(
         onColumns: _showColumnsDialog,
+        onRecalculatePlan: _showPlanCalculationDialog,
         onMountainChanged: _setMountainMode,
         onImportGpx: _importGpxFlow,
         onTrackSlot: _chooseTrackSlot,
@@ -435,6 +436,7 @@ extension _PaceEventsPart on _PaceViewState {
         onWeather: _showWeatherDialog,
         onShoes: _showShoesDialog,
         onFactors: _showFactorProfileEditor,
+        onCalibration: _showCalibration,
       ),
     );
   }
@@ -458,6 +460,32 @@ extension _PaceEventsPart on _PaceViewState {
     if (!mounted) return;
     _update(() => _environmentReady = false, persist: false);
     unawaited(_refreshEnvironment());
+  }
+
+  /// Калибровка по личным трекам. Возвращает уже собранный профиль, поэтому
+  /// сохранение и сброс кэша окружения делает этот же экран.
+  Future<void> _showCalibration() async {
+    _hideKeyboard();
+    final profile = _factorProfile ??= await FactorProfileStore().load();
+    if (!mounted) return;
+    final updated = await Navigator.of(context).push<FactorProfile>(
+      MaterialPageRoute(builder: (_) => CalibrationScreen(profile: profile)),
+    );
+    if (!mounted || updated == null) return;
+
+    await FactorProfileStore().save(updated);
+    if (!mounted) return;
+    _factorProfile = updated;
+    _calibrationTracks = null;
+    await _environmentCache.remove(_currentTrackKey());
+    if (!mounted) return;
+    _update(() => _environmentReady = false, persist: false);
+    unawaited(_refreshEnvironment());
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(AppStrings.calibrationApplied)),
+      );
+    }
   }
 
   /// Покрытие, влажность, болота и броды считаются автоматически по треку.

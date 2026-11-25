@@ -242,7 +242,7 @@ WeatherSample _sample({
 void main() {
   final profile = FactorProfile.defaults();
 
-  test('surface only: dirt is 1.10, no weather band', () async {
+  test('surface only: dirt is 1.05, no weather band', () async {
     final data =
         await EnvironmentService(
           osm: const _TrackOsm(),
@@ -256,7 +256,7 @@ void main() {
 
     expect(data.surface, isNotEmpty);
     expect(data.surface.every((run) => run.type == SurfaceType.dirt), isTrue);
-    expect(data.surface.first.factor, closeTo(1.10, 0.001));
+    expect(data.surface.first.factor, closeTo(1.05, 0.001));
     expect(data.surface.first.wetness, Wetness.dry);
     expect(data.hasForecast, isFalse);
     expect(data.surfaceCoverage, closeTo(1.0, 0.001));
@@ -364,7 +364,7 @@ void main() {
           flatPaceSecPerKm: 360,
         );
 
-    expect(data.surface.first.factor, closeTo(1.10, 0.001));
+    expect(data.surface.first.factor, closeTo(1.05, 0.001));
     expect(data.hasForecast, isFalse);
     expect(data.warning, contains('Погода'));
   });
@@ -525,7 +525,7 @@ void main() {
         );
 
     expect(data.surface.first.type, SurfaceType.dirt);
-    expect(data.surface.first.factor, closeTo(1.10, 0.001));
+    expect(data.surface.first.factor, closeTo(1.05, 0.001));
     expect(data.rasterCoverage, 0);
     expect(data.warning, contains('Растр'));
   });

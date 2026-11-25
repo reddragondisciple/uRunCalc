@@ -455,6 +455,66 @@ void main() {
       );
     });
 
+    testWidgets('строка погоды показывает крайние значения', (tester) async {
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(environment: _environment()),
+      );
+
+      final details = tester.widget<Text>(
+        find.byKey(const ValueKey('elevation-chart-weather-details')),
+      );
+      expect(details.data, startsWith('Погода:'));
+      expect(details.data, contains('температура 18…+26 °C'));
+      expect(details.data, contains('влажность 70–70%'));
+      expect(details.data, contains('влажность почвы 0.3–0.45'));
+      expect(details.data, isNot(contains('снег')));
+    });
+
+    testWidgets('климатические нормы подписаны явно', (tester) async {
+      final environment = _environment();
+      final normals = EnvironmentData(
+        settings: environment.settings,
+        weather: [
+          for (final sample in environment.weather)
+            WeatherSample(
+              distanceM: sample.distanceM,
+              timeUtc: sample.timeUtc,
+              lat: sample.lat,
+              lon: sample.lon,
+              elevationM: sample.elevationM,
+              tempC: sample.tempC,
+              apparentC: sample.apparentC,
+              humidityPct: sample.humidityPct,
+              precipMm: sample.precipMm,
+              rainMm: sample.rainMm,
+              et0Mm: sample.et0Mm,
+              windKmh: sample.windKmh,
+              snowfallCm: sample.snowfallCm,
+              snowDepthM: sample.snowDepthM,
+              soilMoistureTop: sample.soilMoistureTop,
+              soilMoistureDeep: sample.soilMoistureDeep,
+              soilMoistureEff: sample.soilMoistureEff,
+              freezingLevelM: sample.freezingLevelM,
+              mode: WeatherMode.normals,
+            ),
+        ],
+        surface: environment.surface,
+        hasForecast: false,
+      );
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(environment: normals),
+      );
+
+      final details = tester.widget<Text>(
+        find.byKey(const ValueKey('elevation-chart-weather-details')),
+      );
+      expect(details.data, startsWith('Климатические нормы:'));
+    });
+
     testWidgets('открытый сегмент показывает только своё покрытие и погоду', (
       tester,
     ) async {

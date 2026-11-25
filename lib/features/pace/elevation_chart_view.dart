@@ -7,6 +7,7 @@ import '../gpx/elevation_format.dart';
 import '../gpx/elevation_profile.dart';
 import '../map/manual_coverage_mark.dart';
 import 'environment_data.dart';
+import 'weather_summary.dart';
 
 /// Маркер ПП на профиле: километраж и подпись.
 class ElevationMarker {
@@ -177,6 +178,69 @@ WeatherContribution? weatherContribution(
     percent: (factor - 1) * 100,
     addedSeconds: (baseSeconds * (factor - 1)).round(),
   );
+}
+
+/// Крайние значения загруженной погоды для строки под профилем.
+///
+/// Климатические нормы подписываем явно: это не фактическая погода дня.
+String weatherSummaryText(WeatherSummary weather) {
+  final parts = <String>[];
+  if (weather.hasTemperature) {
+    parts.add(
+      'температура ${_weatherNumber(weather.tempMinC!)}…'
+      '${_weatherSigned(weather.tempMaxC!)} °C',
+    );
+  }
+  if (weather.hasPrecipitation) {
+    if (weather.hasPrecipRange) {
+      parts.add(
+        'осадки ${_weatherNumber(weather.precipMinMm!)}–'
+        '${_weatherNumber(weather.precipMaxMm!)} мм '
+        '(всего ${_weatherNumber(weather.precipMm!)} мм)',
+      );
+    } else {
+      parts.add('осадки ${_weatherNumber(weather.precipMm!)} мм');
+    }
+  }
+  if (weather.hasHumidity) {
+    parts.add(
+      'влажность ${_weatherNumber(weather.humidityMinPct!)}–'
+      '${_weatherNumber(weather.humidityMaxPct!)}%',
+    );
+  }
+  if (weather.hasSoilMoisture) {
+    parts.add(
+      'влажность почвы ${_weatherNumber(weather.soilMoistureMin!, 2)}–'
+      '${_weatherNumber(weather.soilMoistureMax!, 2)}',
+    );
+  }
+  if (weather.hasSnow) {
+    parts.add(
+      'снег ${_weatherNumber(weather.snowDepthMinM! * 100)}–'
+      '${_weatherNumber(weather.snowDepthMaxM! * 100)} см',
+    );
+  }
+  if (parts.isEmpty) return '';
+  final prefix = weather.isNormals ? 'Климатические нормы' : 'Погода';
+  return '$prefix: ${parts.join(' · ')}';
+}
+
+String _weatherNumber(double value, [int decimals = 0]) {
+  final text = value.toStringAsFixed(decimals);
+  if (!text.contains('.')) return text;
+  var trimmed = text;
+  while (trimmed.endsWith('0')) {
+    trimmed = trimmed.substring(0, trimmed.length - 1);
+  }
+  if (trimmed.endsWith('.')) {
+    trimmed = trimmed.substring(0, trimmed.length - 1);
+  }
+  return trimmed;
+}
+
+String _weatherSigned(double value, [int decimals = 0]) {
+  final text = _weatherNumber(value, decimals);
+  return value > 0 ? '+$text' : text;
 }
 
 /// «+0:24» или «-0:05»: добавленное время в часах и минутах.
@@ -805,6 +869,12 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
       toKm: _toKm,
       flatPaceSecPerKm: data.flatPaceSecPerKm,
     );
+    final weatherSummary = WeatherSummary.fromSamples(
+      data.environment?.weather ?? const [],
+    );
+    final weatherSummaryLine = weatherSummary == null
+        ? ''
+        : weatherSummaryText(weatherSummary);
 
     final content = Column(
       children: [
@@ -921,6 +991,18 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                       : formatAddedPercent(weather.percent),
                 ),
                 key: const ValueKey('elevation-chart-weather'),
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          ),
+        if (weatherSummaryLine.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                weatherSummaryLine,
+                key: const ValueKey('elevation-chart-weather-details'),
                 style: theme.textTheme.bodySmall,
               ),
             ),

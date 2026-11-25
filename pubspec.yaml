@@ -1,7 +1,7 @@
 name: ultra_run_calc
 description: Ultra Run Calc - running pace calculator for trail ultras.
 publish_to: 'none'
-version: 2.0.0+200
+version: 2.0.0+2302
 
 environment:
   sdk: ^3.9.0

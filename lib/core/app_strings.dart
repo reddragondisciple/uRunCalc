@@ -204,6 +204,7 @@ class AppStrings {
   static const String paceSettingsSemantic = 'Настройки таблицы';
   static const String paceSettingsTitle = 'Настройки таблицы';
   static const String paceSettingsColumns = '+− ПП';
+  static const String paceSettingsRecalculatePlan = 'Рассчитать план';
   static const String paceSettingsMountain = 'Горный режим';
   static const String paceSettingsImportGpx = 'Загрузить трек GPX';
   static const String paceSettingsTrackSlot = 'Основной / резервный трек';
@@ -212,6 +213,51 @@ class AppStrings {
   static const String paceSettingsWeather = 'Погода';
   static const String paceSettingsShoes = 'Кроссовки';
   static const String paceSettingsFactors = 'Коэффициенты окружения';
+  static const String paceSettingsCalibration = 'Калибровка по трекам';
+
+  // Калибровка по личным трекам.
+  static const String calibrationTitle = 'Калибровка по трекам';
+  static const String calibrationIntro =
+      'Загрузите свои треки по разделам. Городские пробежки — точка отсчёта. '
+      'Ровный темп считается по GAP и без стоянок. Если в треке есть асфальт '
+      'и другое покрытие, поправка считается внутри трека; иначе — по '
+      'сравнению с городом и помечается как грубая.';
+  static const String calibrationAutoSurface = 'Уточнять покрытие по OSM';
+  static const String calibrationAutoSurfaceHint =
+      'OSM и WorldCover режут трек на участки покрытия. Без сети трек '
+      'попадёт в покрытие своего раздела.';
+  static const String calibrationAddTracks = 'Добавить треки';
+  static const String calibrationNoTracks = 'Треков пока нет';
+  static const String calibrationCalculate = 'Рассчитать';
+  static const String calibrationApply = 'Применить выбранные';
+  static const String calibrationResults = 'Результат';
+  static const String calibrationDeleteTrack = 'Удалить трек';
+  static const String calibrationClearAll = 'Удалить все треки';
+  static const String calibrationClearTitle = 'Удалить все треки?';
+  static const String calibrationClearBody =
+      'Сводки треков и результаты калибровки будут удалены. Профиль '
+      'коэффициентов не изменится.';
+  static const String calibrationQualityStrong = 'надёжно';
+  static const String calibrationQualityRough = 'грубо';
+  static const String calibrationQualityInsufficient = 'мало данных';
+  static const String calibrationWithinTrack = 'внутри треков';
+  static const String calibrationBaseline = 'сравнение с городом';
+  static const String calibrationMountainCheck =
+      'Контроль GAP и техничности: отношение ровного темпа горного трека '
+      'к городскому. Коэффициент не применяется.';
+  static const String calibrationImportErrors = 'Не удалось добавить:';
+  static const String calibrationApplyTitle = 'Применить калибровку?';
+  static const String calibrationApplyBody =
+      'Изменятся только выбранные коэффициенты покрытия. Остальные значения '
+      'профиля останутся прежними.';
+  static const String calibrationApplied = 'Коэффициенты обновлены';
+  static const String calibrationNoData =
+      'Недостаточно данных: добавьте городской трек и хотя бы один трек '
+      'в другой раздел.';
+  static const String calibrationTrackTimeMissing =
+      'В треке нет времени — калибровка невозможна.';
+  static String calibrationTrackGapWarning(String timed, String path) =>
+      '$timed км из $path км — в файле пропуски времени';
 
   // Окружение: покрытие, погода, кроссовки.
   static const String environmentSurfaceTitle = 'Покрытие';
@@ -460,9 +506,31 @@ class AppStrings {
   static const String paceFillDistance =
       'Заполните расстояние в ряду «Расстояние, км»';
   static const String paceFillStartTime = 'Заполните время старта';
-  static const String paceInputModeTitle = 'Как введён темп?';
+  static const String paceInputModeTitle = 'Как считать план?';
   static const String paceInputModeFlat = 'Плоские данные';
   static const String paceInputModeAdjusted = 'Уже с поправкой на высоты';
+  static const String paceInputDistance = 'Дистанция, км';
+  static const String paceInputPace = 'Темп, мин/км';
+  static const String paceInputTime = 'Время на дистанции';
+  static const String paceInputRouteDistance = 'Дистанция маршрута';
+  static const String paceInputAdjustedPace = 'Ходовой темп, мин/км';
+  static const String paceInputAdjustedTime = 'Итоговое время';
+  static const String paceInputUseTracks =
+      'Использовать данные загруженных треков';
+  static const String paceInputUseTracksHint =
+      'Заполнит дистанцию, темп и время по вашим асфальтовым трекам';
+  static const String paceInputRiegel =
+      'Рассчитать падение темпа по формуле Ригеля';
+  static const String paceInputRiegelHint =
+      'Время растёт с дистанцией: T = T₀ · (D / D₀)^k. '
+      'k ≈ 1.06 или подобран по вашим трекам.';
+  static const String pacePredictionSummary = 'Прогноз ровного темпа';
+  static const String pacePredictionAsphaltBasis = 'асфальтовых треков';
+  static const String pacePredictionTrailBasis = 'трейловых длиннее';
+  static const String pacePredictionRough = 'грубая оценка';
+  static const String pacePredictionExtrapolated = 'далеко за пределами данных';
+  static const String pacePredictionUnavailable =
+      'Нет асфальтовых треков. Загрузите их в «Калибровку».';
   static const String paceInputStopsLabel = 'Стоянки, мин';
   static const String paceInputPreviewFlat = 'Плоский';
   static const String paceInputPreviewCalc = 'расчётный';
@@ -470,6 +538,20 @@ class AppStrings {
   static const String paceInputPreviewStops = 'со стоянками';
   static const String paceInputMinutesShort = 'мин';
   static const String paceInputPreviewUnavailable = 'Предпросмотр недоступен';
+
+  /// Подпись плана по опорному забегу: «из 21 км за 1:30 + Ригель».
+  static String pacePlanSourceFrom(String distance, String time) =>
+      'из $distance за $time + Ригель';
+
+  /// Подпись плана по плоскому темпу.
+  static String pacePlanSourceFlat(String pace) => 'из плоского темпа $pace';
+
+  /// Добавка к подписи, когда включён пересчёт по Ригелю.
+  static const String pacePlanSourceRiegelSuffix = ' + Ригель';
+
+  /// Подпись плана по итоговому (ходовому) темпу.
+  static String pacePlanSourceAdjusted(String pace) =>
+      'для итогового темпа $pace';
   static const String paceRecalcTitle = 'Пересчитать план?';
   static const String paceRecalcAction = 'Пересчитать';
 

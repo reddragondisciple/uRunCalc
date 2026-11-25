@@ -18,6 +18,8 @@ extension _PaceTableStatePart on _PaceViewState {
       plannedTimeOverride: _plannedTimeOverride,
       plannedSummarySource: _plannedSummarySource,
       seeded: _seeded,
+      autofillDone: _autofillDone,
+      planSource: _planSource,
       boldColumns: List<int>.of(_boldColumns),
       mountain: _currentTableMountain(),
       environment: _environment,
@@ -46,6 +48,7 @@ extension _PaceTableStatePart on _PaceViewState {
     _boldColumns.clear();
     _loadedTrack = null;
     _loadedTrackKey = null;
+    _trackLoadSettled = false;
     _clearDerivedTrackCache();
     _elevationRowOpen = false;
     final data = _controller.currentTable;
@@ -57,12 +60,105 @@ extension _PaceTableStatePart on _PaceViewState {
             : distance.checkpoints + 2,
         distance,
       );
+      _autofillPending = true;
       _saveCurrentTable();
+      unawaited(_maybeAutofillPlan());
       return;
     }
 
     _applyTableData(data);
+    if (!_autofillDone && _planIsEmpty) {
+      _autofillPending = true;
+      unawaited(_maybeAutofillPlan());
+    }
     unawaited(_ensureTrackLoaded());
+  }
+
+  /// План пуст: нет ни опоры, ни плановых времён/темпов.
+  bool get _planIsEmpty {
+    for (final value in _planTimes) {
+      if (value.trim().isNotEmpty) return false;
+    }
+    for (final value in _planPaces) {
+      if (value.trim().isNotEmpty) return false;
+    }
+    return _planAnchor == null;
+  }
+
+  /// Заполняет пустой план прогнозом по асфальту.
+  ///
+  /// Вызывается при открытии новой дистанции. Если горный режим включён,
+  /// ждёт загрузки трека: только тогда известны высоты и окружение. Без
+  /// горного режима план заполняется ровным темпом, а опора сохраняется —
+  /// при включении режима план пересчитается по GAP.
+  Future<void> _maybeAutofillPlan() async {
+    if (_autofillRunning) {
+      _autofillQueued = true;
+      return;
+    }
+    if (!_autofillPending || _autofillDone) return;
+    if (!_planIsEmpty) {
+      // План уже заполнен (вручную или прошлым расчётом) — больше не трогаем.
+      _finishAutofill();
+      return;
+    }
+    _autofillRunning = true;
+    try {
+      final targetKm = _totalTableDistance;
+      if (targetKm == null || targetKm <= 0) {
+        _finishAutofill();
+        return;
+      }
+      final prediction = await _predictAsphaltPace(targetKm);
+      if (!mounted) return;
+      if (prediction == null) {
+        _finishAutofill();
+        return;
+      }
+      // Пока читали треки, пользователь мог начать вводить план.
+      if (!_planIsEmpty) {
+        _finishAutofill();
+        return;
+      }
+      if (_mountainEnabled && _loadedTrack != null) {
+        _autofillPending = false;
+        _update(() {
+          _autofillDone = true;
+          _planAnchor = PlanAnchor.flat(prediction.flatPaceSecPerKm);
+          _planSource = _sourceFromPrediction(prediction);
+          _recomputeMountainPlan();
+        });
+        return;
+      }
+      if (_mountainEnabled && !_trackLoadSettled) {
+        // Трек ещё грузится — попробуем после загрузки.
+        return;
+      }
+
+      // Без горного режима или без трека заполняем ровным темпом. Опора
+      // сохраняется, чтобы при включении режима план пересчитался по GAP.
+      _autofillPending = false;
+      _update(() {
+        _autofillDone = true;
+        _planAnchor = PlanAnchor.flat(prediction.flatPaceSecPerKm);
+        _planSource = _sourceFromPrediction(prediction);
+        _applyPlanSchedule(prediction.flatPaceSecPerKm.round());
+      });
+    } finally {
+      _autofillRunning = false;
+      if (_autofillQueued) {
+        _autofillQueued = false;
+        unawaited(_maybeAutofillPlan());
+      }
+    }
+  }
+
+  /// Запоминает, что автозаполнение для таблицы больше не нужно.
+  void _finishAutofill() {
+    _autofillPending = false;
+    if (_autofillDone) return;
+    _autofillDone = true;
+    _persist();
   }
 
   /// Раскладывает снимок таблицы по полям ввода.
@@ -71,6 +167,7 @@ extension _PaceTableStatePart on _PaceViewState {
     _showStopsInPace = data.mountain.showStopsInPace;
     _tracks = data.mountain.tracks;
     _planAnchor = data.mountain.anchor;
+    _planSource = data.planSource;
     _stopsSec = data.mountain.stopsSec;
     _environment = data.environment;
     _manualMarks = List<ManualCoverageMark>.of(data.manualMarks);
@@ -97,6 +194,7 @@ extension _PaceTableStatePart on _PaceViewState {
     _plannedTimeOverride = data.plannedTimeOverride;
     _plannedSummarySource = data.plannedSummarySource;
     _seeded = data.seeded;
+    _autofillDone = data.autofillDone;
     _limitDays = _computeDays(_tableTimes);
     _planDays = _computeDays(_planTimes);
 
@@ -119,6 +217,7 @@ extension _PaceTableStatePart on _PaceViewState {
     _showStopsInPace = false;
     _tracks = TrackSlots.empty;
     _planAnchor = null;
+    _planSource = const PlanSource.none();
     _stopsSec = const <int>[];
     _environment = EnvironmentSettings.empty;
     _manualMarks = const <ManualCoverageMark>[];
@@ -134,6 +233,7 @@ extension _PaceTableStatePart on _PaceViewState {
     _food = List.filled(clamped, '');
     _tableDistances[0] = '0.00';
     _seeded = true;
+    _autofillDone = false;
 
     if (distance != null) _applyDistanceDefaults(distance);
 

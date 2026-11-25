@@ -84,7 +84,7 @@ void main() {
           wetness: Wetness.dry,
           profile: profile,
         ),
-        closeTo(1.10, 0.001),
+        closeTo(1.05, 0.001),
       );
     });
 
@@ -296,7 +296,7 @@ void main() {
       final restored = FactorProfile.tryFromJson(profile.toJson());
 
       expect(restored.version, profile.version);
-      expect(restored.surface[SurfaceType.dirt], 1.10);
+      expect(restored.surface[SurfaceType.dirt], 1.05);
       expect(restored.surface[SurfaceType.pavingStones], 1.03);
       expect(restored.wetness[Wetness.saturated], 1.20);
       expect(restored.shoes[ShoeKind.road]![ShoeSurfaceClass.saturated], 1.35);

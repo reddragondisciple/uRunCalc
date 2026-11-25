@@ -43,11 +43,30 @@ class _MemoryTrackStore implements TrackFileStore {
   }) async => files.containsKey('$distanceKey/$fileName');
 }
 
-Future<void> _pumpMountainUltra(WidgetTester tester) async {
+Map<String, dynamic> _cityTrack(String id, double km, double pace) => {
+  'id': id,
+  'name': id,
+  'scenario': 'city',
+  'totalKm': km,
+  'movingKm': km,
+  'ascentM': 0,
+  'flatPace': pace,
+  'classified': 0,
+  'classes': <String, dynamic>{},
+  'createdMs': 0,
+};
+
+Future<void> _pumpMountainUltra(
+  WidgetTester tester, {
+  String? start,
+  List<Map<String, dynamic>> calibrationTracks = const [],
+}) async {
+  final tableTimes = List.filled(8, '');
+  if (start != null) tableTimes[0] = start;
   final table = {
     'columns': 8,
     'fitTable': true,
-    'tableTimes': List.filled(8, ''),
+    'tableTimes': tableTimes,
     'tableDistances': ['0', '11', '18.8', '30', '70.2', '94', '102.2', '109.5'],
     'planTimes': List.filled(8, ''),
     'planPaces': List.filled(8, ''),
@@ -73,6 +92,8 @@ Future<void> _pumpMountainUltra(WidgetTester tester) async {
   };
   SharedPreferences.setMockInitialValues({
     'app_mode_v1': 'simple',
+    if (calibrationTracks.isNotEmpty)
+      'calibration_tracks_v1': jsonEncode(calibrationTracks),
     'ultra_state_v1': jsonEncode({
       'events': [
         {
@@ -148,8 +169,44 @@ void main() {
     await tester.tap(find.text('Пересчитать'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Как введён темп?'), findsOneWidget);
+    expect(find.text('Как считать план?'), findsOneWidget);
     // Предпросмотр строится из реального расчёта: итог после слова «Итого».
     expect(find.textContaining('Итого'), findsWidgets);
+  });
+
+  testWidgets('пустой план заполняется прогнозом по асфальту', (tester) async {
+    usePhoneSize(tester);
+    debugTrackFileStoreOverride = _MemoryTrackStore({
+      '${trackDistanceKey('GRUT', 'T100')}/primary.gpx': File(
+        'test/fixtures/hill.gpx',
+      ).readAsStringSync(),
+    });
+    addTearDown(() => debugTrackFileStoreOverride = null);
+    await _pumpMountainUltra(
+      tester,
+      start: '0800',
+      calibrationTracks: [
+        _cityTrack('city10', 10, 300),
+        _cityTrack('city20', 20, 310),
+      ],
+    );
+
+    // Плановый темп и время заполнены без ручного ввода.
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('pace-plan-pace-1')),
+        matching: find.textContaining(':'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('pace-plan-time-1')),
+        matching: find.textContaining(':'),
+      ),
+      findsOneWidget,
+    );
+    // Подпись плана объясняет, откуда он взят.
+    expect(find.textContaining('Ригель'), findsOneWidget);
   });
 }

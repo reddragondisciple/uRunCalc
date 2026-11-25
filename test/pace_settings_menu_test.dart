@@ -36,10 +36,15 @@ PaceSettingsActions _actions({
   VoidCallback? onWeather,
   VoidCallback? onShoes,
   VoidCallback? onFactors,
+  VoidCallback? onCalibration,
   VoidCallback? onMap,
+  VoidCallback? onRecalculatePlan,
 }) {
   return PaceSettingsActions(
     onColumns: () async {},
+    onRecalculatePlan: () async {
+      onRecalculatePlan?.call();
+    },
     onMountainChanged: (_) {},
     onImportGpx: () async {},
     onTrackSlot: () async {},
@@ -58,6 +63,9 @@ PaceSettingsActions _actions({
     },
     onFactors: () async {
       onFactors?.call();
+    },
+    onCalibration: () async {
+      onCalibration?.call();
     },
   );
 }

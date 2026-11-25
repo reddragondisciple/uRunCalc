@@ -31,6 +31,151 @@ extension _PaceTablePart on _PaceViewState {
     );
   }
 
+  /// Подпись источника плана: «из 21 км за 1:30 + Ригель», «из плоского
+  /// темпа 6:00 + Ригель» или «для итогового темпа 6:20».
+  String _planSourceText() {
+    final source = _planSource;
+    switch (source.kind) {
+      case PlanSourceKind.none:
+        return '';
+      case PlanSourceKind.reference:
+        final km = source.referenceKm;
+        final sec = source.referenceSec;
+        final routeKm = _totalTableDistance;
+        final pace = source.paceSec;
+        if (source.riegel &&
+            km != null &&
+            sec != null &&
+            routeKm != null &&
+            (km - routeKm).abs() > 0.05) {
+          return AppStrings.pacePlanSourceFrom(
+            _planSourceDistanceText(km),
+            formatTimeInput(sec.round()),
+          );
+        }
+        if (pace == null || pace <= 0) return '';
+        final flat = AppStrings.pacePlanSourceFlat(
+          formatPaceSeconds(pace.round()),
+        );
+        return source.riegel
+            ? '$flat${AppStrings.pacePlanSourceRiegelSuffix}'
+            : flat;
+      case PlanSourceKind.flat:
+        final pace = source.paceSec;
+        if (pace == null || pace <= 0) return '';
+        return AppStrings.pacePlanSourceFlat(formatPaceSeconds(pace.round()));
+      case PlanSourceKind.adjusted:
+        final pace = source.paceSec;
+        if (pace == null || pace <= 0) return '';
+        return AppStrings.pacePlanSourceAdjusted(
+          formatPaceSeconds(pace.round()),
+        );
+    }
+  }
+
+  /// Дистанция в подписи: марафон и полумарафон пишем словами.
+  String _planSourceDistanceText(double km) {
+    if ((km - 42.195).abs() < 0.01) return AppStrings.paceMarathon;
+    if ((km - 21.097).abs() < 0.01) return AppStrings.paceHalfMarathon;
+    final value = PaceTableCalculator.formatDistanceValue(km, maxDecimals: 2);
+    return '$value ${AppStrings.paceHintKm}';
+  }
+
+  /// Иконки включённых режимов: горы, покрытие, погода, кроссовки.
+  List<Widget> _planModeIcons({required double size}) {
+    final icons = <Widget>[];
+    if (_mountainEnabled) {
+      icons.add(Icon(Icons.terrain, size: size, color: Colors.white70));
+    }
+    if (_environment.surfaceEnabled) {
+      icons.add(Icon(Icons.grass, size: size, color: Colors.green));
+    }
+    if (_environment.weatherEnabled) {
+      icons.add(_weatherModeIcon(size));
+    }
+    if (_environment.shoesEnabled) {
+      icons.add(_ShoeIcon(size: size));
+    }
+    return [
+      for (var index = 0; index < icons.length; index++) ...[
+        if (index > 0) const SizedBox(width: 3),
+        icons[index],
+      ],
+    ];
+  }
+
+  /// Солнце из-за тучи: отдельной иконки во Flutter нет.
+  Widget _weatherModeIcon(double size) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: size * 0.35,
+            top: 0,
+            child: Icon(Icons.wb_sunny, size: size * 0.62, color: Colors.amber),
+          ),
+          Positioned(
+            left: 0,
+            bottom: 0,
+            child: Icon(Icons.cloud, size: size * 0.78, color: Colors.white70),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Подпись ряда «План»: крупнее, белая, с источником и иконками режимов.
+  Widget _planLabel({required bool compact}) {
+    final source = _planSourceText();
+    final labelStyle = TextStyle(
+      color: Colors.white,
+      fontSize: compact ? 9 : 13,
+      fontWeight: FontWeight.w600,
+    );
+    final sourceStyle = TextStyle(
+      color: Colors.white70,
+      fontSize: compact ? 8 : 11,
+    );
+    final icons = _planModeIcons(size: compact ? 10 : 13);
+    final row = Row(
+      mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
+      children: [
+        Text(AppStrings.paceRowPlan, style: labelStyle),
+        if (source.isNotEmpty) ...[
+          const SizedBox(width: 6),
+          if (compact)
+            Text(source, style: sourceStyle)
+          else
+            Flexible(
+              child: Text(
+                source,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: sourceStyle,
+              ),
+            ),
+        ],
+        if (icons.isNotEmpty) ...[const SizedBox(width: 6), ...icons],
+      ],
+    );
+    if (compact) {
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: row,
+      );
+    }
+    return Tooltip(
+      message: source.isEmpty
+          ? AppStrings.paceRowPlan
+          : '${AppStrings.paceRowPlan}: $source',
+      child: row,
+    );
+  }
+
   Widget _buildTable({required bool compact}) {
     _planStatuses = PaceTableCalculator.planStatuses(
       planTimes: _planTimes,
@@ -431,18 +576,20 @@ extension _PaceTablePart on _PaceViewState {
                       if (index > 0) SizedBox(height: gap),
                       SizedBox(
                         height: heights[index],
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            labels[index],
-                            maxLines: 1,
-                            style: const TextStyle(
-                              color: Colors.grey,
-                              fontSize: 8,
-                            ),
-                          ),
-                        ),
+                        child: labels[index] == AppStrings.paceRowPlan
+                            ? _planLabel(compact: true)
+                            : FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  labels[index],
+                                  maxLines: 1,
+                                  style: const TextStyle(
+                                    color: Colors.grey,
+                                    fontSize: 8,
+                                  ),
+                                ),
+                              ),
                       ),
                     ],
                   ],
@@ -474,10 +621,13 @@ extension _PaceTablePart on _PaceViewState {
               for (var index = 0; index < rows.length; index++) ...[
                 if (index > 0) SizedBox(height: gap),
                 if (index < labels.length && labels[index].isNotEmpty) ...[
-                  Text(
-                    labels[index],
-                    style: const TextStyle(color: Colors.grey, fontSize: 10),
-                  ),
+                  if (labels[index] == AppStrings.paceRowPlan)
+                    _planLabel(compact: false)
+                  else
+                    Text(
+                      labels[index],
+                      style: const TextStyle(color: Colors.grey, fontSize: 10),
+                    ),
                   const SizedBox(height: 2),
                 ],
                 rows[index],
@@ -945,4 +1095,73 @@ extension _PaceTablePart on _PaceViewState {
       _appendActive(char);
     }
   }
+}
+
+/// Кеды вместо бегущего человека: у Material Icons нет иконки обуви,
+/// поэтому рисуем простой силуэт кроссовка сами.
+class _ShoeIcon extends StatelessWidget {
+  const _ShoeIcon({required this.size});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: const CustomPaint(painter: _ShoePainter(Colors.white70)),
+    );
+  }
+}
+
+class _ShoePainter extends CustomPainter {
+  const _ShoePainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final fill = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+
+    final sole = ui.Path()
+      ..moveTo(w * 0.04, h * 0.74)
+      ..quadraticBezierTo(w * 0.01, h * 0.90, w * 0.18, h * 0.93)
+      ..lineTo(w * 0.93, h * 0.93)
+      ..quadraticBezierTo(w * 1.00, h * 0.90, w * 0.96, h * 0.78)
+      ..lineTo(w * 0.84, h * 0.73)
+      ..close();
+    canvas.drawPath(sole, fill);
+
+    final upper = ui.Path()
+      ..moveTo(w * 0.10, h * 0.75)
+      ..quadraticBezierTo(w * 0.16, h * 0.54, w * 0.42, h * 0.50)
+      ..lineTo(w * 0.57, h * 0.43)
+      ..quadraticBezierTo(w * 0.66, h * 0.30, w * 0.75, h * 0.23)
+      ..lineTo(w * 0.87, h * 0.30)
+      ..quadraticBezierTo(w * 0.82, h * 0.56, w * 0.87, h * 0.75)
+      ..close();
+    canvas.drawPath(upper, fill);
+
+    final lace = Paint()
+      ..color = color.withValues(alpha: 0.45)
+      ..strokeWidth = h * 0.07
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      Offset(w * 0.44, h * 0.48),
+      Offset(w * 0.61, h * 0.41),
+      lace,
+    );
+    canvas.drawLine(
+      Offset(w * 0.50, h * 0.56),
+      Offset(w * 0.68, h * 0.48),
+      lace,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ShoePainter oldDelegate) => oldDelegate.color != color;
 }

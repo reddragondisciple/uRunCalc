@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ultra_run_calc/features/gpx/elevation_segments.dart';
@@ -307,18 +308,22 @@ void inputDialogTests() {
       PlanSegment(distanceKm: 10, gapFactor: 0.8),
     ];
     const stops = [0.0, 0.0, 0.0, 0.0];
+    const reference = PlanReference(
+      distanceKm: 30,
+      timeSec: 30 * 360,
+      riegel: false,
+    );
 
     test('плоский темп: опора flat, ходовой темп = p0 × средний GAP', () {
       final r = planFromInput(
         mode: PlanInputMode.flatData,
-        byTime: false,
-        value: 360,
+        reference: reference,
         segments: segs,
         stopsSec: stops,
         totalStopsSec: 0,
       )!;
       expect(r.anchor.mode, PlanAnchorMode.flat);
-      expect(r.anchor.value, 360);
+      expect(r.anchor.value, closeTo(360, 1e-9));
       // Средний GAP = (1.0 + 1.3 + 0.8) / 3 = 1.0333…
       expect(r.preview.movingPaceSec, closeTo(360 * 31 / 30, 1e-9));
       expect(r.preview.totalSec, closeTo(360 * 31, 1e-6));
@@ -327,8 +332,7 @@ void inputDialogTests() {
     test('плоское время: p0 = T / D, опора flat', () {
       final r = planFromInput(
         mode: PlanInputMode.flatData,
-        byTime: true,
-        value: 30 * 360,
+        reference: const PlanReference(distanceKm: 30, timeSec: 30 * 360),
         segments: segs,
         stopsSec: stops,
         totalStopsSec: 0,
@@ -337,21 +341,50 @@ void inputDialogTests() {
       expect(r.anchor.value, closeTo(360, 1e-9));
     });
 
-    test('плоское время со стоянками: стоянки вычитаются из T', () {
+    test('плоское время со стоянками: стоянки добавляются к итогу', () {
       final r = planFromInput(
         mode: PlanInputMode.flatData,
-        byTime: true,
-        value: 30 * 360 + 900,
+        reference: reference,
         segments: segs,
         stopsSec: const [0, 900, 0, 0],
         totalStopsSec: 900,
       )!;
-      // p0 = (T − стоянки) / D: введённое время — плоское. Итог с GAP и
-      // стоянками больше T — это и есть поправка на высоты (§7.3).
       expect(r.anchor.value, closeTo(360, 1e-9));
       expect(r.preview.stopsSec, 900);
       expect(r.preview.totalSec, closeTo(360 * 31 + 900, 1e-6));
-      expect(r.preview.totalSec!, greaterThan(30 * 360 + 900));
+    });
+
+    test('Ригель: опорный темп приводится к дистанции маршрута', () {
+      final r = planFromInput(
+        mode: PlanInputMode.flatData,
+        reference: const PlanReference(
+          distanceKm: 21.097,
+          timeSec: 90 * 60,
+          exponent: 1.06,
+        ),
+        segments: segs,
+        stopsSec: stops,
+        totalStopsSec: 0,
+      )!;
+      final expected =
+          (90 * 60 / 21.097) * math.pow(30 / 21.097, 0.06).toDouble();
+      expect(r.anchor.value, closeTo(expected, 1e-9));
+      expect(r.preview.flatPaceSec, closeTo(expected, 1e-9));
+    });
+
+    test('Ригель выключен: темп ровный', () {
+      final r = planFromInput(
+        mode: PlanInputMode.flatData,
+        reference: const PlanReference(
+          distanceKm: 21.097,
+          timeSec: 90 * 60,
+          riegel: false,
+        ),
+        segments: segs,
+        stopsSec: stops,
+        totalStopsSec: 0,
+      )!;
+      expect(r.anchor.value, closeTo(90 * 60 / 21.097, 1e-9));
     });
 
     test('с поправкой по времени: опора targetTime, итог = T', () {
@@ -383,14 +416,25 @@ void inputDialogTests() {
       expect(r.preview.totalSec, closeTo(12000, 1e-6));
     });
 
+    test('без опорного забега в плоском режиме — null', () {
+      expect(
+        planFromInput(
+          mode: PlanInputMode.flatData,
+          segments: segs,
+          stopsSec: stops,
+          totalStopsSec: 0,
+        ),
+        isNull,
+      );
+    });
+
     test('нулевой или пустой ввод — null', () {
       expect(
         planFromInput(
           mode: PlanInputMode.flatData,
-          byTime: false,
-          value: 0,
-          segments: segs,
-          stopsSec: stops,
+          reference: reference,
+          segments: const [],
+          stopsSec: const [0],
           totalStopsSec: 0,
         ),
         isNull,

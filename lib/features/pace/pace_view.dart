@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show kIsWeb, listEquals;
 import 'package:flutter/material.dart';
@@ -32,6 +33,9 @@ import '../map/track_map_data.dart';
 import '../map/track_map_screen.dart';
 import 'elevation_cell_text.dart';
 import 'elevation_chart_view.dart';
+import 'calibration.dart';
+import 'calibration_screen.dart';
+import 'calibration_store.dart';
 import 'environment_cache.dart';
 import 'environment_data.dart';
 import 'environment_status.dart';
@@ -49,11 +53,13 @@ import 'pace_gels.dart';
 import 'pace_keyboard.dart';
 import 'pace_catalog.dart';
 import 'pace_gpx_import_ui.dart';
+import 'pace_prediction.dart';
 import 'pace_options_controller.dart';
 import 'pace_settings_menu.dart';
 import 'pace_state_codec.dart';
 import 'pace_state_controller.dart';
 import 'pace_table_data.dart';
+import 'plan_source.dart';
 import 'weather_provider.dart';
 import 'worldcover_provider.dart';
 
@@ -330,6 +336,10 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   /// Глобальный профиль коэффициентов, читается один раз.
   FactorProfile? _factorProfile;
 
+  /// Сводки треков калибровки для прогноза темпа. Читаются один раз и
+  /// сбрасываются после применения калибровки.
+  List<CalibrationTrack>? _calibrationTracks;
+
   /// Глобальный переключатель: показывать темп сегмента с учётом стоянок.
   bool _showStopsInPace = false;
 
@@ -339,6 +349,20 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
 
   /// Опора плана (docs/gpx-mountain-mode.md §7.2). `null` — ещё не задана.
   PlanAnchor? _planAnchor;
+
+  /// Откуда посчитан план: подпись ряда «План». Ручная правка сбрасывает.
+  PlanSource _planSource = const PlanSource.none();
+
+  /// Пустой план новой дистанции ждёт автозаполнения прогнозом по асфальту.
+  /// Сбрасывается после попытки, чтобы не перезаписывать ручные правки.
+  bool _autofillPending = false;
+
+  /// Автозаполнение для текущей таблицы уже пробовали (сохраняется в снимке).
+  bool _autofillDone = false;
+
+  /// Защита от параллельных попыток автозаполнения.
+  bool _autofillRunning = false;
+  bool _autofillQueued = false;
 
   /// Стоянки по колонкам, сек. Сохраняются в снимок таблицы.
   List<int> _stopsSec = const <int>[];
@@ -366,6 +390,10 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   /// Во время чтения поступил ещё один запрос: после завершения текущего
   /// нужно проверить актуальный ключ и при необходимости загрузить другой трек.
   bool _trackLoadQueued = false;
+
+  /// Очередная попытка загрузки трека завершилась (успешно или нет).
+  /// Нужно автозаполнению плана, чтобы отличить «ещё грузится» от «трека нет».
+  bool _trackLoadSettled = false;
 
   /// Разобранные треки для быстрого возврата на дистанцию/слот. Ключ —
   /// [TrackMeta] вместе с дистанцией и слотом. Храним несколько последних:

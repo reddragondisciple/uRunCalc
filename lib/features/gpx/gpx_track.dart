@@ -21,9 +21,12 @@ class GpxTrack {
     required this.waypoints,
     required this.droppedPoints,
     Float64List? timesSec,
+    Float64List? heartRates,
   }) : timesSec = timesSec ?? _nanTimes(lats.length),
+       heartRates = heartRates ?? _nanTimes(lats.length),
        assert(lats.length == lons.length && lats.length == eles.length),
-       assert(lats.length == (timesSec?.length ?? lats.length));
+       assert(lats.length == (timesSec?.length ?? lats.length)),
+       assert(lats.length == (heartRates?.length ?? lats.length));
 
   final Float64List lats;
   final Float64List lons;
@@ -32,6 +35,10 @@ class GpxTrack {
   /// Время точки, epoch seconds UTC. `NaN`, если `time` нет или он битый.
   /// Длина всегда совпадает с [lats].
   final Float64List timesSec;
+
+  /// Пульс точки, уд/мин. `NaN`, если в точке нет `hr`.
+  /// Длина всегда совпадает с [lats].
+  final Float64List heartRates;
 
   /// Индексы первой точки каждого `trkseg` (первый всегда 0).
   final List<int> segmentStarts;
@@ -47,6 +54,18 @@ class GpxTrack {
 
   /// Время есть, только если `time` задан у каждой точки.
   bool get hasTime => length > 0 && timesSec.every((t) => !t.isNaN);
+
+  /// Средний пульс по точкам, где он есть. `null` — пульса нет.
+  double? get averageHeartRate {
+    var sum = 0.0;
+    var count = 0;
+    for (final value in heartRates) {
+      if (value.isNaN || value <= 0) continue;
+      sum += value;
+      count++;
+    }
+    return count == 0 ? null : sum / count;
+  }
 }
 
 Float64List _nanTimes(int length) {

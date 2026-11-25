@@ -49,6 +49,32 @@ void main() {
       expect(track.timesSec[1] - track.timesSec[0], closeTo(30, 0.001));
     });
 
+    test('читает пульс из расширений и считает средний', () {
+      const source = '''
+<?xml version="1.0"?>
+<gpx version="1.1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
+  <trk><trkseg>
+    <trkpt lat="56.0" lon="38.0">
+      <extensions><gpxtpx:TrackPointExtension>
+        <gpxtpx:hr>120</gpxtpx:hr>
+      </gpxtpx:TrackPointExtension></extensions>
+    </trkpt>
+    <trkpt lat="56.0001" lon="38.0">
+      <extensions><gpxtpx:TrackPointExtension>
+        <gpxtpx:hr>140</gpxtpx:hr>
+      </gpxtpx:TrackPointExtension></extensions>
+    </trkpt>
+    <trkpt lat="56.0002" lon="38.0"></trkpt>
+  </trkseg></trk>
+</gpx>
+''';
+      final track = parseGpx(source);
+      expect(track.heartRates[0], 120);
+      expect(track.heartRates[1], 140);
+      expect(track.heartRates[2].isNaN, isTrue);
+      expect(track.averageHeartRate, 130);
+    });
+
     test('без time hasTime = false, значения NaN', () {
       final track = parseGpx(File('test/fixtures/hill.gpx').readAsStringSync());
       expect(track.hasTime, isFalse);

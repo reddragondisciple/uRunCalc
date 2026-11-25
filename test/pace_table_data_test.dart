@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ultra_run_calc/features/map/manual_coverage_mark.dart';
 import 'package:ultra_run_calc/features/pace/environment_data.dart';
 import 'package:ultra_run_calc/features/pace/pace_table_data.dart';
+import 'package:ultra_run_calc/features/pace/plan_source.dart';
 
 void main() {
   PaceTableData sample() => PaceTableData(
@@ -15,6 +16,12 @@ void main() {
     water: ['', '500 мл', ''],
     food: ['', 'гель', ''],
     boldColumns: [1],
+    planSource: const PlanSource.reference(
+      km: 21.097,
+      sec: 5400,
+      riegel: true,
+      paceSec: 330,
+    ),
     manualMarks: const [
       ManualCoverageMark(
         lat: 55.75,
@@ -45,6 +52,11 @@ void main() {
     expect(restored.planTimes, ['0500', '0730', '0800']);
     expect(restored.notes, ['Start', '', 'Finish']);
     expect(restored.boldColumns, [1]);
+    expect(restored.planSource.kind, PlanSourceKind.reference);
+    expect(restored.planSource.referenceKm, closeTo(21.097, 1e-9));
+    expect(restored.planSource.referenceSec, 5400);
+    expect(restored.planSource.riegel, isTrue);
+    expect(restored.planSource.paceSec, 330);
     expect(restored.seeded, isFalse);
     expect(restored.environment.surfaceEnabled, isTrue);
     expect(restored.environment.weatherEnabled, isTrue);
@@ -92,6 +104,7 @@ void main() {
     expect(restored!.environment.anyEnabled, isFalse);
     expect(restored.environment.startUtc, isNull);
     expect(restored.environment.shoe, isNull);
+    expect(restored.planSource.isNone, isTrue);
   });
 
   test('lists are immutable after construction', () {
