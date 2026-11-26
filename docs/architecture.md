@@ -1,0 +1,208 @@
+# Архитектура uRunCalc
+
+Документ для разработчиков: слои приложения, ключевые модули, хранение
+состояния и тесты. Пользовательское описание — в [README](../README.md).
+
+## Слои
+
+- `lib/core/` — чистая логика без Flutter: рациональная арифметика, разбор
+  выражений, форматирование времени и чисел, словарь строк, сохранение JSON.
+- `lib/features/` — экраны и функции по режимам: калькулятор, Pace/Ultra,
+  GPX, карта, Time, Info.
+- `lib/widgets/` — переиспользуемые виджеты.
+- `lib/theme/` — семантическая палитра интерфейса.
+- `lib/print_table.dart`, `lib/features/pace/pace_split_print*.dart` — сборка
+  PDF для печати.
+
+## Точка входа и калькулятор
+
+- `lib/main.dart` — точка входа и `CalculatorApp`; реэкспорт debug-хуков для
+  тестов.
+- `lib/features/calculator/calculator_page.dart` — переключение режимов,
+  экран Simple и общая клавиатура.
+- `lib/features/calculator/calculator_input_part.dart` — логика выражения.
+- `lib/features/calculator/calculator_mode_bar.dart` — строка режимов.
+- `lib/features/calculator/calculator_mode.dart` — порядок режимов:
+  `Ultra`, `Pace`, `Time`, `Simple`, `Info`.
+- `lib/features/calculator/calculator_keypad.dart`,
+  `calculator_display.dart` — клавиатура и отображение выражения/истории.
+- `lib/features/simple/expression_view.dart` — отрисовка выражений с дробями
+  (`_ExpressionView`, `_DisplayParser`).
+
+## Pace и Ultra
+
+`lib/features/pace/pace_view.dart` — экран Pace/Ultra. Логика разложена по
+`part`-файлам, чтобы сохранить доступ к приватному состоянию:
+
+- `pace_table_part.dart` — таблица, строки и общая раскладка;
+- `pace_table_cells_part.dart` — построение клеток и рядов;
+- `pace_table_state_part.dart` — снимок, загрузка, сброс и изменение размера
+  таблицы;
+- `pace_values_part.dart` — вычисляемые значения, форматирование, подсветки;
+- `pace_plan_part.dart` — плановые значения и пересчёт;
+- `pace_input_part.dart` — ввод с клавиатуры, фокус, прокрутка к активной
+  ячейке;
+- `pace_calculator_part.dart` — верхний калькулятор Pace и таблица сплита;
+- `pace_events_part.dart` — мероприятия, дистанции и диалоги условий;
+- `pace_mountain_part.dart` — горный режим, высоты и профиль;
+- `pace_gels_part.dart`, `pace_gel_dialogs.dart` — гели и питание;
+- `pace_nutrition_part.dart`, `pace_nutrition_dialog.dart` — расчёт воды и
+  питания;
+- `pace_keyboard.dart`, `pace_cells.dart` — клавиатура и интерактивные
+  клетки.
+
+Чистая логика:
+
+- `pace_calculations.dart` — дни, накопленное время, темпы, статусы плана,
+  подсветка, сплит и раскладка с финишной точкой;
+- `pace_table_data.dart` — неизменяемый снимок таблицы и JSON-формат;
+- `pace_catalog.dart` — мероприятия и дистанции, встроенные стартовые
+  таблицы GRUT T100 / Mad Fox VR и миграция `100M → VR`;
+- `pace_state_codec.dart` — формат хранения Pace/Ultra: мероприятия,
+  выбранная таблица, снимки таблиц и legacy-таблицы;
+- `pace_state_controller.dart` — состояние Pace/Ultra без Flutter:
+  переключение мероприятий и дистанций, сохранение снимков, добавление и
+  удаление записей;
+- `pace_normatives.dart` — разрядные нормативы по бегу;
+- `pace_gels.dart` — простой, изо-, кофе- и свои гели, статистика и
+  автоматическая раскладка;
+- `pace_nutrition.dart` — нормы воды и питания, расход по весу, поправки на
+  условия;
+- `pace_prediction.dart` — прогноз темпа по Ригелю;
+- `plan_source.dart` — подпись источника плана;
+- `pace_split_print.dart`, `pace_split_print_controller.dart` — PDF
+  раскладки Pace.
+
+## GPX и высоты
+
+- `lib/features/gpx/gpx_parser.dart` — разбор GPX;
+- `gpx_import.dart` — импорт и подготовка трека;
+- `parsed_track.dart`, `gpx_track.dart` — модель трека;
+- `track_metrics.dart` — расстояния, скорости, сегменты;
+- `elevation_profile.dart`, `elevation_segments.dart`,
+  `elevation_format.dart` — профиль, D+/D− и форматирование;
+- `checkpoint_matching.dart`, `checkpoint_names.dart` — сопоставление
+  чекпойнтов из `wpt` и границ `trkseg`;
+- `plan_math.dart` — GAP/Minetti, опоры плана и пересчёт;
+- `track_store.dart` — файловое хранение треков;
+- `track_parse.dart`, `track_parse_async.dart` — синхронный разбор и разбор
+  в изоляте (`compute`), с fallback на web.
+
+## Карта
+
+- `lib/features/map/map_basemap.dart` — реестр подложек CyclOSM,
+  OpenTopoMap, OSM Standard и «без подложки»;
+- `track_map_data.dart` — модель трека, разбиение по `trkseg`,
+  прореживание, маркеры, участки покрытия и bounds;
+- `track_map_screen.dart` — полноэкранная карта, слои, подписи ПП и ручные
+  метки;
+- `track_color_scale.dart` — цвета треков по длине;
+- `main_track_style.dart` — режимы «цвет / подъём / покрытие» и границы
+  перекрытий;
+- `manual_coverage_mark.dart`, `manual_coverage_overlay.dart` — ручные метки
+  и оверрайды покрытия;
+- `map_tile_cache*.dart` — файловый кэш тайлов и защищённый район.
+
+## Погода, покрытие и калибровка
+
+- `environment_data.dart` — настройки, сэмплы погоды, участки покрытия,
+  снег, броды и множители;
+- `environment_factors.dart` — влажность почвы, мокрость, грязь, покрытие,
+  обувь, жара, снег и зимнее болото;
+- `environment_sampling.dart` — отбор погодных точек и точек классификации;
+- `environment_service.dart` — сборка OSM + растра + погоды + множителей;
+- `environment_cache.dart` — кэш посчитанного окружения;
+- `weather_provider.dart`, `weather_fallback_provider.dart`,
+  `weather_summary.dart` — Open-Meteo, резервные данные и сводки;
+- `nasa_power_provider.dart` — резервный источник погоды;
+- `osm_provider.dart` — Overpass с зеркалами и backoff;
+- `raster_coverage.dart`, `worldcover_provider.dart` — растровое покрытие
+  ESA WorldCover;
+- `factor_profile.dart`, `factor_profile_screen.dart` — профиль
+  коэффициентов и его редактор;
+- `calibration.dart`, `calibration_store.dart`,
+  `calibration_screen.dart` — калибровка по личным трекам;
+- `track_location_provider.dart` — определение места старта.
+
+## Time и Info
+
+- `lib/features/time/time_view.dart` — экран Time;
+- `lib/features/time/time_calculator.dart` — разбор дат и времени, разница,
+  сдвиг и длительности;
+- `lib/features/info/info_view.dart` — экран Info.
+
+## Общие модули
+
+- `lib/core/rational.dart` — точная рациональная арифметика `Rational`;
+- `lib/core/expression_parser.dart` — `ExpressionParser` и `EvalResult`,
+  инженерные функции;
+- `lib/core/persisted_json_store.dart` — сохранение состояния с debounce,
+  последовательной записью и версией схемы;
+- `lib/core/app_strings.dart` — словарь текстов интерфейса с русскими
+  значениями по умолчанию;
+- `lib/core/time_math.dart` — форматирование и разбор времени, длительности
+  и десятичных чисел;
+- `lib/core/key_labels.dart` — словесные подписи клавиш для screen reader;
+- `lib/core/value_format.dart` — форматирование чисел и истории;
+- `lib/widgets/lazy_indexed_stack.dart` — ленивое построение вкладок;
+- `lib/widgets/blinking_cursor.dart` — мигающий курсор со своим таймером.
+
+## Хранение состояния
+
+- Основные таблицы Pace/Ultra хранятся в `SharedPreferences` отдельно для
+  каждой дистанции. Снимок таблицы включает времена, расстояния, планы,
+  заметки, воду и еду, фиксацию, ручные метки и настройки окружения.
+- `PersistedJsonStore` сериализует запись, применяет debounce и версию схемы.
+- Данные старой версии автоматически переносятся; дистанция `100M`
+  мероприятия `Mad Fox Ultra` переименовывается в `VR` с сохранением
+  значений.
+- GPX-файлы лежат в каталоге приложения; в `SharedPreferences` хранятся
+  только метаданные и путь. Лимит чтения — 50 МБ.
+- Кэш окружения (`environment_cache_v2`) хранит до 12 треков.
+- Профиль коэффициентов — `environment_profile_v1`.
+- Выбор подложки карты — `map_basemap_v1`; защищённый район — манифест
+  `pinned_region.json` в каталоге `map_cache/<sourceId>/<z>/<x>/<y>.png`.
+- На web файловое хранилище треков и карты недоступно; импорт GPX на web
+  отключён.
+
+## Тесты
+
+Тесты сгруппированы по слоям:
+
+- **Арифметика и выражения**: `rational_test`, `expression_parser_test`,
+  `key_labels_test`.
+- **Калькулятор и UI**: `widget_test`, `ui_widgets_test`,
+  `lazy_indexed_stack_test`, `blinking_cursor_test`.
+- **Pace/Ultra**: `pace_table_data_test`, `pace_state_codec_test`,
+  `pace_catalog_test`, `pace_state_controller_test`,
+  `pace_calculations_test`, `pace_normatives_test`, `pace_gels_test`,
+  `pace_nutrition_test`, `pace_nutrition_dialog_test`,
+  `pace_settings_menu_test`, `pace_weather_dialog_test`,
+  `plan_anchor_test`, `plan_input_dialog_test`, `plan_input_flow_test`,
+  `sprint2_mountain_test`.
+- **GPX и высоты**: `gpx_parser_test`, `gpx_import_test`,
+  `gpx_metrics_test`, `checkpoint_matching_test`, `elevation_profile_test`,
+  `elevation_format_test`, `elevation_cell_text_test`,
+  `elevation_row_widget_test`,
+  `elevation_strip_widget_test`, `elevation_chart_widget_test`,
+  `elevation_landscape_widget_test`, `track_parse_test`,
+  `track_start_test`, `track_file_limits_test`, `mountain_store_test`,
+  `plan_math_test`.
+- **Карта**: `map_basemap_test`, `track_map_data_test`,
+  `map_tile_cache_test`, `track_map_screen_test`, `track_color_scale_test`,
+  `manual_coverage_mark_test`, `manual_coverage_overlay_test`.
+- **Погода, покрытие, калибровка**: `environment_data_test`,
+  `environment_factors_test`, `environment_sampling_test`,
+  `environment_service_test`, `environment_status_test`,
+  `environment_cache_test`, `environment_cache_widget_test`,
+  `weather_provider_test`, `weather_fallback_test`, `weather_summary_test`,
+  `nasa_power_provider_test`, `osm_provider_test`, `osm_api_provider_test`,
+  `osm_network_test`, `worldcover_provider_test`, `track_location_provider_test`,
+  `calibration_test`, `calibration_screen_test`,
+  `factor_profile_screen_test`, `pace_prediction_test`.
+- **Time и печать**: `time_calculator_test`, `time_math_test`,
+  `print_table_test`, `pace_split_print_test`,
+  `persisted_json_store_test`.
+
+Фикстуры GPX лежат в `test/fixtures/`; личные треки из корня в репозиторий не
+попадают.
