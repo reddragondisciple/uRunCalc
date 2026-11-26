@@ -417,7 +417,6 @@ extension _PaceEventsPart on _PaceViewState {
       context,
       state: PaceSettingsState(
         mountainMode: _mountainEnabled,
-        showStopsInPace: _showStopsInPace,
         activeSlotLabel: _activeTrackSlotLabel,
         hasTrack: _mapTrackSlot != null,
         surfaceEnabled: _environment.surfaceEnabled,
@@ -431,14 +430,28 @@ extension _PaceEventsPart on _PaceViewState {
         onImportGpx: _importGpxFlow,
         onTrackSlot: _chooseTrackSlot,
         onMap: _openTrackMap,
-        onStopsModeChanged: _setStopsInPace,
         onSurface: _showSurfaceDialog,
         onWeather: _showWeatherDialog,
         onShoes: _showShoesDialog,
         onFactors: _showFactorProfileEditor,
         onCalibration: _showCalibration,
+        onNutrition: _showNutritionSettings,
       ),
     );
+  }
+
+  /// Настройки воды и гелей. Глобальные для приложения: нормы атлета не
+  /// зависят от конкретной дистанции.
+  Future<void> _showNutritionSettings() async {
+    _hideKeyboard();
+    final result = await showDialog<NutritionSettings>(
+      context: context,
+      builder: (_) => NutritionSettingsDialog(settings: _nutritionSettings),
+    );
+    if (result == null || !mounted) return;
+    await NutritionSettingsStore().save(result);
+    if (!mounted) return;
+    _update(() => _nutritionSettings = result, persist: false);
   }
 
   /// Полный редактор коэффициентов. После сохранения профиль применяется
@@ -1369,6 +1382,7 @@ extension _PaceEventsPart on _PaceViewState {
     ];
     final pace = _overallPaceSeconds;
     final plannedPace = _overallPlannedPaceSeconds;
+    final nutrition = _nutritionResult;
     final elevation = _hasElevationData ? _elevationSegments : null;
     final elevationPairs = <String>[
       if (elevation != null)
@@ -1398,6 +1412,8 @@ extension _PaceEventsPart on _PaceViewState {
       planPaces: planPaces,
       water: List<String>.of(_water),
       food: List<String>.of(_food),
+      waterAuto: [for (final value in nutrition.rows.water) value ?? ''],
+      foodAuto: [for (final value in nutrition.rows.food) value ?? ''],
       limitTime: _formatElapsedMinutes(_totalLimitMinutes),
       limitPace: pace == null ? '—' : formatPaceSeconds(pace),
       plannedPace: plannedPace == null ? '—' : formatPaceSeconds(plannedPace),

@@ -144,6 +144,7 @@ class PaceWrappedTextContent extends StatelessWidget {
     required this.cellKeySuffix,
     required this.height,
     this.fontSize = 11.5,
+    this.topPadding = 0,
     this.water = false,
   });
 
@@ -151,15 +152,19 @@ class PaceWrappedTextContent extends StatelessWidget {
   final String cellKeySuffix;
   final double height;
   final double fontSize;
+
+  /// Отступ сверху под строку авторасчёта, чтобы текст не пересекался с ней.
+  final double topPadding;
   final bool water;
 
   @override
   Widget build(BuildContext context) {
-    final maxLines = math.max(1, (height / 13).floor());
+    final available = math.max(13.0, height - topPadding);
+    final maxLines = math.max(1, (available / 13).floor());
     return Container(
       key: ValueKey(cellKeySuffix),
       alignment: Alignment.topLeft,
-      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+      padding: EdgeInsets.fromLTRB(2, 1 + topPadding, 2, 1),
       child: Text.rich(
         TextSpan(children: water ? waterSpans(value) : [TextSpan(text: value)]),
         maxLines: maxLines,

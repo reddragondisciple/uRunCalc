@@ -214,6 +214,45 @@ class AppStrings {
   static const String paceSettingsShoes = 'Кроссовки';
   static const String paceSettingsFactors = 'Коэффициенты окружения';
   static const String paceSettingsCalibration = 'Калибровка по трекам';
+  static const String paceSettingsNutrition = 'Расчёт воды/гелей';
+  static const String nutritionTitle = 'Расчёт воды и гелей';
+  static const String nutritionModeLabel = 'Что считаем';
+  static const String nutritionModeRecommendation = 'Рекомендация';
+  static const String nutritionModeExpenditure = 'Расход';
+  static const String nutritionBasisLabel = 'Способ расчёта';
+  static const String nutritionBasisTime = 'По времени';
+  static const String nutritionBasisDistance = 'По расстоянию';
+  static const String nutritionDisplayLabel = 'Показывать в «Еде»';
+  static const String nutritionDisplayCarbs = 'Углеводы';
+  static const String nutritionDisplayCalories = 'Калории';
+  static const String nutritionDisplayGels = 'Гели';
+  static const String nutritionWater = 'Вода';
+  static const String nutritionCarbs = 'Углеводы';
+  static const String nutritionWeightKg = 'Вес, кг';
+  static const String nutritionPerHour = 'в час';
+  static const String nutritionPerKm = 'на км';
+  static const String nutritionPerKgHour = 'мл/кг/ч';
+  static const String nutritionPerKgKm = 'мл/кг/км';
+  static const String nutritionKcalPerKgKm = 'ккал/кг/км';
+  static const String nutritionCarbsShare = 'Доля углеводов';
+  static const String nutritionAscentEquivalent = '100 м подъёма = км';
+  static const String nutritionGelSection = 'Гель';
+  static const String nutritionGelCarbs = 'Углеводы, г';
+  static const String nutritionGelKcal = 'Калории';
+  static const String nutritionConditionsSection = 'Поправки на условия';
+  static const String nutritionHeatWater = 'Вода: жара, %/°C';
+  static const String nutritionHeatFood = 'Еда: жара, %/°C';
+  static const String nutritionColdWater = 'Вода: холод, %/°C';
+  static const String nutritionColdFood = 'Еда: холод, %/°C';
+  static const String nutritionHumidityWater = 'Вода: влажность, %/10%';
+  static const String nutritionHumidityFood = 'Еда: влажность, %/10%';
+  static const String nutritionAscentWater = 'Вода: набор, %/100 м';
+  static const String nutritionAscentFood = 'Еда: набор, %/100 м';
+  static const String nutritionAltitudeWater = 'Вода: высота, %/1000 м';
+  static const String nutritionAltitudeFood = 'Еда: высота, %/1000 м';
+  static const String nutritionResetDefaults = 'Сбросить стандартные';
+  static const String nutritionPlanIncomplete =
+      'Заполните все плановые времена и расстояния — расчёт появится автоматически.';
 
   // Калибровка по личным трекам.
   static const String calibrationTitle = 'Калибровка по трекам';
@@ -412,10 +451,6 @@ class AppStrings {
 
   static String paceElevationSegmentTitle(String from, String to) =>
       'Участок $from – $to';
-  static const String paceSettingsStopsModeDeferred =
-      'Темп сегмента: с учётом стоянок (отложено)';
-  static const String paceSettingsExportTcx = 'Выгрузить план TCX';
-  static const String paceSettingsExportTcxHint = 'скоро';
   static const String paceTrackPrimary = 'Основной';
   static const String paceTrackBackup = 'Резервный';
   static const String paceTrackImportTitle = 'Загрузить трек';

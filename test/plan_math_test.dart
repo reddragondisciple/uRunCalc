@@ -135,43 +135,4 @@ void main() {
       );
     });
   });
-
-  group('stopsAwareSegmentPace', () {
-    test('считает разность прибытий на длину сегмента', () {
-      // 10 км за 3000 с ходом + 600 с стоянки → 3600 с на 10 км = 360 с/км.
-      final pace = stopsAwareSegmentPace(
-        arrivalSec: [0, 3600],
-        distancesKm: [10],
-        column: 1,
-      );
-      expect(pace, closeTo(360, 1e-9));
-    });
-
-    test('null без данных прибытия или нулевой длины', () {
-      expect(
-        stopsAwareSegmentPace(
-          arrivalSec: [0, null],
-          distancesKm: [10],
-          column: 1,
-        ),
-        isNull,
-      );
-      expect(
-        stopsAwareSegmentPace(
-          arrivalSec: [0, 100],
-          distancesKm: [0],
-          column: 1,
-        ),
-        isNull,
-      );
-      expect(
-        stopsAwareSegmentPace(
-          arrivalSec: [0, 100],
-          distancesKm: [10],
-          column: 0,
-        ),
-        isNull,
-      );
-    });
-  });
 }

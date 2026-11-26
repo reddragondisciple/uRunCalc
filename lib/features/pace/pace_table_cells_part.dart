@@ -254,31 +254,8 @@ extension _PaceTableCellsPart on _PaceViewState {
     });
   }
 
-  /// Темп сегмента для ряда: чистый (по лимиту) или «с учётом стоянок»
-  /// по прибытиям плана, если включён переключатель в меню (§5).
-  int? _segmentPaceFor(int index) {
-    if (!_showStopsInPace || !_mountainEnabled) return _segmentPace(index);
-    final arrivals = PaceTableCalculator.elapsedByColumn(
-      _planTimes,
-      columns: _columns,
-    );
-    final pace = stopsAwareSegmentPace(
-      arrivalSec: [
-        for (final minutes in arrivals) minutes == null ? null : minutes * 60.0,
-      ],
-      // Длина сегмента `i−1 → i` = разность накопленных дистанций.
-      distancesKm: [
-        for (var i = 1; i < _columns; i++)
-          (parseDecimal(_tableDistances[i]) ?? 0) -
-              (parseDecimal(_tableDistances[i - 1]) ?? 0),
-      ],
-      column: index,
-    );
-    return pace?.round();
-  }
-
   List<Widget> _segmentPaceCells() {
-    final paces = List<int?>.generate(_columns, _segmentPaceFor);
+    final paces = List<int?>.generate(_columns, _segmentPace);
     return List.generate(_columns, (index) {
       final pace = paces[index];
       const baseColor = AppColors.focus;

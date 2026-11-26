@@ -45,6 +45,8 @@ import 'factor_profile.dart';
 import 'mountain_data.dart';
 import 'pace_calculations.dart';
 import 'pace_normatives.dart';
+import 'pace_nutrition.dart';
+import 'pace_nutrition_dialog.dart';
 import 'pace_split_print.dart';
 import 'pace_split_print_controller.dart';
 import 'pace_cells.dart';
@@ -68,6 +70,7 @@ part 'pace_events_part.dart';
 part 'pace_gels_part.dart';
 part 'pace_input_part.dart';
 part 'pace_mountain_part.dart';
+part 'pace_nutrition_part.dart';
 part 'pace_plan_part.dart';
 part 'pace_table_state_part.dart';
 part 'pace_table_cells_part.dart';
@@ -340,8 +343,8 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   /// сбрасываются после применения калибровки.
   List<CalibrationTrack>? _calibrationTracks;
 
-  /// Глобальный переключатель: показывать темп сегмента с учётом стоянок.
-  bool _showStopsInPace = false;
+  /// Глобальные настройки воды и питания Ultra.
+  NutritionSettings _nutritionSettings = NutritionSettings.defaults;
 
   /// Треки текущей таблицы. Загружаются вместе с таблицей и сохраняются
   /// через снимок, поэтому при переключении дистанции не смешиваются.
@@ -447,6 +450,13 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
     _resetTable(_columns);
     _loadPaceState();
     unawaited(_initTrackFiles());
+    if (_isUltra) unawaited(_loadNutritionSettings());
+  }
+
+  Future<void> _loadNutritionSettings() async {
+    final settings = await NutritionSettingsStore().load();
+    if (!mounted || !_isUltra) return;
+    setState(() => _nutritionSettings = settings);
   }
 
   /// Единая точка изменения состояния: перерисовывает экран и планирует

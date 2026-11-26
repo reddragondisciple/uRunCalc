@@ -63,7 +63,6 @@ void main() {
         ),
         manualAscent: const [null, 140, null],
         manualDescent: const [null, 60, null],
-        showStopsInPace: true,
       );
 
       final restored = PaceTableData.tryFromJson(
@@ -79,7 +78,6 @@ void main() {
       expect(restored.tracks.backup!.offsetM, 120);
       expect(restored.manualAscent, [null, 140, null]);
       expect(restored.manualDescent, [null, 60, null]);
-      expect(restored.showStopsInPace, isTrue);
     });
 
     test('испорченные типы не роняют загрузку', () {

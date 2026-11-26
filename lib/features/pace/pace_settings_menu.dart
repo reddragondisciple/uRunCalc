@@ -67,25 +67,6 @@ class PaceSettingsMenu {
                 ],
               ),
             ),
-            // Отложено: режим «темп с учётом стоянок» не входит в текущий план.
-            // Пункт виден серым, без реакции на нажатие.
-            const SimpleDialogOption(
-              key: ValueKey('pace-settings-stops-mode'),
-              onPressed: null,
-              child: Row(
-                children: [
-                  Icon(Icons.check_box_outline_blank, color: Colors.grey),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      AppStrings.paceSettingsStopsModeDeferred,
-                      style: TextStyle(color: Colors.grey),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(),
             SimpleDialogOption(
               key: const ValueKey('pace-settings-mountain'),
               onPressed: () => Navigator.pop(
@@ -139,6 +120,18 @@ class PaceSettingsMenu {
                   Navigator.pop(dialogContext, PaceSettingsChoice.calibration),
               child: const Text(AppStrings.paceSettingsCalibration),
             ),
+            SimpleDialogOption(
+              key: const ValueKey('pace-settings-nutrition'),
+              onPressed: () =>
+                  Navigator.pop(dialogContext, PaceSettingsChoice.nutrition),
+              child: const Row(
+                children: [
+                  Icon(Icons.water_drop_outlined),
+                  SizedBox(width: 8),
+                  Expanded(child: Text(AppStrings.paceSettingsNutrition)),
+                ],
+              ),
+            ),
             const Divider(),
             SimpleDialogOption(
               key: const ValueKey('pace-settings-import-gpx'),
@@ -153,15 +146,6 @@ class PaceSettingsMenu {
               child: Text(
                 '${AppStrings.paceSettingsTrackSlot}: '
                 '${state.activeSlotLabel}',
-              ),
-            ),
-            const Divider(),
-            SimpleDialogOption(
-              key: const ValueKey('pace-settings-export-tcx'),
-              onPressed: null,
-              child: Text(
-                '${AppStrings.paceSettingsExportTcx} '
-                '(${AppStrings.paceSettingsExportTcxHint})',
               ),
             ),
           ],
@@ -195,6 +179,8 @@ class PaceSettingsMenu {
         await actions.onFactors();
       case PaceSettingsChoice.calibration:
         await actions.onCalibration();
+      case PaceSettingsChoice.nutrition:
+        await actions.onNutrition();
     }
   }
 
@@ -234,13 +220,13 @@ enum PaceSettingsChoice {
   shoes,
   factors,
   calibration,
+  nutrition,
 }
 
 /// Состояние, которое меню показывает.
 class PaceSettingsState {
   const PaceSettingsState({
     required this.mountainMode,
-    required this.showStopsInPace,
     required this.activeSlotLabel,
     this.hasTrack = false,
     this.surfaceEnabled = false,
@@ -249,7 +235,6 @@ class PaceSettingsState {
   });
 
   final bool mountainMode;
-  final bool showStopsInPace;
   final String activeSlotLabel;
 
   /// Есть ли загруженный трек для пункта «Карта трека».
@@ -268,12 +253,12 @@ class PaceSettingsActions {
     required this.onImportGpx,
     required this.onTrackSlot,
     required this.onMap,
-    required this.onStopsModeChanged,
     required this.onSurface,
     required this.onWeather,
     required this.onShoes,
     required this.onFactors,
     required this.onCalibration,
+    required this.onNutrition,
   });
 
   final Future<void> Function() onColumns;
@@ -282,10 +267,10 @@ class PaceSettingsActions {
   final Future<void> Function() onImportGpx;
   final Future<void> Function() onTrackSlot;
   final Future<void> Function() onMap;
-  final void Function(bool enabled) onStopsModeChanged;
   final Future<void> Function() onSurface;
   final Future<void> Function() onWeather;
   final Future<void> Function() onShoes;
   final Future<void> Function() onFactors;
   final Future<void> Function() onCalibration;
+  final Future<void> Function() onNutrition;
 }

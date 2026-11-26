@@ -497,23 +497,3 @@ class PlanInputAnchor {
     ),
   );
 }
-
-/// Темп сегмента `i−1 → i`, сек/км, «с учётом стоянок» (§5/§7):
-/// `(прибытие_i − прибытие_{i−1}) / расстояние_i`.
-///
-/// [arrivalSec] — прибытия по колонкам плана (сек от старта). Возвращает
-/// `null`, если данных недостаточно или расстояние нулевое.
-double? stopsAwareSegmentPace({
-  required List<double?> arrivalSec,
-  required List<double> distancesKm,
-  required int column,
-}) {
-  if (column <= 0 || column >= arrivalSec.length) return null;
-  if (column - 1 >= distancesKm.length) return null;
-  final distance = distancesKm[column - 1];
-  if (distance <= 0) return null;
-  final now = arrivalSec[column];
-  final before = arrivalSec[column - 1];
-  if (now == null || before == null) return null;
-  return (now - before) / distance;
-}

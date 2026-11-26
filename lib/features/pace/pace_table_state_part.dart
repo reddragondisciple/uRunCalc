@@ -38,7 +38,6 @@ extension _PaceTableStatePart on _PaceViewState {
       tracks: _tracks,
       manualAscent: saved.manualAscent,
       manualDescent: saved.manualDescent,
-      showStopsInPace: _showStopsInPace,
     );
   }
 
@@ -164,7 +163,6 @@ extension _PaceTableStatePart on _PaceViewState {
   /// Раскладывает снимок таблицы по полям ввода.
   void _applyTableData(PaceTableData data) {
     _mountainEnabled = data.mountain.enabled;
-    _showStopsInPace = data.mountain.showStopsInPace;
     _tracks = data.mountain.tracks;
     _planAnchor = data.mountain.anchor;
     _planSource = data.planSource;
@@ -214,7 +212,6 @@ extension _PaceTableStatePart on _PaceViewState {
     _elevationRowOpen = false;
     _clearDerivedTrackCache();
     _mountainEnabled = false;
-    _showStopsInPace = false;
     _tracks = TrackSlots.empty;
     _planAnchor = null;
     _planSource = const PlanSource.none();

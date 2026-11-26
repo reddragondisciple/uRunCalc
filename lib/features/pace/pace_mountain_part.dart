@@ -12,10 +12,6 @@ extension _PaceMountainPart on _PaceViewState {
     if (enabled) unawaited(_ensureTrackLoaded());
   }
 
-  void _setStopsInPace(bool enabled) {
-    _update(() => _showStopsInPace = enabled);
-  }
-
   /// Разбор файла в фоновом изоляте. На нативных платформах показываем
   /// модальный индикатор: большие треки разбираются заметное время.
   Future<TrackParseResult> _parseTrackWithProgress(

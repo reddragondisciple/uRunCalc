@@ -165,7 +165,6 @@ class MountainData {
     this.tracks = TrackSlots.empty,
     this.manualAscent = const <int?>[],
     this.manualDescent = const <int?>[],
-    this.showStopsInPace = false,
   });
 
   static const MountainData empty = MountainData();
@@ -181,9 +180,6 @@ class MountainData {
   final List<int?> manualAscent;
   final List<int?> manualDescent;
 
-  /// Глобальный переключатель: «темп сегмента с учётом стоянок».
-  final bool showStopsInPace;
-
   Map<String, dynamic> toJson() => {
     'enabled': enabled,
     'stopsSec': stopsSec,
@@ -191,7 +187,6 @@ class MountainData {
     'tracks': tracks.toJson(),
     'manualAscent': manualAscent,
     'manualDescent': manualDescent,
-    'showStopsInPace': showStopsInPace,
   };
 
   static MountainData tryFromJson(dynamic raw, {required int columns}) {
@@ -203,9 +198,6 @@ class MountainData {
       tracks: TrackSlots.tryFromJson(raw['tracks']),
       manualAscent: _readNullableIntList(raw['manualAscent'], columns),
       manualDescent: _readNullableIntList(raw['manualDescent'], columns),
-      showStopsInPace: raw['showStopsInPace'] is bool
-          ? raw['showStopsInPace'] as bool
-          : false,
     );
   }
 }

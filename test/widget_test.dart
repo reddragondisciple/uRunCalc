@@ -768,6 +768,61 @@ void main() {
     expect(find.textContaining('гель'), findsOneWidget);
   });
 
+  testWidgets('ultra fills water and food from a complete plan', (
+    tester,
+  ) async {
+    usePhoneSize(tester);
+    SharedPreferences.setMockInitialValues({
+      'app_mode_v1': 'ultra',
+      'ultra_state_v1': jsonEncode({
+        'tables': {
+          'GRUT': {
+            'T100': {
+              'columns': 3,
+              'fitTable': true,
+              'seeded': true,
+              'tableTimes': ['0800', '0900', '1100'],
+              'tableDistances': ['0.00', '10', '30'],
+              'planTimes': ['0800', '0900', '1100'],
+            },
+          },
+        },
+      }),
+    });
+    await tester.pumpWidget(const CalculatorApp());
+    await tester.pumpAndSettle();
+    await switchMode(tester, 'Ultra');
+
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('pace-water-0')),
+        matching: find.text('1.8 л'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('pace-water-1')),
+        matching: find.text('600 мл'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('pace-food-0')),
+        matching: find.text('225 г'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('pace-food-2')),
+        matching: find.text('150 г'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('pace plan time and planned pace stay in sync', (tester) async {
     usePhoneSize(tester);
     await pumpCalculator(tester);

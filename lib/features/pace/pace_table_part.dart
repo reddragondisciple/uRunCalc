@@ -177,6 +177,7 @@ extension _PaceTablePart on _PaceViewState {
   }
 
   Widget _buildTable({required bool compact}) {
+    final nutrition = _nutritionResult;
     _planStatuses = PaceTableCalculator.planStatuses(
       planTimes: _planTimes,
       limitTimes: _tableTimes,
@@ -428,6 +429,10 @@ extension _PaceTablePart on _PaceViewState {
               height: heights[next++],
               expanded: _fitTable,
               showFirstPlaceholder: false,
+              fontSize: 9,
+              autoValues: nutrition.rows.water,
+              autoColor: _waterAutoColor,
+              autoFontSize: 7.5,
               total: _totalBlankCell(),
             ),
           );
@@ -439,6 +444,10 @@ extension _PaceTablePart on _PaceViewState {
               height: heights[next++],
               expanded: _fitTable,
               showFirstPlaceholder: false,
+              fontSize: 9,
+              autoValues: nutrition.rows.food,
+              autoColor: _foodAutoColor,
+              autoFontSize: 7.5,
               total: _totalBlankCell(),
             ),
           );
@@ -537,6 +546,9 @@ extension _PaceTablePart on _PaceViewState {
               expanded: _fitTable,
               showFirstPlaceholder: true,
               fontSize: 10.5,
+              autoValues: nutrition.rows.water,
+              autoColor: _waterAutoColor,
+              autoFontSize: 9,
             ),
           );
           rows.add(
@@ -548,6 +560,9 @@ extension _PaceTablePart on _PaceViewState {
               expanded: _fitTable,
               showFirstPlaceholder: true,
               fontSize: 10.5,
+              autoValues: nutrition.rows.food,
+              autoColor: _foodAutoColor,
+              autoFontSize: 9,
             ),
           );
         }
@@ -860,7 +875,16 @@ extension _PaceTablePart on _PaceViewState {
     required bool showFirstPlaceholder,
     Widget? total,
     double fontSize = 11.5,
+    List<String?> autoValues = const [],
+    Color? autoColor,
+    double autoFontSize = 8,
   }) {
+    String? autoAt(int index) {
+      if (index >= autoValues.length) return null;
+      final value = autoValues[index]?.trim();
+      return value == null || value.isEmpty ? null : value;
+    }
+
     final content = LayoutBuilder(
       builder: (context, constraints) {
         final width = expanded
@@ -898,9 +922,16 @@ extension _PaceTablePart on _PaceViewState {
                     showPlaceholder:
                         showFirstPlaceholder &&
                         index == 0 &&
-                        values[index].isEmpty,
+                        values[index].isEmpty &&
+                        autoAt(index) == null,
                     showDash:
-                        index != 0 && values[index].isEmpty && !covered[index],
+                        index != 0 &&
+                        values[index].isEmpty &&
+                        !covered[index] &&
+                        autoAt(index) == null,
+                    autoValue: autoAt(index),
+                    autoColor: autoColor,
+                    autoFontSize: autoFontSize,
                   ),
                 ),
               for (var index = 0; index < _columns; index++)
@@ -908,7 +939,14 @@ extension _PaceTablePart on _PaceViewState {
                   Positioned(
                     left: index * cellWidth + 0.5,
                     top: 0,
-                    width: cellWidth * _overflowSpan(values, index) - 1,
+                    width:
+                        cellWidth *
+                            _overflowSpan(
+                              values,
+                              index,
+                              autoValues: autoValues,
+                            ) -
+                        1,
                     height: height,
                     child: IgnorePointer(
                       child: _wrappedTextContent(
@@ -917,6 +955,9 @@ extension _PaceTablePart on _PaceViewState {
                         keySuffix: '$keyPrefix-text-$index',
                         height: height,
                         fontSize: fontSize,
+                        topPadding: autoAt(index) == null
+                            ? 0
+                            : autoFontSize + 2,
                       ),
                     ),
                   ),
@@ -951,13 +992,23 @@ extension _PaceTablePart on _PaceViewState {
     );
   }
 
-  int _overflowSpan(List<String> values, int index) {
+  int _overflowSpan(
+    List<String> values,
+    int index, {
+    List<String?> autoValues = const [],
+  }) {
     var span = 1;
     for (
       var next = index + 1;
       next < values.length && values[next].isEmpty;
       next++
     ) {
+      // Строка авторасчёта живёт в каждой клетке: пользовательский текст не
+      // должен перекрывать её у соседей.
+      if (next < autoValues.length &&
+          (autoValues[next]?.trim().isNotEmpty ?? false)) {
+        break;
+      }
       span++;
     }
     return span;
@@ -970,6 +1021,9 @@ extension _PaceTablePart on _PaceViewState {
     required int index,
     required bool showPlaceholder,
     required bool showDash,
+    String? autoValue,
+    Color? autoColor,
+    double autoFontSize = 8,
   }) {
     final editable = !_locked;
     final bold = _boldColumns.contains(index);
@@ -994,21 +1048,52 @@ extension _PaceTablePart on _PaceViewState {
           color: AppColors.background,
           border: Border.all(color: borderColor, width: bold ? 3 : 1),
         ),
-        child: showPlaceholder
-            ? Center(
-                child: Text(
-                  title,
-                  style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (autoValue != null)
+              SizedBox(
+                height: autoFontSize + 2,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    autoValue,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: autoColor,
+                      fontSize: autoFontSize,
+                      fontWeight: FontWeight.w600,
+                      height: 1.1,
+                    ),
+                  ),
                 ),
-              )
-            : showDash
-            ? Center(
-                child: Text(
-                  '—',
-                  style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
-                ),
-              )
-            : const SizedBox.shrink(),
+              ),
+            Expanded(
+              child: showPlaceholder
+                  ? Center(
+                      child: Text(
+                        title,
+                        style: TextStyle(
+                          color: Colors.grey.shade600,
+                          fontSize: 11,
+                        ),
+                      ),
+                    )
+                  : showDash
+                  ? Center(
+                      child: Text(
+                        '—',
+                        style: TextStyle(
+                          color: Colors.grey.shade600,
+                          fontSize: 11,
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1019,12 +1104,14 @@ extension _PaceTablePart on _PaceViewState {
     required String keySuffix,
     required double height,
     double fontSize = 11.5,
+    double topPadding = 0,
   }) {
     return PaceWrappedTextContent(
       value: value,
       cellKeySuffix: keySuffix,
       height: height,
       fontSize: fontSize,
+      topPadding: topPadding,
       water: keyPrefix == 'pace-water',
     );
   }

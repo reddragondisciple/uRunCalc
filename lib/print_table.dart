@@ -19,6 +19,8 @@ class PrintTableData {
     required this.planPaces,
     required this.water,
     required this.food,
+    this.waterAuto = const [],
+    this.foodAuto = const [],
     required this.limitTime,
     required this.limitPace,
     required this.plannedPace,
@@ -42,6 +44,10 @@ class PrintTableData {
   final List<String> planPaces;
   final List<String> water;
   final List<String> food;
+
+  /// Автоматический расчёт воды и питания: печатается первой строкой клетки.
+  final List<String> waterAuto;
+  final List<String> foodAuto;
   final String limitTime;
   final String limitPace;
   final String plannedPace;
@@ -220,6 +226,7 @@ pw.Widget _table(PrintTableData data, List<int> columns) {
     _PrintRow(
       label: AppStrings.paceRowWater,
       values: data.water,
+      autoValues: data.waterAuto,
       left: true,
       short: true,
       minHeight: _waterFoodRowHeight,
@@ -227,6 +234,7 @@ pw.Widget _table(PrintTableData data, List<int> columns) {
     _PrintRow(
       label: AppStrings.paceRowFood,
       values: data.food,
+      autoValues: data.foodAuto,
       left: true,
       short: true,
       minHeight: _waterFoodRowHeight,
@@ -261,9 +269,7 @@ pw.Widget _table(PrintTableData data, List<int> columns) {
             _cell(row.label, bold: true, minHeight: row.minHeight),
             for (final column in columns)
               _cell(
-                row.short
-                    ? _short(data._at(row.values, column))
-                    : data._at(row.values, column),
+                _rowCellText(data, row, column),
                 align: row.left ? pw.TextAlign.left : pw.TextAlign.center,
                 background: data._dayBackground(column),
                 boldBorder: data.boldColumns.contains(column),
@@ -279,6 +285,7 @@ class _PrintRow {
   const _PrintRow({
     required this.label,
     required this.values,
+    this.autoValues = const [],
     this.left = false,
     this.short = false,
     this.minHeight,
@@ -286,9 +293,22 @@ class _PrintRow {
 
   final String label;
   final List<String> values;
+
+  /// Авторасчёт, который печатается первой строкой клетки.
+  final List<String> autoValues;
   final bool left;
   final bool short;
   final double? minHeight;
+}
+
+String _rowCellText(PrintTableData data, _PrintRow row, int column) {
+  final auto = data._at(row.autoValues, column).trim();
+  final user = data._at(row.values, column).trim();
+  final text = [
+    if (auto.isNotEmpty) auto,
+    if (user.isNotEmpty) user,
+  ].join('\n');
+  return row.short ? _short(text) : text;
 }
 
 String _short(String value) {

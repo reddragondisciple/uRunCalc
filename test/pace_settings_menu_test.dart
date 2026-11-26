@@ -39,6 +39,7 @@ PaceSettingsActions _actions({
   VoidCallback? onCalibration,
   VoidCallback? onMap,
   VoidCallback? onRecalculatePlan,
+  VoidCallback? onNutrition,
 }) {
   return PaceSettingsActions(
     onColumns: () async {},
@@ -51,7 +52,6 @@ PaceSettingsActions _actions({
     onMap: () async {
       onMap?.call();
     },
-    onStopsModeChanged: (_) {},
     onSurface: () async {
       onSurface?.call();
     },
@@ -67,13 +67,15 @@ PaceSettingsActions _actions({
     onCalibration: () async {
       onCalibration?.call();
     },
+    onNutrition: () async {
+      onNutrition?.call();
+    },
   );
 }
 
 void main() {
   const state = PaceSettingsState(
     mountainMode: false,
-    showStopsInPace: false,
     activeSlotLabel: 'Основной',
   );
 
@@ -94,7 +96,6 @@ void main() {
       tester,
       state: const PaceSettingsState(
         mountainMode: false,
-        showStopsInPace: false,
         activeSlotLabel: 'Основной',
         surfaceEnabled: true,
         weatherEnabled: true,
@@ -157,7 +158,6 @@ void main() {
       tester,
       state: const PaceSettingsState(
         mountainMode: false,
-        showStopsInPace: false,
         activeSlotLabel: 'Основной',
         hasTrack: true,
       ),
@@ -196,5 +196,33 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(factors, isTrue);
+  });
+
+  testWidgets('nutrition item opens the nutrition dialog', (tester) async {
+    var nutrition = false;
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(onNutrition: () => nutrition = true),
+    );
+
+    expect(find.text(AppStrings.paceSettingsNutrition), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('pace-settings-nutrition')));
+    await tester.pumpAndSettle();
+
+    expect(nutrition, isTrue);
+  });
+
+  testWidgets('deferred stubs are removed from the gear menu', (tester) async {
+    await _pumpMenu(tester, state: state, actions: _actions());
+
+    expect(
+      find.byKey(const ValueKey('pace-settings-stops-mode')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('pace-settings-export-tcx')),
+      findsNothing,
+    );
   });
 }
