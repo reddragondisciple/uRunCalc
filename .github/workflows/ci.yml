@@ -30,3 +30,74 @@ jobs:
 
       - name: Test
         run: flutter test
+
+  build-linux-packages:
+    # Ubuntu 22.04 даёт низкую базу glibc (2.35), поэтому пакеты
+    # работают и на более старых дистрибутивах.
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+
+      - name: Build Flutter Linux bundle
+        run: flutter build linux --release
+
+      - name: Install nfpm
+        run: |
+          NFPM_VERSION=2.49.0
+          curl -fsSLO "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          curl -fsSLO "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/checksums.txt"
+          grep " nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz\$" checksums.txt | sha256sum -c -
+          tar xzf "nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" nfpm
+          sudo install -m 0755 nfpm /usr/local/bin/nfpm
+
+      - name: Build deb and rpm
+        run: |
+          mkdir -p build/packages
+          nfpm package -f packaging/nfpm.yaml -p deb -t build/packages/
+          nfpm package -f packaging/nfpm.yaml -p rpm -t build/packages/
+          tar -czf build/packages/uruncalc-linux-x64.tar.gz -C build/linux/x64/release bundle
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: build/packages/*
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Build Flutter Windows app
+        run: flutter build windows --release
+
+      - name: Archive release
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath uruncalc-windows-x64.zip
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: uruncalc-windows-x64.zip
+          if-no-files-found: error

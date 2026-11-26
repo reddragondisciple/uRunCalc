@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=uRunCalc
+GenericName=Калькулятор темпа для трейлов
+Comment=Расчёт темпа, времени и питания для ультрамарафонов
+Exec=uruncalc
+Icon=uruncalc
+Terminal=false
+Categories=Utility;Sports;
