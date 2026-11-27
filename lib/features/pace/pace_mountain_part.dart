@@ -696,6 +696,29 @@ extension _PaceMountainPart on _PaceViewState {
     );
   }
 
+  /// Дата и время старта гонки для сервиса локации.
+  ///
+  /// Дату берём ту же, что для погоды (сохранённый старт, иначе время трека,
+  /// иначе сегодня), а время суток — из первой колонки лимита/плана, чтобы
+  /// лимиты после полуночи считались от дня гонки, а не от календарного дня.
+  DateTime _raceStartForMap() {
+    final base = _environmentStartLocal();
+    int? minutes;
+    for (final row in <List<String>>[_tableTimes, _planTimes]) {
+      if (row.isEmpty) continue;
+      minutes = _parseTimeBuffer(row[0]);
+      if (minutes != null) break;
+    }
+    final startMinutes = minutes ?? _startTimeMinutes;
+    return DateTime(
+      base.year,
+      base.month,
+      base.day,
+      (startMinutes ~/ 60).clamp(0, 23),
+      (startMinutes % 60).clamp(0, 59),
+    );
+  }
+
   /// Открывает полноэкранную карту по активному треку.
   Future<void> _openTrackMap() async {
     _hideKeyboard();
@@ -756,7 +779,7 @@ extension _PaceMountainPart on _PaceViewState {
     }
 
     final data = TrackMapData(
-      title: _controller.eventLabel,
+      title: _controller.selectedDistance,
       tracks: [
         buildTrackMapTrack(
           id:
@@ -786,6 +809,7 @@ extension _PaceMountainPart on _PaceViewState {
       },
       distanceResolver: _mapDistanceResolver(parsed),
       snapResolver: _mapSnapResolver(parsed),
+      raceStart: _raceStartForMap(),
     );
   }
 

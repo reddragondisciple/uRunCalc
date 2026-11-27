@@ -96,6 +96,14 @@
   прореживание, маркеры, участки покрытия и bounds;
 - `track_map_screen.dart` — полноэкранная карта, слои, подписи ПП и ручные
   метки;
+- `live_checkpoint.dart` — выбор целевого ПП, требуемые и фактические пейсы,
+  ETA, форматирование и надпись бейджа цели (номер ПП, `С`/`Ф`);
+- `live_position_source.dart` — абстракция GPS и реализация на `geolocator`
+  (только Android/iOS);
+- `live_location_store.dart` — сохранение включённого сервиса и ручной цели
+  по id трека (`track_live_location_v1`);
+- `live_location_panel.dart` — раскрытая панель и свёрнутая строка сервиса
+  локации;
 - `track_color_scale.dart` — цвета треков по длине;
 - `main_track_style.dart` — режимы «цвет / подъём / покрытие» и границы
   перекрытий;
@@ -190,7 +198,8 @@
   `plan_math_test`.
 - **Карта**: `map_basemap_test`, `track_map_data_test`,
   `map_tile_cache_test`, `track_map_screen_test`, `track_color_scale_test`,
-  `manual_coverage_mark_test`, `manual_coverage_overlay_test`.
+  `manual_coverage_mark_test`, `manual_coverage_overlay_test`,
+  `live_checkpoint_test`, `live_location_screen_test`.
 - **Погода, покрытие, калибровка**: `environment_data_test`,
   `environment_factors_test`, `environment_sampling_test`,
   `environment_service_test`, `environment_status_test`,

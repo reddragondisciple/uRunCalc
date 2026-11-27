@@ -10,6 +10,10 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/app_strings.dart';
 import '../../theme/app_colors.dart';
 import '../gpx/gpx_parser.dart' show haversineMeters;
+import 'live_checkpoint.dart';
+import 'live_location_panel.dart';
+import 'live_location_store.dart';
+import 'live_position_source.dart';
 import 'main_track_style.dart';
 import 'manual_coverage_mark.dart';
 import 'map_basemap.dart';
@@ -35,6 +39,9 @@ class TrackMapScreen extends StatefulWidget {
     this.onManualMarksChanged,
     this.distanceResolver,
     this.snapResolver,
+    this.raceStart,
+    this.positionSource,
+    this.now,
   });
 
   final TrackMapData data;
@@ -66,6 +73,16 @@ class TrackMapScreen extends StatefulWidget {
 
   /// Ближайшая точка трека: касание по карте притягивается к линии.
   final LatLng Function(LatLng point)? snapResolver;
+
+  /// Дата и время старта гонки (локальные). Нужны, чтобы отличать день гонки
+  /// от календарного и правильно считать лимиты после полуночи.
+  final DateTime? raceStart;
+
+  /// Тестовая подмена GPS. `null` — обычный `geolocator` на телефоне.
+  final LivePositionSource? positionSource;
+
+  /// Тестовые часы: позволяют проверять пейсы и просроченные лимиты.
+  final DateTime Function()? now;
 
   @override
   State<TrackMapScreen> createState() => _TrackMapScreenState();
@@ -106,6 +123,40 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
 
   List<ManualCoverageMark> _manualMarks = const <ManualCoverageMark>[];
 
+  // Сервис локации.
+
+  late final LivePositionSource _positionSource =
+      widget.positionSource ?? const GeolocatorPositionSource();
+  late final LiveLocationStore _liveStore = LiveLocationStore();
+
+  StreamSubscription<LivePosition>? _liveSubscription;
+  Timer? _liveStaleTimer;
+
+  /// Последняя точка GPS и её производные: километраж по треку и расстояние
+  /// до линии трека. Считаются один раз на измерение, а не при каждой
+  /// перерисовке.
+  LivePosition? _livePosition;
+  double? _liveDistanceM;
+  double? _liveOffTrackM;
+
+  /// История для фактического темпа по окну последних минут.
+  final List<LivePosition> _liveHistory = <LivePosition>[];
+
+  bool _liveEnabled = false;
+  bool _liveStarting = false;
+  bool _liveStateLoaded = false;
+
+  /// Раскрыта ли панель локации. Сворачивание не выключает сам сервис.
+  bool _liveExpanded = true;
+  int? _liveTargetIndex;
+
+  /// Ручной выбор чекпойнта. `null` — авто-режим.
+  String? _manualLiveMarkerKey;
+
+  DateTime _now() => (widget.now ?? DateTime.now)();
+
+  String get _liveTrackId => _primaryTrack?.id ?? widget.data.title;
+
   /// Раскрытые подписи чекпойнтов: нажатие на метку показывает детали в
   /// самой подписи, без всплывающего окна.
   final Set<String> _expandedMarkerKeys = <String>{};
@@ -127,6 +178,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     _basemap = widget.initialBasemap ?? MapBasemap.cyclOsm;
     _manualMarks = List<ManualCoverageMark>.of(widget.manualMarks);
     unawaited(_init());
+    unawaited(_initLiveState());
   }
 
   Future<void> _init() async {
@@ -162,6 +214,446 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     unawaited(_loadOtherTracks());
   }
 
+  // Сервис локации.
+
+  Future<void> _initLiveState() async {
+    await _liveStore.load();
+    if (!mounted) return;
+    _liveStateLoaded = true;
+    final state = _liveStore.stateFor(_liveTrackId);
+    _manualLiveMarkerKey = state.manualMarkerKey;
+    if (!state.enabled || !_positionSource.isSupported) {
+      _refreshLiveTarget();
+      return;
+    }
+    final permission = await _positionSource.ensurePermission(request: false);
+    if (!mounted) return;
+    if (permission != LiveLocationPermission.granted) {
+      _liveEnabled = false;
+      _persistLiveState();
+      _refreshLiveTarget();
+      return;
+    }
+    await _startLive(requestPermission: false);
+  }
+
+  Future<void> _toggleLive() async {
+    if (_liveStarting) return;
+    if (_liveEnabled) {
+      await _stopLive();
+    } else {
+      await _startLive();
+    }
+  }
+
+  Future<void> _startLive({bool requestPermission = true}) async {
+    if (_liveStarting || _liveEnabled) return;
+    final source = _positionSource;
+    if (!source.isSupported) {
+      if (requestPermission) {
+        _showMessage(AppStrings.trackMapLiveUnsupported);
+      }
+      return;
+    }
+
+    setState(() => _liveStarting = true);
+    final permission = await source.ensurePermission(
+      request: requestPermission,
+    );
+    if (!mounted) return;
+    if (permission != LiveLocationPermission.granted) {
+      setState(() => _liveStarting = false);
+      if (requestPermission) {
+        _showMessage(_livePermissionMessage(permission));
+      }
+      return;
+    }
+
+    await _liveStore.load();
+    if (!mounted) return;
+    _liveStateLoaded = true;
+    setState(() {
+      _liveEnabled = true;
+      _liveStarting = false;
+    });
+    _persistLiveState();
+
+    _liveStaleTimer?.cancel();
+    _liveStaleTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (mounted) setState(() {});
+    });
+
+    final last = await source.lastKnownPosition();
+    if (!mounted) return;
+    if (last != null) _handleLivePosition(last);
+
+    await _liveSubscription?.cancel();
+    _liveSubscription = source.positions.listen(
+      _handleLivePosition,
+      onError: (Object error) {
+        debugPrint('uRunCalc: поток GPS прерван: $error');
+        if (mounted) _showMessage(AppStrings.trackMapLiveNoSignal);
+      },
+    );
+    _refreshLiveTarget(fit: true);
+  }
+
+  Future<void> _stopLive() async {
+    _liveStaleTimer?.cancel();
+    _liveStaleTimer = null;
+    final subscription = _liveSubscription;
+    _liveSubscription = null;
+    await subscription?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _liveEnabled = false;
+      _liveStarting = false;
+      _livePosition = null;
+      _liveDistanceM = null;
+      _liveOffTrackM = null;
+      _liveHistory.clear();
+      _liveTargetIndex = null;
+    });
+    _persistLiveState();
+  }
+
+  void _persistLiveState() {
+    if (!_liveStateLoaded) return;
+    _liveStore.save(
+      _liveTrackId,
+      LiveLocationState(
+        enabled: _liveEnabled,
+        manualMarkerKey: _manualLiveMarkerKey,
+      ),
+    );
+  }
+
+  String _livePermissionMessage(LiveLocationPermission permission) =>
+      switch (permission) {
+        LiveLocationPermission.denied => AppStrings.trackMapLiveDenied,
+        LiveLocationPermission.deniedForever =>
+          AppStrings.trackMapLiveDeniedForever,
+        LiveLocationPermission.servicesDisabled =>
+          AppStrings.trackMapLiveServicesDisabled,
+        LiveLocationPermission.unsupported =>
+          AppStrings.trackMapLiveUnsupported,
+        LiveLocationPermission.granted => '',
+      };
+
+  void _handleLivePosition(LivePosition position) {
+    if (!mounted) return;
+
+    final distance = widget.distanceResolver?.call(position.point);
+    final snap = widget.snapResolver;
+    double? offTrack;
+    if (snap != null) {
+      final snapped = snap(position.point);
+      offTrack = haversineMeters(
+        position.point.latitude,
+        position.point.longitude,
+        snapped.latitude,
+        snapped.longitude,
+      );
+    }
+
+    final accurate = position.accuracyM == null || position.accuracyM! <= 100;
+    setState(() {
+      _livePosition = position;
+      _liveDistanceM = distance;
+      _liveOffTrackM = offTrack;
+      if (accurate) {
+        _liveHistory.add(position);
+        _liveHistory.sort((a, b) => a.time.compareTo(b.time));
+        final cutoff = position.time.subtract(const Duration(minutes: 20));
+        _liveHistory.removeWhere((sample) => sample.time.isBefore(cutoff));
+        if (_liveHistory.length > 120) {
+          _liveHistory.removeRange(0, _liveHistory.length - 120);
+        }
+      }
+    });
+    _refreshLiveTarget(fit: _liveTargetIndex == null);
+  }
+
+  List<LiveCheckpoint> _liveCheckpoints() {
+    final primary = _primaryTrack;
+    if (primary == null) return const <LiveCheckpoint>[];
+    return buildLiveCheckpoints(primary, _raceStartDateTime());
+  }
+
+  DateTime _raceStartDateTime() {
+    final provided = widget.raceStart;
+    if (provided != null) return provided;
+    final now = _now();
+    final clock = _firstLiveClock();
+    final date = DateTime(now.year, now.month, now.day);
+    return clock == null ? date : date.add(Duration(minutes: clock));
+  }
+
+  int? _firstLiveClock() {
+    final primary = _primaryTrack;
+    if (primary == null) return null;
+    for (final marker in primary.markers) {
+      if (marker.limitClockMinutes != null) return marker.limitClockMinutes;
+      if (marker.planClockMinutes != null) return marker.planClockMinutes;
+    }
+    return null;
+  }
+
+  void _refreshLiveTarget({bool fit = false}) {
+    final checkpoints = _liveCheckpoints();
+    final previous = _liveTargetIndex;
+    int? next;
+    if (checkpoints.isNotEmpty) {
+      final manualKey = _manualLiveMarkerKey;
+      if (manualKey != null) {
+        final index = checkpoints.indexWhere(
+          (checkpoint) => liveMarkerKey(checkpoint.marker) == manualKey,
+        );
+        if (index >= 0) {
+          next = index;
+        } else {
+          _manualLiveMarkerKey = null;
+          _persistLiveState();
+        }
+      }
+      next ??= autoLiveCheckpointIndex(checkpoints, _liveDistanceM);
+    }
+
+    if (previous != next) {
+      setState(() => _liveTargetIndex = next);
+    }
+    if (fit || (previous != next && _livePosition != null)) {
+      _fitLiveToTarget();
+    }
+  }
+
+  TrackMapMarker? _liveTargetMarker() {
+    if (!_liveEnabled) return null;
+    final checkpoints = _liveCheckpoints();
+    final index = _liveTargetIndex;
+    if (index == null || index < 0 || index >= checkpoints.length) return null;
+    return checkpoints[index].marker;
+  }
+
+  void _selectLiveTarget(int index) {
+    final checkpoints = _liveCheckpoints();
+    if (index < 0 || index >= checkpoints.length) return;
+    setState(() {
+      _liveTargetIndex = index;
+      _manualLiveMarkerKey = liveMarkerKey(checkpoints[index].marker);
+    });
+    _persistLiveState();
+    _fitLiveToTarget();
+  }
+
+  void _selectLiveAuto() {
+    setState(() => _manualLiveMarkerKey = null);
+    _persistLiveState();
+    _refreshLiveTarget(fit: true);
+  }
+
+  int? _livePreviousIndex(int index) {
+    final checkpoints = _liveCheckpoints();
+    for (var candidate = index - 1; candidate >= 0; candidate--) {
+      if (!checkpoints[candidate].isStart) return candidate;
+    }
+    return null;
+  }
+
+  int? _liveNextIndex(int index) {
+    final checkpoints = _liveCheckpoints();
+    return index + 1 < checkpoints.length ? index + 1 : null;
+  }
+
+  void _fitLiveToTarget() {
+    final position = _livePosition;
+    if (position == null) return;
+    final target = _liveTargetMarker();
+    final bounds = TrackMapBounds.tryFromPoints([
+      position.point,
+      if (target != null) target.point,
+    ]);
+    if (bounds == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!_hasArea(bounds)) {
+        _mapController.move(bounds.center, 16);
+        return;
+      }
+      final landscape =
+          MediaQuery.orientationOf(context) == Orientation.landscape;
+      _mapController.fitCamera(
+        CameraFit.bounds(
+          bounds: _latLngBounds(bounds),
+          padding: EdgeInsets.fromLTRB(
+            landscape ? (!_liveEnabled ? 68 : (_liveExpanded ? 320 : 260)) : 40,
+            landscape ? 90 : (_liveEnabled && _liveExpanded ? 230 : 90),
+            40,
+            90,
+          ),
+          maxZoom: 16,
+        ),
+      );
+    });
+  }
+
+  LiveLocationPanelData _buildLivePanelData() {
+    final checkpoints = _liveCheckpoints();
+    final index = _liveTargetIndex;
+    if (checkpoints.isEmpty ||
+        index == null ||
+        index < 0 ||
+        index >= checkpoints.length) {
+      return LiveLocationPanelData.empty();
+    }
+
+    final now = _now();
+    final target = checkpoints[index];
+    final marker = target.marker;
+    final currentM = _liveDistanceM ?? (_livePosition == null ? 0.0 : null);
+    final remaining = currentM == null ? null : marker.distanceM! - currentM;
+    final planPace = requiredPaceSecPerKm(
+      now: now,
+      targetAt: target.planAt,
+      remainingM: remaining,
+    );
+    final limitPace = requiredPaceSecPerKm(
+      now: now,
+      targetAt: target.limitAt,
+      remainingM: remaining,
+    );
+    var actualPace = actualPaceSecPerKm(
+      history: _liveHistory,
+      distanceResolver: widget.distanceResolver,
+    );
+    actualPace ??= fallbackActualPaceSecPerKm(
+      now: now,
+      raceStart: _raceStartDateTime(),
+      currentDistanceM: _liveDistanceM,
+    );
+    final eta = estimatedArrival(
+      now: now,
+      remainingM: remaining,
+      paceSecPerKm: actualPace,
+    );
+    final status = _liveStatus(now);
+
+    final planDiff = target.planAt?.difference(now);
+    final limitDiff = target.limitAt?.difference(now);
+    final planExpired = planDiff != null && planDiff.isNegative;
+    final limitExpired = limitDiff != null && limitDiff.isNegative;
+    String paceText(int? pace) =>
+        pace == null || pace < 0 ? '—' : formatPace(pace);
+
+    final badge = _liveBadge(marker);
+
+    return LiveLocationPanelData(
+      targetLabel: _liveTargetLabel(marker),
+      targetBadgeText: badge.$1,
+      targetBadgeIcon: badge.$2,
+      targetIndex: index,
+      options: [
+        for (final checkpoint in checkpoints)
+          _liveTargetLabel(checkpoint.marker),
+      ],
+      autoMode: _manualLiveMarkerKey == null,
+      raceDayLabel:
+          '${AppStrings.trackMapLiveRaceDay} '
+          '${raceDayNumber(_raceStartDateTime(), now)}',
+      trackRemaining: formatLiveDistance(
+        remaining == null ? null : math.max(0, remaining),
+      ),
+      directRemaining: formatLiveDistance(
+        directDistanceM(target, _livePosition?.point),
+      ),
+      planClock: formatClockMinutes(marker.planClockMinutes),
+      planElapsed: marker.planMinutes == null
+          ? '—'
+          : _formatElapsed(marker.planMinutes!),
+      limitClock: formatClockMinutes(marker.limitClockMinutes),
+      limitElapsed: marker.limitMinutes == null
+          ? '—'
+          : _formatElapsed(marker.limitMinutes!),
+      planPace: paceText(planPace),
+      limitPace: paceText(limitPace),
+      planCountdown: formatCountdown(planDiff),
+      limitCountdown: formatCountdown(limitDiff),
+      planExpired: planExpired,
+      limitExpired: limitExpired,
+      actualPace: formatPace(actualPace),
+      eta: formatArrivalClock(eta, relativeTo: now),
+      gpsStatus: status.$1,
+      gpsWarning: status.$2,
+      hasData: true,
+    );
+  }
+
+  /// Значок цели в свёрнутой панели: как на карте — номер ПП, `С`/`Ф`, а для
+  /// совпадающих старта и финиша — флаг.
+  (String?, IconData?) _liveBadge(TrackMapMarker marker) {
+    final primary = _primaryTrack;
+    TrackMapMarker? start;
+    TrackMapMarker? finish;
+    if (primary != null) {
+      for (final candidate in primary.markers) {
+        if (candidate.kind == TrackMapMarkerKind.start && start == null) {
+          start = candidate;
+        }
+        if (candidate.kind == TrackMapMarkerKind.finish && finish == null) {
+          finish = candidate;
+        }
+      }
+    }
+    final merged =
+        start != null &&
+        finish != null &&
+        _distanceMeters(start.point, finish.point) <= _startFinishMergeMeters;
+    if (merged &&
+        (marker.kind == TrackMapMarkerKind.start ||
+            marker.kind == TrackMapMarkerKind.finish)) {
+      return (null, Icons.flag);
+    }
+    return (liveBadgeText(marker), null);
+  }
+
+  String _liveTargetLabel(TrackMapMarker marker) {
+    if (marker.kind == TrackMapMarkerKind.start) {
+      return AppStrings.paceTrackStartLabel;
+    }
+    if (marker.kind == TrackMapMarkerKind.finish) {
+      return AppStrings.paceTrackFinishLabel;
+    }
+    final label = marker.label.trim();
+    final number = marker.number;
+    if (number == null) return label;
+    final prefix = 'ПП $number';
+    if (label.isEmpty || label == prefix) return prefix;
+    return '$prefix · $label';
+  }
+
+  (String, bool) _liveStatus(DateTime now) {
+    final position = _livePosition;
+    if (position == null) {
+      return (AppStrings.trackMapLiveWaiting, false);
+    }
+    final age = now.difference(position.time).inSeconds;
+    if (age > 60) return (AppStrings.trackMapLiveStale, true);
+
+    final offTrack = _liveOffTrackM;
+    if (offTrack != null && offTrack > 250) {
+      return (
+        '${AppStrings.trackMapLiveOffTrack} ${formatLiveDistance(offTrack)}',
+        true,
+      );
+    }
+
+    final accuracy = position.accuracyM;
+    if (accuracy == null) return ('GPS', false);
+    final rounded = accuracy.round();
+    if (accuracy > 50) return (AppStrings.trackMapLiveBad, true);
+    return ('±$rounded м', false);
+  }
+
   TileProvider _buildTileProvider(MapBasemap basemap) {
     final builder = widget.tileProviderBuilder;
     if (builder != null) {
@@ -192,6 +684,9 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
 
   @override
   void dispose() {
+    _liveStaleTimer?.cancel();
+    unawaited(_liveSubscription?.cancel());
+    _liveStore.dispose();
     for (final provider in _providers) {
       provider.dispose();
     }
@@ -758,6 +1253,10 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     final padding = MediaQuery.paddingOf(context);
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
+    final livePanel = _liveEnabled && _liveExpanded;
+    final panelWidth = !_liveEnabled ? 52 : (_liveExpanded ? 300 : 240);
+    final hintTop = padding.top + (landscape ? 8 : (livePanel ? 232 : 72));
+    final hintLeft = padding.left + (landscape ? panelWidth + 16 : 12);
     return Scaffold(
       body: Stack(
         children: [
@@ -781,8 +1280,8 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
             ),
           if (_pendingKind != null)
             Positioned(
-              top: padding.top + (landscape ? 8 : 72),
-              left: padding.left + (landscape ? 68 : 12),
+              top: hintTop,
+              left: hintLeft,
               right: padding.right + 12,
               child: _buildAddMarkHint(),
             ),
@@ -845,6 +1344,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
             tileProvider: _tileProvider,
           ),
         PolylineLayer(polylines: _buildPolylines(primary, secondary)),
+        if (_livePosition != null) _buildAccuracyCircle(),
         MarkerLayer(markers: _buildMarkers()),
         if (_basemap.hasTiles)
           Padding(
@@ -881,6 +1381,20 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         ),
       ..._manualSectionPolylines(primary),
     ];
+
+    // Прямая от текущей позиции до целевого ПП: тонкая пунктирная линия.
+    final position = _livePosition;
+    final target = _liveTargetMarker();
+    if (position != null && target != null) {
+      polylines.add(
+        Polyline(
+          points: [position.point, target.point],
+          strokeWidth: 2,
+          color: AppColors.accent.withValues(alpha: 0.9),
+          pattern: StrokePattern.dashed(segments: [8, 8]),
+        ),
+      );
+    }
     return polylines;
   }
 
@@ -912,12 +1426,33 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   /// Чекпойнты второстепенных треков ближе этого расстояния попадают во флаг.
   static const double _secondaryFlagMeters = 100;
 
+  Widget _buildAccuracyCircle() {
+    final position = _livePosition;
+    final accuracy = position?.accuracyM;
+    if (position == null || accuracy == null || !accuracy.isFinite) {
+      return const SizedBox.shrink();
+    }
+    return CircleLayer(
+      circles: [
+        CircleMarker(
+          point: position.point,
+          radius: accuracy.clamp(5, 500),
+          useRadiusInMeter: true,
+          color: Colors.lightBlue.withValues(alpha: 0.12),
+          borderColor: Colors.lightBlue.withValues(alpha: 0.45),
+          borderStrokeWidth: 1,
+        ),
+      ],
+    );
+  }
+
   List<Marker> _buildMarkers() {
     final markers = <Marker>[];
     final primary = _primaryWithColor;
     final groups = primary == null
         ? const <_CheckpointGroup>[]
         : _markerGroups(primary.markers);
+    final target = _liveTargetMarker();
 
     // Второстепенные метки рядом с основным чекпойнтом не дублируем: они
     // показаны числами во флаге основной метки.
@@ -931,6 +1466,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
             group,
             color,
             placements[group] ?? _CaptionPlacement.above,
+            isTarget: target != null && identical(group.anchor, target),
           ),
         );
         if (!group.isWaypoint) {
@@ -950,7 +1486,43 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       }
     }
     markers.addAll(_manualMarkers());
+    if (_livePosition != null) markers.add(_livePositionMarker());
     return markers;
+  }
+
+  Marker _livePositionMarker() {
+    final position = _livePosition!;
+    return Marker(
+      key: const ValueKey('track-map-live-position'),
+      point: position.point,
+      width: 30,
+      height: 30,
+      child: Semantics(
+        label: AppStrings.trackMapLiveMe,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.lightBlue,
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 2),
+            boxShadow: const [
+              BoxShadow(color: Colors.black54, blurRadius: 6, spreadRadius: 1),
+            ],
+          ),
+          child: const Center(
+            child: SizedBox(
+              width: 7,
+              height: 7,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   /// Группирует маркеры основного трека. Совпадающие старт и финиш дают одну
@@ -1006,9 +1578,10 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   List<Marker> _primaryGroupMarkers(
     _CheckpointGroup group,
     Color color,
-    _CaptionPlacement placement,
-  ) {
-    final markers = <Marker>[_primaryBadge(group, color)];
+    _CaptionPlacement placement, {
+    bool isTarget = false,
+  }) {
+    final markers = <Marker>[_primaryBadge(group, color, isTarget: isTarget)];
     if (!group.isWaypoint) {
       final parts = _secondaryFlagParts(group);
       if (parts.isNotEmpty) {
@@ -1020,7 +1593,12 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   }
 
   /// Метка ровно в точке трека: номер ПП цветом трека крупным шрифтом.
-  Marker _primaryBadge(_CheckpointGroup group, Color color) {
+  Marker _primaryBadge(
+    _CheckpointGroup group,
+    Color color, {
+    bool isTarget = false,
+  }) {
+    final outline = isTarget ? AppColors.warning : color;
     return Marker(
       point: group.anchor.point,
       width: 44,
@@ -1035,12 +1613,21 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
             decoration: BoxDecoration(
               color: Colors.black.withValues(alpha: 0.78),
               shape: BoxShape.circle,
-              border: Border.all(color: color, width: 2),
+              border: Border.all(color: outline, width: isTarget ? 3.5 : 2),
+              boxShadow: isTarget
+                  ? [
+                      BoxShadow(
+                        color: AppColors.warning.withValues(alpha: 0.55),
+                        blurRadius: 8,
+                        spreadRadius: 2,
+                      ),
+                    ]
+                  : null,
             ),
             child: SizedBox(
               width: 26,
               height: 26,
-              child: Center(child: _badgeContent(group, color)),
+              child: Center(child: _badgeContent(group, outline)),
             ),
           ),
         ),
@@ -1151,7 +1738,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
                             key: ValueKey(
                               'track-map-marker-detail-${group.stateKey}',
                             ),
-                            maxLines: 2,
+                            maxLines: group.merged ? 6 : 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 10,
@@ -1388,25 +1975,53 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     _scheduleCaptionLayout();
   }
 
+  /// Подсказка метки. Для старта и финиша работают те же данные ПП, что и для
+  /// обычного чекпойнта. Если старт и финиш совпадают, подсказка одна: сверху
+  /// данные старта, ниже — финиша.
   String? _markerDetail(_CheckpointGroup group) {
-    if (group.merged) return null;
-    final marker = group.anchor;
+    final details = <String>[];
+    for (final marker in group.markers) {
+      final detail = _singleMarkerDetail(marker);
+      if (detail == null) continue;
+      if (group.merged) {
+        final label = switch (marker.kind) {
+          TrackMapMarkerKind.start => AppStrings.paceTrackStartLabel,
+          TrackMapMarkerKind.finish => AppStrings.paceTrackFinishLabel,
+          _ => marker.label,
+        };
+        details.add('$label: $detail');
+      } else {
+        details.add(detail);
+      }
+    }
+    return details.isEmpty ? null : details.join(group.merged ? '\n' : ', ');
+  }
+
+  String? _singleMarkerDetail(TrackMapMarker marker) {
     if (marker.kind == TrackMapMarkerKind.waypoint) return null;
     final parts = <String>[];
     if (marker.distanceM != null) {
       parts.add(_formatDistance(marker.distanceM!));
     }
-    if (marker.limitMinutes != null) {
+    final limitLabel = AppStrings.trackMapCheckpointLimit.toLowerCase();
+    if (marker.limitClockMinutes != null) {
+      final elapsed = marker.limitMinutes;
       parts.add(
-        '${AppStrings.trackMapCheckpointLimit.toLowerCase()} '
-        '${_formatElapsed(marker.limitMinutes!)}',
+        '$limitLabel ${formatClockMinutes(marker.limitClockMinutes)}'
+        '${elapsed == null ? '' : ' (${_formatElapsed(elapsed)})'}',
       );
+    } else if (marker.limitMinutes != null) {
+      parts.add('$limitLabel ${_formatElapsed(marker.limitMinutes!)}');
     }
-    if (marker.planMinutes != null) {
+    final planLabel = AppStrings.trackMapCheckpointPlan.toLowerCase();
+    if (marker.planClockMinutes != null) {
+      final elapsed = marker.planMinutes;
       parts.add(
-        '${AppStrings.trackMapCheckpointPlan.toLowerCase()} '
-        '${_formatElapsed(marker.planMinutes!)}',
+        '$planLabel ${formatClockMinutes(marker.planClockMinutes)}'
+        '${elapsed == null ? '' : ' (${_formatElapsed(elapsed)})'}',
       );
+    } else if (marker.planMinutes != null) {
+      parts.add('$planLabel ${_formatElapsed(marker.planMinutes!)}');
     }
     return parts.isEmpty ? null : parts.join(', ');
   }
@@ -1630,23 +2245,37 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   Widget _buildTopBar() {
     return Material(
       key: const ValueKey('track-map-panel'),
-      color: AppColors.surface.withValues(alpha: 0.78),
+      color: AppColors.surface.withValues(alpha: 0.9),
       elevation: 6,
       borderRadius: BorderRadius.circular(14),
-      child: Row(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          _closeButton(),
-          Expanded(
-            child: Text(
-              widget.data.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
+          Row(
+            children: [
+              _closeButton(),
+              _liveButton(),
+              Expanded(
+                child: Text(
+                  widget.data.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              if (widget.onManualMarksChanged != null) _addMarkButton(),
+              _layersButton(),
+              _saveButton(),
+            ],
           ),
-          if (widget.onManualMarksChanged != null) _addMarkButton(),
-          _layersButton(),
-          _saveButton(),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            alignment: Alignment.topCenter,
+            child: _liveEnabled
+                ? (_liveExpanded ? _buildLivePanel() : _buildMinimizedPanel())
+                : const SizedBox(height: 0),
+          ),
         ],
       ),
     );
@@ -1654,43 +2283,135 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
 
   /// Вертикальная панель для горизонтального режима.
   ///
-  /// Заголовок повёрнут вдоль полосы, кнопки остаются прямыми. Панель
-  /// прижата к левой кромке и не перестраивается под верхнюю кромку
-  /// ландшафтного экрана.
+  /// В свёрнутом виде — узкая полоса с повёрнутым заголовком. При включённом
+  /// сервисе локации расширяется вправо и показывает те же данные, что и
+  /// верхняя панель в портрете.
   Widget _buildSideBar() {
     return Material(
       key: const ValueKey('track-map-panel'),
-      color: AppColors.surface.withValues(alpha: 0.78),
+      color: AppColors.surface.withValues(alpha: 0.9),
       elevation: 6,
       borderRadius: BorderRadius.circular(14),
-      child: SizedBox(
-        width: 52,
-        child: Column(
-          children: [
-            _closeButton(),
-            Expanded(
-              child: RotatedBox(
-                quarterTurns: 3,
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text(
-                      widget.data.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
+      clipBehavior: Clip.antiAlias,
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 180),
+        alignment: Alignment.topLeft,
+        child: _liveEnabled
+            ? SizedBox(
+                width: _liveExpanded ? 300 : 240,
+                child: _buildExpandedSideBar(),
+              )
+            : SizedBox(width: 52, child: _buildCollapsedSideBar()),
+      ),
+    );
+  }
+
+  Widget _buildCollapsedSideBar() {
+    return Column(
+      children: [
+        _closeButton(),
+        _liveButton(),
+        Expanded(
+          child: RotatedBox(
+            quarterTurns: 3,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  widget.data.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
             ),
+          ),
+        ),
+        if (widget.onManualMarksChanged != null) _addMarkButton(),
+        _layersButton(),
+        _saveButton(),
+        const SizedBox(height: 4),
+      ],
+    );
+  }
+
+  Widget _buildExpandedSideBar() {
+    return Column(
+      children: [
+        Row(
+          children: [
+            _closeButton(),
+            _liveButton(),
+            Expanded(
+              child: Text(
+                widget.data.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            child: _liveExpanded ? _buildLivePanel() : _buildMinimizedPanel(),
+          ),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
             if (widget.onManualMarksChanged != null) _addMarkButton(),
             _layersButton(),
             _saveButton(),
-            const SizedBox(height: 4),
           ],
         ),
+        const SizedBox(height: 4),
+      ],
+    );
+  }
+
+  Widget _buildLivePanel() {
+    final data = _buildLivePanelData();
+    final previous = data.hasData ? _livePreviousIndex(data.targetIndex) : null;
+    final next = data.hasData ? _liveNextIndex(data.targetIndex) : null;
+    return LiveLocationPanel(
+      data: data,
+      onSelect: _selectLiveTarget,
+      onPrevious: previous == null ? null : () => _selectLiveTarget(previous),
+      onNext: next == null ? null : () => _selectLiveTarget(next),
+      onAuto: _selectLiveAuto,
+      onRecenter: _fitLiveToTarget,
+      onMinimize: () => setState(() => _liveExpanded = false),
+    );
+  }
+
+  Widget _buildMinimizedPanel() {
+    return LiveLocationMinimizedPanel(
+      data: _buildLivePanelData(),
+      onExpand: () => setState(() => _liveExpanded = true),
+    );
+  }
+
+  Widget _liveButton() {
+    if (!_positionSource.isSupported) return const SizedBox.shrink();
+    if (_liveStarting) {
+      return const Padding(
+        padding: EdgeInsets.all(12),
+        child: SizedBox(
+          width: 20,
+          height: 20,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+    return IconButton(
+      key: const ValueKey('track-map-live-toggle'),
+      tooltip: AppStrings.trackMapLive,
+      icon: Icon(
+        _liveEnabled ? Icons.pause_circle_filled : Icons.play_circle_outline,
       ),
+      color: _liveEnabled ? AppColors.accent : null,
+      onPressed: _toggleLive,
     );
   }
 
@@ -1884,6 +2605,9 @@ Future<void> showTrackMap(
   ValueChanged<List<ManualCoverageMark>>? onManualMarksChanged,
   double Function(LatLng point)? distanceResolver,
   LatLng Function(LatLng point)? snapResolver,
+  DateTime? raceStart,
+  LivePositionSource? positionSource,
+  DateTime Function()? now,
 }) {
   return Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
@@ -1895,6 +2619,9 @@ Future<void> showTrackMap(
         onManualMarksChanged: onManualMarksChanged,
         distanceResolver: distanceResolver,
         snapResolver: snapResolver,
+        raceStart: raceStart,
+        positionSource: positionSource,
+        now: now,
       ),
     ),
   );

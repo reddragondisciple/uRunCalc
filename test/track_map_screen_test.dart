@@ -512,6 +512,8 @@ void main() {
                 distanceM: 12000,
                 limitMinutes: 90,
                 planMinutes: 85,
+                limitClockMinutes: 7 * 60 + 30,
+                planClockMinutes: 7 * 60 + 25,
                 stopSeconds: 300,
               ),
             ],
@@ -534,7 +536,10 @@ void main() {
 
     expect(find.text('ПП 1'), findsOneWidget);
     expect(find.byKey(detailKey), findsOneWidget);
-    expect(find.text('12 км, лимит 1:30, план 1:25'), findsOneWidget);
+    expect(
+      find.text('12 км, лимит 07:30 (1:30), план 07:25 (1:25)'),
+      findsOneWidget,
+    );
     expect(find.text(AppStrings.trackMapCheckpointStop), findsNothing);
 
     await tester.tap(find.byKey(markerKey));
@@ -543,6 +548,68 @@ void main() {
     expect(find.text('12 км'), findsOneWidget);
     expect(find.text('ПП 1'), findsNothing);
   });
+
+  testWidgets(
+    'совпадающие старт и финиш дают общую подсказку с двумя блоками',
+    (tester) async {
+      final cache = _FakeCache();
+      await _pumpScreen(
+        tester,
+        basemap: MapBasemap.none,
+        cache: cache,
+        data: TrackMapData(
+          title: 'Тестовая дистанция',
+          tracks: [
+            TrackMapTrack(
+              id: 'current',
+              label: 'Тест',
+              colorValue: 0xFFFF9800,
+              segments: const [
+                [LatLng(55.75, 37.60), LatLng(55.76, 37.62)],
+              ],
+              markers: const [
+                TrackMapMarker(
+                  point: LatLng(55.75, 37.60),
+                  label: 'Старт',
+                  kind: TrackMapMarkerKind.start,
+                  distanceM: 0,
+                  limitClockMinutes: 6 * 60,
+                  planClockMinutes: 5 * 60 + 50,
+                ),
+                TrackMapMarker(
+                  point: LatLng(55.75, 37.60),
+                  label: 'Финиш',
+                  kind: TrackMapMarkerKind.finish,
+                  distanceM: 42000,
+                  limitMinutes: 540,
+                  planMinutes: 480,
+                  limitClockMinutes: 15 * 60,
+                  planClockMinutes: 14 * 60,
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      const markerKey = ValueKey('track-map-marker-Старт / Финиш-start-finish');
+      const detailKey = ValueKey('track-map-marker-detail-start-finish');
+      expect(find.byKey(markerKey), findsOneWidget);
+      expect(find.byKey(detailKey), findsNothing);
+
+      await tester.tap(find.byKey(markerKey));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(detailKey), findsOneWidget);
+      expect(
+        find.text(
+          'Старт: 0.0 км, лимит 06:00, план 05:50\n'
+          'Финиш: 42 км, лимит 15:00 (9:00), план 14:00 (8:00)',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('подпись вертикального трека встаёт сбоку от метки', (
     tester,

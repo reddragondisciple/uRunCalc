@@ -22,6 +22,10 @@ class TrackMapMarker {
     this.distanceM,
     this.limitMinutes,
     this.planMinutes,
+    this.limitClockMinutes,
+    this.planClockMinutes,
+    this.limitDay = 0,
+    this.planDay = 0,
     this.stopSeconds,
   });
 
@@ -40,6 +44,18 @@ class TrackMapMarker {
 
   /// Плановое время прибытия на ПП, минуты от старта.
   final int? planMinutes;
+
+  /// Лимитное время прибытия по таблице: минуты от полуночи. `null` — клетка
+  /// не заполнена. В отличие от [limitMinutes], это «обычное» время `чч:мм`.
+  final int? limitClockMinutes;
+
+  /// Плановое время прибытия по таблице: минуты от полуночи.
+  final int? planClockMinutes;
+
+  /// Номер дня гонки для лимита/плана: скачок времени назад в таблице
+  /// означает переход через полночь.
+  final int limitDay;
+  final int planDay;
 
   /// Время стоянки на ПП, секунды.
   final int? stopSeconds;
@@ -423,6 +439,17 @@ List<TrackMapMarker> buildTrackMapMarkers(
     planTimes,
     columns: distanceValues.length,
   );
+  final limitDays = PaceTableCalculator.computeDays(
+    limitTimes,
+    columns: distanceValues.length,
+  );
+  final planDays = PaceTableCalculator.computeDays(
+    planTimes,
+    columns: distanceValues.length,
+  );
+
+  int? clockAt(List<String> times, int index) =>
+      index < times.length ? PaceTableCalculator.parseTime(times[index]) : null;
 
   final markers = <TrackMapMarker>[];
   for (var index = 0; index < distanceValues.length; index++) {
@@ -460,6 +487,10 @@ List<TrackMapMarker> buildTrackMapMarkers(
         distanceM: km * 1000,
         limitMinutes: limit[index],
         planMinutes: plan[index],
+        limitClockMinutes: clockAt(limitTimes, index),
+        planClockMinutes: clockAt(planTimes, index),
+        limitDay: index < limitDays.length ? limitDays[index] : 0,
+        planDay: index < planDays.length ? planDays[index] : 0,
         stopSeconds: index < stopsSec.length ? stopsSec[index] : null,
       ),
     );

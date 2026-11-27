@@ -449,6 +449,42 @@ class AppStrings {
   static const String trackMapMarkTooShort =
       'Участок слишком короткий: коснитесь дальше по треку';
 
+  // Сервис локации на карте.
+  static const String trackMapLive = 'Сервис локации';
+  static const String trackMapLiveTarget = 'Цель';
+  static const String trackMapLiveTrack = 'По треку';
+  static const String trackMapLiveDirect = 'Напрямую';
+  static const String trackMapLivePlanPace = 'Темп в план';
+  static const String trackMapLiveLimitPace = 'Темп в лимит';
+  static const String trackMapLiveActualPace = 'Факт. темп';
+  static const String trackMapLiveEta = 'Прогноз';
+  static const String trackMapLiveAuto = 'Авто';
+  static const String trackMapLivePrev = 'Предыдущий ПП';
+  static const String trackMapLiveNext = 'Следующий ПП';
+  static const String trackMapLiveWaiting = 'GPS нет';
+  static const String trackMapLiveNoSignal = 'GPS нет';
+  static const String trackMapLiveStale = 'GPS старый';
+  static const String trackMapLiveBad = 'GPS плохой';
+  static const String trackMapLiveOffTrack = 'Вне трека';
+  static const String trackMapLiveDenied = 'Разрешение на геолокацию не выдано';
+  static const String trackMapLiveDeniedForever =
+      'Геолокация запрещена. Включите её в настройках приложения';
+  static const String trackMapLiveServicesDisabled =
+      'Включите службу геолокации в настройках телефона';
+  static const String trackMapLiveUnsupported =
+      'Сервис локации доступен только на телефоне';
+  static const String trackMapLivePassed = 'Пройден';
+  static const String trackMapLiveAtCheckpoint = 'На ПП';
+  static const String trackMapLiveRaceDay = 'День';
+  static const String trackMapLiveNoCheckpoints =
+      'В таблице нет чекпойнтов с километражем';
+  static const String trackMapLiveRecenter = 'Показать меня и цель';
+  static const String trackMapLiveMe = 'Моё положение';
+  static const String trackMapLiveMinimize = 'Свернуть панель';
+  static const String trackMapLiveExpand = 'Развернуть панель';
+  static const String trackMapLiveBeforePlan = 'до плана';
+  static const String trackMapLiveBeforeLimit = 'до лимита';
+
   static String paceElevationSegmentTitle(String from, String to) =>
       'Участок $from – $to';
   static const String paceTrackPrimary = 'Основной';

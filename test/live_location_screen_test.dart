@@ -1,0 +1,344 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ultra_run_calc/core/app_strings.dart';
+import 'package:ultra_run_calc/features/map/live_checkpoint.dart';
+import 'package:ultra_run_calc/features/map/live_position_source.dart';
+import 'package:ultra_run_calc/features/map/map_basemap.dart';
+import 'package:ultra_run_calc/features/map/map_tile_cache_base.dart';
+import 'package:ultra_run_calc/features/map/track_map_data.dart';
+import 'package:ultra_run_calc/features/map/track_map_screen.dart';
+import 'package:ultra_run_calc/theme/app_colors.dart';
+
+class _FakeCache implements MapTileCacheManager {
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<PinnedMapRegion?> loadPinnedRegion() async => null;
+
+  @override
+  Future<void> savePinnedRegion(PinnedMapRegion region) async {}
+
+  @override
+  Future<void> clearPinnedRegion() async {}
+
+  @override
+  Future<void> prune() async {}
+}
+
+class _FakePositionSource implements LivePositionSource {
+  final StreamController<LivePosition> controller =
+      StreamController<LivePosition>.broadcast();
+
+  LiveLocationPermission permission = LiveLocationPermission.granted;
+  LivePosition? lastKnown;
+  bool supported = true;
+
+  @override
+  bool get isSupported => supported;
+
+  @override
+  Future<LiveLocationPermission> ensurePermission({bool request = true}) async {
+    return permission;
+  }
+
+  @override
+  Future<LivePosition?> lastKnownPosition() async => lastKnown;
+
+  @override
+  Stream<LivePosition> get positions => controller.stream;
+}
+
+TrackMapData _data() => TrackMapData(
+  title: 'Тестовая дистанция',
+  tracks: [
+    TrackMapTrack(
+      id: 'current',
+      label: 'Тест',
+      colorValue: 0xFFFF9800,
+      segments: const [
+        [LatLng(55.75, 37.60), LatLng(55.76, 37.62)],
+      ],
+      markers: const [
+        TrackMapMarker(
+          point: LatLng(55.75, 37.60),
+          label: 'Старт',
+          kind: TrackMapMarkerKind.start,
+          distanceM: 0,
+          limitClockMinutes: 6 * 60,
+          planClockMinutes: 6 * 60,
+        ),
+        TrackMapMarker(
+          point: LatLng(55.755, 37.61),
+          label: 'ПП 1',
+          kind: TrackMapMarkerKind.checkpoint,
+          number: 1,
+          distanceM: 20000,
+          limitMinutes: 300,
+          planMinutes: 240,
+          limitClockMinutes: 11 * 60,
+          planClockMinutes: 10 * 60,
+        ),
+        TrackMapMarker(
+          point: LatLng(55.76, 37.62),
+          label: 'Финиш',
+          kind: TrackMapMarkerKind.finish,
+          distanceM: 40000,
+          limitMinutes: 540,
+          planMinutes: 480,
+          limitClockMinutes: 15 * 60,
+          planClockMinutes: 14 * 60,
+        ),
+      ],
+    ),
+  ],
+);
+
+Future<void> _pump(
+  WidgetTester tester, {
+  required _FakePositionSource source,
+  required DateTime now,
+  double distanceM = 15000,
+  Size size = const Size(400, 800),
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: TrackMapScreen(
+        data: _data(),
+        initialBasemap: MapBasemap.none,
+        cacheManager: _FakeCache(),
+        distanceResolver: (_) => distanceM,
+        snapResolver: (point) => point,
+        raceStart: DateTime(2026, 1, 1, 6),
+        now: () => now,
+        positionSource: source,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _emit(
+  WidgetTester tester,
+  _FakePositionSource source, {
+  required DateTime now,
+  double accuracy = 8,
+}) async {
+  source.controller.add(
+    LivePosition(
+      point: const LatLng(55.755, 37.61),
+      time: now,
+      accuracyM: accuracy,
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _enable(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('track-map-live-toggle')));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+  });
+
+  testWidgets('play раскрывает панель с целью, временем и пейсами', (
+    tester,
+  ) async {
+    final source = _FakePositionSource();
+    addTearDown(source.controller.close);
+    await _pump(tester, source: source, now: DateTime(2026, 1, 1, 8));
+    await _enable(tester);
+
+    expect(find.text('Цель: ПП 1'), findsOneWidget);
+    // Время из таблицы, а прошедшее — в скобках.
+    expect(find.text('10:00'), findsOneWidget);
+    expect(find.text(' (4:00)'), findsOneWidget);
+    expect(find.text('11:00'), findsOneWidget);
+    expect(find.text(' (5:00)'), findsOneWidget);
+
+    await _emit(tester, source, now: DateTime(2026, 1, 1, 8));
+
+    expect(find.text('±8 м'), findsOneWidget);
+    // 5 км до ПП: 2 ч до плана = 24:00/км, 3 ч до лимита = 36:00/км.
+    expect(find.text('24:00'), findsOneWidget);
+    expect(find.text('36:00'), findsOneWidget);
+    // Фактический темп от старта: 15 км за 2 ч = 8:00/км, ETA 8:40.
+    expect(find.text('8:00'), findsOneWidget);
+    expect(find.text('08:40'), findsOneWidget);
+  });
+
+  testWidgets('просроченные темпы показываются отрицательными и красным', (
+    tester,
+  ) async {
+    final source = _FakePositionSource();
+    addTearDown(source.controller.close);
+    await _pump(
+      tester,
+      source: source,
+      now: DateTime(2026, 1, 1, 12),
+      distanceM: 10000,
+    );
+    await _enable(tester);
+    await _emit(tester, source, now: DateTime(2026, 1, 1, 12));
+
+    // Просроченные пейсы больше не показываются, на их месте прочерк.
+    expect(find.text('-12:00'), findsNothing);
+    expect(find.text('-6:00'), findsNothing);
+    expect(find.text('—'), findsNWidgets(2));
+  });
+
+  testWidgets('свёрнутая панель показывает обратный отсчёт крупными цифрами', (
+    tester,
+  ) async {
+    final source = _FakePositionSource();
+    addTearDown(source.controller.close);
+    await _pump(tester, source: source, now: DateTime(2026, 1, 1, 8));
+    await _enable(tester);
+    await _emit(tester, source, now: DateTime(2026, 1, 1, 8));
+
+    expect(find.text('24:00'), findsOneWidget);
+    expect(find.text('36:00'), findsOneWidget);
+
+    final downsize = tester.widget<Icon>(
+      find.descendant(
+        of: find.byKey(const ValueKey('track-map-live-minimize')),
+        matching: find.byType(Icon),
+      ),
+    );
+    expect(downsize.icon, Icons.keyboard_double_arrow_up);
+    expect(downsize.color, AppColors.accent);
+
+    await tester.tap(find.byKey(const ValueKey('track-map-live-minimize')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Цель: ПП 1'), findsNothing);
+    expect(find.text(AppStrings.trackMapLiveBeforePlan), findsOneWidget);
+    expect(find.text(AppStrings.trackMapLiveBeforeLimit), findsOneWidget);
+
+    // В начале свёрнутой строки — номер цели в кружочке, как на карте.
+    final badge = find.byKey(const ValueKey('track-map-live-badge'));
+    expect(badge, findsOneWidget);
+    expect(
+      find.descendant(of: badge, matching: find.text('1')),
+      findsOneWidget,
+    );
+    final expandIcon = tester.widget<Icon>(
+      find.descendant(
+        of: find.byKey(const ValueKey('track-map-live-expand')),
+        matching: find.byType(Icon),
+      ),
+    );
+    expect(expandIcon.icon, Icons.keyboard_double_arrow_down);
+    expect(expandIcon.color, AppColors.accent);
+    // План в 10:00, лимит в 11:00, сейчас 8:00.
+    expect(find.text('2:00'), findsOneWidget);
+    expect(find.text('3:00'), findsOneWidget);
+    final countdown = tester.widget<Text>(find.text('2:00').first);
+    expect(countdown.style?.fontSize, 17);
+    expect(countdown.style?.color, isNot(AppColors.danger));
+
+    await tester.tap(find.byKey(const ValueKey('track-map-live-expand')));
+    await tester.pumpAndSettle();
+    expect(find.text('Цель: ПП 1'), findsOneWidget);
+  });
+
+  testWidgets('в свёрнутом виде просроченное время красное и без пейса', (
+    tester,
+  ) async {
+    final source = _FakePositionSource();
+    addTearDown(source.controller.close);
+    await _pump(
+      tester,
+      source: source,
+      now: DateTime(2026, 1, 1, 12),
+      distanceM: 10000,
+    );
+    await _enable(tester);
+    await _emit(tester, source, now: DateTime(2026, 1, 1, 12));
+    await tester.tap(find.byKey(const ValueKey('track-map-live-minimize')));
+    await tester.pumpAndSettle();
+
+    final plan = tester.widget<Text>(find.text('-2:00'));
+    final limit = tester.widget<Text>(find.text('-1:00'));
+    expect(plan.style?.color, AppColors.danger);
+    expect(limit.style?.color, AppColors.danger);
+    // Пейсы в скобках больше не показываются после просрочки.
+    expect(find.text(' (-12:00)'), findsNothing);
+    expect(find.text(' (-6:00)'), findsNothing);
+  });
+
+  testWidgets('стрелки и «Авто» переключают целевой чекпойнт', (tester) async {
+    final source = _FakePositionSource();
+    addTearDown(source.controller.close);
+    await _pump(tester, source: source, now: DateTime(2026, 1, 1, 8));
+    await _enable(tester);
+    await _emit(tester, source, now: DateTime(2026, 1, 1, 8));
+
+    expect(find.text('Цель: ПП 1'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('track-map-live-next')));
+    await tester.pumpAndSettle();
+    expect(find.text('Цель: Финиш'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('track-map-live-auto')));
+    await tester.pumpAndSettle();
+    expect(find.text('Цель: ПП 1'), findsOneWidget);
+  });
+
+  testWidgets('на неподдерживаемой платформе кнопка сервиса скрыта', (
+    tester,
+  ) async {
+    final source = _FakePositionSource()..supported = false;
+    addTearDown(source.controller.close);
+    await _pump(tester, source: source, now: DateTime(2026, 1, 1, 8));
+
+    expect(find.byKey(const ValueKey('track-map-live-toggle')), findsNothing);
+  });
+
+  testWidgets('без разрешения панель не открывается', (tester) async {
+    final source = _FakePositionSource()
+      ..permission = LiveLocationPermission.denied;
+    addTearDown(source.controller.close);
+    await _pump(tester, source: source, now: DateTime(2026, 1, 1, 8));
+    await _enable(tester);
+
+    expect(find.text(AppStrings.trackMapLiveDenied), findsOneWidget);
+    expect(find.text('Цель: ПП 1'), findsNothing);
+  });
+
+  testWidgets('в горизонтальном режиме панель расширяется вправо', (
+    tester,
+  ) async {
+    final source = _FakePositionSource();
+    addTearDown(source.controller.close);
+    await _pump(
+      tester,
+      source: source,
+      now: DateTime(2026, 1, 1, 8),
+      size: const Size(800, 400),
+    );
+
+    expect(
+      tester.getSize(find.byKey(const ValueKey('track-map-panel'))).width,
+      lessThan(60),
+    );
+
+    await _enable(tester);
+
+    expect(
+      tester.getSize(find.byKey(const ValueKey('track-map-panel'))).width,
+      greaterThan(250),
+    );
+  });
+}

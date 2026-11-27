@@ -2,6 +2,10 @@
     <!-- Сеть нужна для Open-Meteo и Overpass. В debug/profile Flutter
          добавляет разрешение сам, но release-сборке оно обязательно здесь. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Геолокация нужна сервису «Где я» на карте трека. Работаем только
+         на переднем плане: экран карты открыт, фоновая служба не нужна. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <application
         android:label="uRunCalc"
         android:name="${applicationName}"

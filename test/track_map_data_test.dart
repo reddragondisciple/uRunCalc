@@ -71,6 +71,28 @@ void main() {
     expect(markers[2].point.longitude, closeTo(0.009, 1e-6));
   });
 
+  test('маркеры хранят стенное время таблицы и день через полночь', () {
+    final track = _track(lats: const [0, 0, 0], lons: const [0, 0.0045, 0.009]);
+    final parsed = _parsed(track);
+
+    final markers = buildTrackMapMarkers(
+      parsed,
+      const ['0', '0.5', '1.0'],
+      const ['', '', ''],
+      limitTimes: const ['2200', '2300', '0100'],
+      planTimes: const ['2215', '2330', '0130'],
+    );
+
+    expect(markers[0].limitClockMinutes, 22 * 60);
+    expect(markers[1].limitClockMinutes, 23 * 60);
+    expect(markers[2].limitClockMinutes, 1 * 60);
+    expect(markers[2].limitDay, 1);
+    expect(markers[2].planDay, 1);
+    // Прошедшее время остаётся относительным и считается через полночь.
+    expect(markers[1].limitMinutes, 60);
+    expect(markers[2].limitMinutes, 180);
+  });
+
   test('wpt добавляется к отметкам таблицы', () {
     final track = _track(
       lats: const [0, 0, 0],
