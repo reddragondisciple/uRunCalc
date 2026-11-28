@@ -145,6 +145,46 @@ void main() {
     expect(find.text(AppStrings.trackMapLayersNoTracks), findsOneWidget);
   });
 
+  testWidgets('слой знаковых мест показывает названия и чекбокс в слоях', (
+    tester,
+  ) async {
+    final cache = _FakeCache();
+    final layer = TrackMapTrack(
+      id: 'places',
+      label: 'Знаковые места',
+      colorValue: 0xFF999999,
+      segments: const [],
+      markers: const [
+        TrackMapMarker(
+          point: LatLng(55.755, 37.605),
+          label: 'озеро Утино',
+          kind: TrackMapMarkerKind.waypoint,
+        ),
+      ],
+      isWaypointLayer: true,
+    );
+
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      loader: () async => [layer],
+    );
+
+    expect(
+      find.byKey(const ValueKey('track-map-waypoint-places-озеро Утино')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('track-map-basemap')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('track-map-place-places')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('повторное сохранение предупреждает о потере района', (
     tester,
   ) async {

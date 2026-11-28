@@ -428,6 +428,8 @@ extension _PaceEventsPart on _PaceViewState {
         onRecalculatePlan: _showPlanCalculationDialog,
         onMountainChanged: _setMountainMode,
         onImportGpx: _importGpxFlow,
+        onLoadCheckpoints: _loadCheckpointsFlow,
+        onLoadPlaces: _loadPlaceLayersFlow,
         onTrackSlot: _chooseTrackSlot,
         onMap: _openTrackMap,
         onSurface: _showSurfaceDialog,

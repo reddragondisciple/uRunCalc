@@ -124,4 +124,54 @@ void main() {
       expect(track.hasElevation, isTrue);
     });
   });
+
+  group('parseWaypointsGpx', () {
+    test('файл только с wpt не требует трека', () {
+      final file = parseWaypointsGpx(
+        File('test/fixtures/malidak-checkpoints.gpx').readAsStringSync(),
+      );
+      expect(file.waypoints, hasLength(19));
+      expect(file.segments, isEmpty);
+      expect(file.name, isEmpty);
+      expect(file.waypoints.first.name.trim(), 'ПП Ширдау');
+    });
+
+    test('имена точек из других организаторов сохраняются как есть', () {
+      final file = parseWaypointsGpx(
+        File('test/fixtures/kyrgyz-points.gpx').readAsStringSync(),
+      );
+      expect(file.waypoints, hasLength(19));
+      expect(file.waypoints.map((w) => w.name), contains('КП Шартыли'));
+    });
+
+    test('короткий trk файла знаковых мест становится линией', () {
+      final file = parseWaypointsGpx(
+        File('test/fixtures/mfu-landmarks.gpx').readAsStringSync(),
+      );
+      expect(file.waypoints, hasLength(13));
+      expect(file.segments, hasLength(2));
+      expect(file.segments.map((s) => s.length), [8, 4]);
+      expect(file.name, 'Знаковые места');
+    });
+
+    test('пустой файл точек — ошибка с понятным текстом', () {
+      expect(
+        () => parseWaypointsGpx('<gpx version="1.1"/>'),
+        throwsA(
+          isA<GpxFormatException>().having(
+            (error) => error.message,
+            'message',
+            'В файле нет точек',
+          ),
+        ),
+      );
+    });
+
+    test('обычный GPX без точек тоже отклоняется', () {
+      expect(
+        () => parseWaypointsGpx('<html/>'),
+        throwsA(isA<GpxFormatException>()),
+      );
+    });
+  });
 }

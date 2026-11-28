@@ -32,15 +32,7 @@ GpxTrack parseGpx(String source) {
     throw const GpxFormatException('Это не GPX-файл');
   }
 
-  final waypoints = <GpxWaypoint>[];
-  for (final wpt in _children(root, 'wpt')) {
-    final lat = _number(wpt, 'lat');
-    final lon = _number(wpt, 'lon');
-    if (lat == null || lon == null) continue;
-    waypoints.add(
-      GpxWaypoint(name: _childText(wpt, 'name') ?? '', lat: lat, lon: lon),
-    );
-  }
+  final waypoints = readGpxWaypoints(root);
 
   List<List<XmlElement>>? segments;
   for (final trk in _children(root, 'trk')) {
@@ -120,6 +112,115 @@ GpxTrack parseGpx(String source) {
     waypoints: waypoints,
     droppedPoints: dropped,
   );
+}
+
+/// GPX-файл с точками: чекпойнты или знаковые места.
+///
+/// В отличие от [GpxTrack], такой файл может не содержать трека вовсе.
+/// Короткие `trk/trkseg` или `rte/rtept`, если они есть, сохраняются как
+/// линии для карты, но не считаются дистанцией.
+class GpxWaypointFile {
+  const GpxWaypointFile({
+    required this.name,
+    required this.waypoints,
+    required this.segments,
+  });
+
+  final String name;
+  final List<GpxWaypoint> waypoints;
+  final List<List<GpxGeoPoint>> segments;
+
+  bool get isEmpty => waypoints.isEmpty && segments.isEmpty;
+}
+
+/// Разбирает GPX как набор точек, не требуя наличия трека.
+///
+/// Используется для отдельных файлов чекпойнтов и знаковых мест. Ограничения
+/// по размеру и формату такие же, как у [parseGpx].
+GpxWaypointFile parseWaypointsGpx(String source) {
+  if (source.length > gpxMaxBytes) {
+    throw const GpxFormatException('Файл больше 50 МБ');
+  }
+
+  final XmlDocument document;
+  try {
+    document = XmlDocument.parse(source);
+  } on XmlException catch (error) {
+    throw GpxFormatException('Не удалось разобрать XML: ${error.message}');
+  }
+
+  final root = document.rootElement;
+  if (root.name.local != 'gpx') {
+    throw const GpxFormatException('Это не GPX-файл');
+  }
+
+  final waypoints = readGpxWaypoints(root);
+  final segments = _readWaypointFileSegments(root);
+  final result = GpxWaypointFile(
+    name: _waypointFileName(root),
+    waypoints: waypoints,
+    segments: segments,
+  );
+  if (result.isEmpty) {
+    throw const GpxFormatException('В файле нет точек');
+  }
+  return result;
+}
+
+/// Читает все `wpt` корневого элемента: имя и координаты.
+List<GpxWaypoint> readGpxWaypoints(XmlElement root) {
+  final result = <GpxWaypoint>[];
+  for (final wpt in _children(root, 'wpt')) {
+    final lat = _number(wpt, 'lat');
+    final lon = _number(wpt, 'lon');
+    if (lat == null || lon == null) continue;
+    result.add(
+      GpxWaypoint(name: _childText(wpt, 'name') ?? '', lat: lat, lon: lon),
+    );
+  }
+  return result;
+}
+
+String _waypointFileName(XmlElement root) {
+  for (final trk in _children(root, 'trk')) {
+    final name = _childText(trk, 'name');
+    if (name != null && name.trim().isNotEmpty) return name.trim();
+  }
+  for (final rte in _children(root, 'rte')) {
+    final name = _childText(rte, 'name');
+    if (name != null && name.trim().isNotEmpty) return name.trim();
+  }
+  return '';
+}
+
+List<List<GpxGeoPoint>> _readWaypointFileSegments(XmlElement root) {
+  final sources = <List<XmlElement>>[];
+  for (final trk in _children(root, 'trk')) {
+    for (final seg in _children(trk, 'trkseg')) {
+      sources.add(_children(seg, 'trkpt').toList());
+    }
+  }
+  for (final rte in _children(root, 'rte')) {
+    sources.add(_children(rte, 'rtept').toList());
+  }
+
+  final result = <List<GpxGeoPoint>>[];
+  for (final points in sources) {
+    final segment = <GpxGeoPoint>[];
+    for (final pt in points) {
+      final lat = _number(pt, 'lat');
+      final lon = _number(pt, 'lon');
+      if (lat == null || lon == null) continue;
+      if (segment.isNotEmpty &&
+          haversineMeters(segment.last.lat, segment.last.lon, lat, lon) <
+              gpxMinStepMeters) {
+        continue;
+      }
+      segment.add(GpxGeoPoint(lat, lon));
+    }
+    if (segment.isNotEmpty) result.add(segment);
+  }
+  return result;
 }
 
 /// Расстояние по большому кругу, метры.

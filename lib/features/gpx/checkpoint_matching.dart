@@ -22,6 +22,17 @@ const double passMergeMeters = 500;
 /// Автоподсказка: не дальше `min(0.5 км, 5% длины трека)`.
 const double autoSuggestMaxMeters = 500;
 
+/// Диапазон сопоставления для точек без номера ПП (`ПП …`, `КП …`).
+///
+/// Организаторы округляют километраж в регламенте: например, точка на
+/// 136.44 км значится как «139 км». Ищем ближайшую проходку в этом радиусе,
+/// но флажок по умолчанию не ставим — пользователь подтверждает выбор.
+const double unnamedSuggestMaxMeters = 5000;
+
+/// В этом радиусе подсказку для безымянной точки можно отметить по умолчанию.
+/// Дальше точка всё равно предлагается, но флажок остаётся выключенным.
+const double autoCheckUnnamedMaxMeters = 3000;
+
 /// Флажок по умолчанию — только если точка стоит на треке не дальше этого (м).
 const double autoCheckOffTrackMeters = 100;
 const double autoSuggestTrackShare = 0.05;
@@ -92,11 +103,30 @@ class ColumnSuggestion {
 List<CheckpointCandidate> buildCandidates(
   GpxTrack track,
   TrackMetrics metrics,
-) {
+) => buildCandidatesFromWaypoints(track, metrics, track.waypoints);
+
+/// Строит кандидатов из произвольного списка точек (например, из отдельного
+/// GPX-файла чекпойнтов) по геометрии уже загруженного трека.
+///
+/// [startOffsetM] — подводка до точки `Start`: прибавляется к каждому
+/// километражу, как в `candidatesFromStart()`.
+List<CheckpointCandidate> buildCandidatesFromWaypoints(
+  GpxTrack track,
+  TrackMetrics metrics,
+  List<GpxWaypoint> waypoints, {
+  double startOffsetM = 0,
+}) {
   final result = <CheckpointCandidate>[];
-  for (final wpt in track.waypoints) {
+  for (final wpt in waypoints) {
     final name = normalizeCheckpointName(wpt.name);
-    final passes = _findPasses(track, metrics, wpt.lat, wpt.lon);
+    final passes = [
+      for (final pass in _findPasses(track, metrics, wpt.lat, wpt.lon))
+        TrackPass(
+          index: pass.index,
+          distanceM: pass.distanceM + startOffsetM,
+          offsetFromTrackM: pass.offsetFromTrackM,
+        ),
+    ];
     result.add(
       CheckpointCandidate(
         rawName: wpt.name,
@@ -153,6 +183,34 @@ List<TrackPass> _findPasses(
     passes.add(TrackPass(index: i, distanceM: cum, offsetFromTrackM: dist[i]));
   }
   return passes;
+}
+
+/// Кандидаты, которые не являются ПП текущей таблицы.
+///
+/// Используются для дополнительных отметок профиля. Явно названные ПП
+/// (`CPn`, `Start/Finish`) исключаются по имени; точки с префиксом
+/// `ПП`/`КП`/`ГПП` — если они совпали с колонкой по километражу. Всё остальное
+/// (`CC start`, `Брод`, `MP`, `ToD`, `Понтон`) считается отметкой на треке,
+/// даже если оно стоит рядом с ПП.
+List<CheckpointCandidate> unmatchedWaypoints(
+  List<CheckpointCandidate> candidates,
+  List<double> columnDistancesM, {
+  double toleranceM = autoCheckUnnamedMaxMeters,
+}) {
+  final result = <CheckpointCandidate>[];
+  for (final candidate in candidates) {
+    if (candidate.passes.isEmpty) continue;
+    if (looksLikeCheckpointName(candidate.rawName)) {
+      final matched = candidate.passes.any(
+        (pass) => columnDistancesM.any(
+          (distance) => (pass.distanceM - distance).abs() <= toleranceM,
+        ),
+      );
+      if (matched) continue;
+    }
+    result.add(candidate);
+  }
+  return result;
 }
 
 /// Подбирает проходки под колонки.
@@ -217,6 +275,40 @@ List<ColumnSuggestion> suggestColumns({
       candidate: best.$1,
       pass: best.$2,
       checked: near && onTrack,
+    );
+  }
+
+  // Имена «ПП Ширдау», «КП Двойка» не дают метки CPn, поэтому предыдущий
+  // проход их не рассматривает. Такие точки привязываем по километражу, но
+  // флажок по умолчанию не ставим: пользователь подтверждает выбор сам.
+  for (var column = 0; column < count; column++) {
+    if (result[column].pass != null) continue;
+    final current = columnDistancesM[column];
+    (CheckpointCandidate, TrackPass)? best;
+    var bestDelta = double.infinity;
+    for (final cand in candidates) {
+      if (cand.name.labels.isNotEmpty) continue;
+      for (final pass in cand.passes) {
+        if (used.contains(pass)) continue;
+        if (pass.offsetFromTrackM > onTrackMaxMeters) continue;
+        final delta = (pass.distanceM - current).abs();
+        if (delta < bestDelta) {
+          bestDelta = delta;
+          best = (cand, pass);
+        }
+      }
+    }
+    if (best == null || bestDelta > math.max(limit, unnamedSuggestMaxMeters)) {
+      continue;
+    }
+    used.add(best.$2);
+    result[column] = ColumnSuggestion(
+      column: column,
+      candidate: best.$1,
+      pass: best.$2,
+      checked:
+          bestDelta <= autoCheckUnnamedMaxMeters &&
+          best.$2.offsetFromTrackM <= autoCheckOffTrackMeters,
     );
   }
   return result;

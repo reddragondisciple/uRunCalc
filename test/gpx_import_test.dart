@@ -143,5 +143,22 @@ void main() {
       expect(result.ok, isFalse);
       expect(result.error, GpxImportError.nonMonotonicDistances);
     });
+
+    test('внешний файл точек не переписывает финиш', () {
+      final result = applyGpxImport(
+        mode: GpxImportMode.checkpoints,
+        distances: const ['0', '11', '18.8', '109.5'],
+        notes: const ['', '', '', ''],
+        finishKm: 109.31,
+        choices: [
+          ColumnChoice(column: 1, pass: suggestion(column: 1, km: 10.84)),
+          ColumnChoice(column: 2, pass: suggestion(column: 2, km: 18.76)),
+        ],
+        updateFinish: false,
+      );
+      expect(result.ok, isTrue);
+      expect(result.distances.last, '109.5');
+      expect(result.changedColumns, [1, 2]);
+    });
   });
 }

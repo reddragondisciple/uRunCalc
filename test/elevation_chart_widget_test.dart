@@ -11,6 +11,7 @@ ElevationChartData _data({
   EnvironmentData? environment,
   VoidCallback? onMap,
   List<ManualCoverageMark> manualMarks = const <ManualCoverageMark>[],
+  List<ElevationMarker>? markers,
 }) {
   final profile = <ProfilePoint>[
     for (var i = 0; i <= 40; i++)
@@ -18,11 +19,13 @@ ElevationChartData _data({
   ];
   return ElevationChartData(
     profile: profile,
-    markers: const [
-      ElevationMarker(km: 0, label: 'Старт'),
-      ElevationMarker(km: 10, label: 'CP1'),
-      ElevationMarker(km: 20, label: 'Финиш'),
-    ],
+    markers:
+        markers ??
+        const [
+          ElevationMarker(km: 0, label: 'Старт'),
+          ElevationMarker(km: 10, label: 'CP1'),
+          ElevationMarker(km: 20, label: 'Финиш'),
+        ],
     totalAscentM: 400,
     totalDescentM: 0,
     boundariesKm: const [0, 10, 20],
@@ -158,6 +161,12 @@ Future<void> _pumpHost(
 void main() {
   const portrait = Size(390, 844);
   const landscape = Size(844, 390);
+
+  test('подпись отметки начинается с километража', () {
+    expect(auxiliaryMarkerLabel(15.28, 'Брод'), '15.28 км · Брод');
+    expect(auxiliaryMarkerLabel(0, 'CC start'), '0 км · CC start');
+    expect(auxiliaryMarkerLabel(109.3, 'MP3'), '109.3 км · MP3');
+  });
 
   group('портрет (bottom sheet)', () {
     testWidgets('открывается bottom sheet с заголовком и холстом профиля', (
@@ -389,6 +398,40 @@ void main() {
         find.byKey(const ValueKey('elevation-chart-reset')),
         findsOneWidget,
       );
+    });
+
+    testWidgets('подпись дополнительной отметки появляется только в сегменте', (
+      tester,
+    ) async {
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(
+          markers: const [
+            ElevationMarker(km: 0, label: 'Старт'),
+            ElevationMarker(km: 10, label: 'CP1'),
+            ElevationMarker(km: 20, label: 'Финиш'),
+            ElevationMarker(km: 5, label: 'Брод', isCheckpoint: false),
+          ],
+        ),
+      );
+
+      ElevationProfilePainter painter(WidgetTester tester) => tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((paint) => paint.painter)
+          .whereType<ElevationProfilePainter>()
+          .first;
+
+      expect(painter(tester).showAuxiliaryLabels, isFalse);
+      expect(painter(tester).markers.last.isCheckpoint, isFalse);
+
+      final p = at(tester, 0.25); // ~5 км, сегмент 0–10
+      await tester.tapAt(p);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(p);
+      await tester.pumpAndSettle();
+
+      expect(painter(tester).showAuxiliaryLabels, isTrue);
     });
 
     testWidgets('чип «← вся дистанция» возвращает весь трек', (tester) async {

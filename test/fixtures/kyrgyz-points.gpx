@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" creator="http://nakarte.me" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd" version="1.1">
+	<metadata>
+		<time>2026-11-16T09:14:53.000Z</time>
+	</metadata>
+	<wpt lat="42.166882" lon="77.294187">
+		<ele>1722.1</ele>
+		<name>ПП Иссык-куль</name>
+	</wpt>
+	<wpt lat="42.094655" lon="77.247238">
+		<ele>2402.2</ele>
+		<name>ПП Каджи-Саз</name>
+	</wpt>
+	<wpt lat="42.051139" lon="77.253675">
+		<ele>2979.6</ele>
+		<name>ПП Караташ</name>
+	</wpt>
+	<wpt lat="42.081523" lon="77.193465">
+		<ele>2450.7</ele>
+		<name>ПП Казанчи</name>
+	</wpt>
+	<wpt lat="42.084870" lon="77.132761">
+		<ele>2482.2</ele>
+		<name>ПП Ураныр</name>
+	</wpt>
+	<wpt lat="42.097423" lon="77.133040">
+		<ele>2526.4</ele>
+		<name>КП Шартыли</name>
+	</wpt>
+	<wpt lat="42.147935" lon="77.206554">
+		<ele>1754.8</ele>
+		<name>ПП Комби</name>
+	</wpt>
+	<wpt lat="42.154350" lon="77.189689">
+		<ele>1740.7</ele>
+		<name>ПП Nomad</name>
+	</wpt>
+	<wpt lat="42.149823" lon="77.119007">
+		<ele>1666.7</ele>
+		<name>ПП Каттама</name>
+	</wpt>
+	<wpt lat="42.148986" lon="77.395897">
+		<ele>1692.1</ele>
+		<name>КП Тосор</name>
+	</wpt>
+	<wpt lat="42.084699" lon="77.367594">
+		<ele>2117.8</ele>
+		<name>КП Долина</name>
+	</wpt>
+	<wpt lat="42.084291" lon="77.339978">
+		<ele>2224.0</ele>
+		<name>КП Заячья лощина/Коёнду колот</name>
+	</wpt>
+	<wpt lat="42.054229" lon="77.131216">
+		<ele>3250.4</ele>
+		<name>КП Таштар-Ата</name>
+	</wpt>
+	<wpt lat="42.151690" lon="77.174046">
+		<ele>1660.7</ele>
+		<name>КП Чалап</name>
+	</wpt>
+	<wpt lat="42.171581" lon="77.246165">
+		<ele>1621.1</ele>
+		<name>КП Юрта</name>
+	</wpt>
+	<wpt lat="42.168512" lon="77.213120">
+		<ele>1623.0</ele>
+		<name>КП Иссык-куль</name>
+	</wpt>
+	<wpt lat="42.175229" lon="77.349613">
+		<ele>1615.5</ele>
+		<name>КП Каракель</name>
+	</wpt>
+	<wpt lat="42.123237" lon="77.154133">
+		<ele>2080.5</ele>
+		<name>КП Марс</name>
+	</wpt>
+	<wpt lat="42.131026" lon="77.178488">
+		<ele>1833.8</ele>
+		<name>КП Ущелье</name>
+	</wpt>
+</gpx>

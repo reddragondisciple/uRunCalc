@@ -82,12 +82,16 @@ String formatKm(double km) {
 /// [distances] — текущие расстояния колонок, км (строки). [notes] — заметки.
 /// [finishKm] — длина трека 2D, км. [choices] — отмеченные колонки; для
 /// режима [GpxImportMode.finishOnly] игнорируются.
+///
+/// [updateFinish] выключают, когда источник — отдельный файл чекпойнтов:
+/// километраж из него не должен переписывать финиш дистанции.
 GpxImportResult applyGpxImport({
   required GpxImportMode mode,
   required List<String> distances,
   required List<String> notes,
   required double finishKm,
   List<ColumnChoice> choices = const [],
+  bool updateFinish = true,
 }) {
   final count = distances.length;
   final newDistances = List<String>.of(distances);
@@ -125,7 +129,8 @@ GpxImportResult applyGpxImport({
   }
 
   // Финиш всегда привязываем к концу трека, если он не выбран явно.
-  if (!changed.contains(count - 1)) {
+  // Для внешнего файла точек его трогать нельзя.
+  if (updateFinish && !changed.contains(count - 1)) {
     newDistances[count - 1] = formatKm(finishKm);
     changed.add(count - 1);
   }

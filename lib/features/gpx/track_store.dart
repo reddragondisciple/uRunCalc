@@ -75,6 +75,15 @@ class DirectoryTrackFileStore implements TrackFileStore {
     final dir = _dir(distanceKey);
     if (await dir.exists()) await dir.delete(recursive: true);
   }
+
+  /// Удаляет один файл: используется при удалении слоя знаковых мест.
+  Future<void> deleteFile({
+    required String distanceKey,
+    required String fileName,
+  }) async {
+    final file = _file(distanceKey, fileName);
+    if (await file.exists()) await file.delete();
+  }
 }
 
 /// Стабильный ключ дистанции: FNV-1a 64 от UTF-16 строки

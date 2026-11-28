@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:ultra_run_calc/features/gpx/gpx_parser.dart';
 import 'package:ultra_run_calc/features/gpx/gpx_track.dart';
 import 'package:ultra_run_calc/features/gpx/parsed_track.dart';
 import 'package:ultra_run_calc/features/gpx/track_metrics.dart';
@@ -176,5 +178,51 @@ void main() {
     expect(bounds, isNotNull);
     expect(bounds!.north, 12);
     expect(bounds.east, 22);
+  });
+
+  test('слой знаковых мест — не дистанция и показывает имена точек', () {
+    final file = parseWaypointsGpx(
+      File('test/fixtures/mfu-landmarks.gpx').readAsStringSync(),
+    );
+    final layer = buildWaypointMapTrack(
+      id: 'places',
+      label: file.name,
+      colorValue: 0xFF999999,
+      file: file,
+    );
+
+    expect(layer.isWaypointLayer, isTrue);
+    expect(layer.lengthM, 0);
+    expect(layer.isEmpty, isFalse);
+    expect(layer.vertices, hasLength(2));
+    expect(layer.markers, hasLength(13));
+    expect(
+      layer.markers.every((m) => m.kind == TrackMapMarkerKind.waypoint),
+      isTrue,
+    );
+    expect(layer.markers.map((m) => m.label), contains('озеро Утино'));
+    expect(layer.bounds!.north, greaterThan(56.67));
+  });
+
+  test('внешние wpt подписывают ПП и добавляются отдельными маркерами', () {
+    final track = _track(lats: const [0, 0, 0], lons: const [0, 0.0045, 0.009]);
+    final parsed = _parsed(track);
+    final external = [
+      const GpxWaypoint(name: 'ПП Ширдау', lat: 0, lon: 0.0045),
+      const GpxWaypoint(name: 'Дальняя точка', lat: 1, lon: 0),
+    ];
+
+    final markers = buildTrackMapMarkers(
+      parsed,
+      const ['0', '0.5', '1'],
+      const ['', '', ''],
+      extraWaypoints: external,
+    );
+
+    expect(markers[1].label, 'ПП Ширдау');
+    expect(
+      markers.where((m) => m.kind == TrackMapMarkerKind.waypoint).single.label,
+      'Дальняя точка',
+    );
   });
 }

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" creator="http://nakarte.me" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd" version="1.1">
+	<metadata>
+		<time>2026-11-18T19:03:20.796Z</time>
+	</metadata>
+	<wpt lat="54.009286" lon="58.206857">
+		<ele>679.0</ele>
+		<name> ПП Ширдау</name>
+	</wpt>
+	<wpt lat="54.064432" lon="58.208660">
+		<ele>692.1</ele>
+		<name>ПП Поле</name>
+	</wpt>
+	<wpt lat="54.132517" lon="58.250331">
+		<ele>904.1</ele>
+		<name>ПП Индеец</name>
+	</wpt>
+	<wpt lat="54.138246" lon="58.394719">
+		<ele>764.3</ele>
+		<name>ПП Журавли</name>
+	</wpt>
+	<wpt lat="54.074303" lon="58.474435">
+		<ele>519.8</ele>
+		<name>ГПП Шушпа, Заброска, Эвак</name>
+	</wpt>
+	<wpt lat="54.056300" lon="58.336118">
+		<ele>531.5</ele>
+		<name>ПП Отнурок</name>
+	</wpt>
+	<wpt lat="54.128140" lon="58.314210">
+		<ele>1185.7</ele>
+		<name>ПП Ялангас</name>
+	</wpt>
+	<wpt lat="54.055055" lon="58.255502">
+		<ele>608.2</ele>
+		<name>ГПП Нура. эвак. заброска</name>
+	</wpt>
+	<wpt lat="54.029542" lon="58.224710">
+		<ele>1029.5</ele>
+		<name>ПП Машак</name>
+	</wpt>
+	<wpt lat="54.019113" lon="58.284577">
+		<ele>931.8</ele>
+		<name>ПП Малина</name>
+	</wpt>
+	<wpt lat="54.020851" lon="58.292001">
+		<ele>1123.6</ele>
+		<name>КП Башня</name>
+	</wpt>
+	<wpt lat="54.008041" lon="58.306142">
+		<ele>958.3</ele>
+		<name>КП Двойка</name>
+	</wpt>
+	<wpt lat="54.003020" lon="58.315776">
+		<ele>860.4</ele>
+		<name>ПП Стена</name>
+	</wpt>
+	<wpt lat="54.045313" lon="58.326055">
+		<ele>527.9</ele>
+		<name>ГПП Парк. КВ. эвак.</name>
+	</wpt>
+	<wpt lat="54.116853" lon="58.219153">
+		<ele>951.7</ele>
+		<name>КП Сокол</name>
+	</wpt>
+	<wpt lat="54.052244" lon="58.275522">
+		<ele>731.4</ele>
+		<name>КП Шишка</name>
+	</wpt>
+	<wpt lat="54.028018" lon="58.230611">
+		<ele>1125.5</ele>
+		<name>КП Кирель. финиш. вода! медали!</name>
+	</wpt>
+	<wpt lat="54.012140" lon="58.132120">
+		<ele>695.2</ele>
+		<name>ПБ (при высокой воде)</name>
+	</wpt>
+	<wpt lat="54.127818" lon="58.318523">
+		<ele>1268.1</ele>
+		<name>КП Ялангас</name>
+	</wpt>
+</gpx>

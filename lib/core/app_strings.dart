@@ -207,6 +207,8 @@ class AppStrings {
   static const String paceSettingsRecalculatePlan = 'Рассчитать план';
   static const String paceSettingsMountain = 'Горный режим';
   static const String paceSettingsImportGpx = 'Загрузить трек GPX';
+  static const String paceSettingsLoadCheckpoints = 'Загрузить чекпойнты GPX';
+  static const String paceSettingsLoadPlaces = 'Знаковые места на карте';
   static const String paceSettingsTrackSlot = 'Основной / резервный трек';
   static const String paceSettingsMap = 'Карта трека';
   static const String paceSettingsSurface = 'Покрытие';
@@ -522,6 +524,29 @@ class AppStrings {
   static const String paceTrackCompareDelta = 'Δ, км';
   static const String paceTrackCompareApply = 'Применить';
   static const String paceTrackCompareNoMatch = 'нет совпадения';
+  static const String paceCheckpointFileTitle = 'Загрузить чекпойнты';
+  static const String paceCheckpointFileHint =
+      'Выберите отдельный GPX с точками ПП/КП. Километраж считается по '
+      'загруженному треку; финиш не меняется.';
+  static const String paceCheckpointNoTrack =
+      'Сначала загрузите трек дистанции';
+  static const String paceCheckpointNoPoints =
+      'В файле нет точек с координатами';
+  static const String paceCheckpointApplied = 'Чекпойнты загружены';
+  static const String paceCheckpointReplaceTitle = 'Заменить чекпойнты?';
+  static const String paceCheckpointReplaceBody =
+      'Для дистанции уже загружен файл чекпойнтов. Заменить его?';
+  static const String paceCheckpointChoose = 'Точка для колонки';
+  static const String pacePlacesTitle = 'Знаковые места на карте';
+  static const String pacePlacesHint =
+      'Выберите один или несколько GPX с точками. Они появятся слоями на '
+      'карте трека, но не станут дистанцией.';
+  static const String pacePlacesApplied = 'Слои точек добавлены';
+  static const String pacePlacesEmpty = 'Слои точек не загружены';
+  static const String pacePlacesListTitle = 'Загруженные слои';
+  static const String pacePlacesRemove = 'Убрать слой';
+  static const String pacePlacesAddMore = 'Добавить файлы';
+  static const String pacePlacesLayerLabel = 'Знаковые места';
   static const String paceTrackStartPromptTitle = 'Старт трека';
   static const String paceTrackStartPromptBody =
       'Трек начинается далеко от точки Start. Что считать стартом?';

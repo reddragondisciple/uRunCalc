@@ -125,6 +125,52 @@ void main() {
       expect(restored.kind, PlanAnchorKind.flat);
       expect(restored.flatPaceSec, 360);
     });
+
+    test('отдельные файлы точек переживают сохранение таблицы', () {
+      const mountain = MountainData(
+        checkpoints: WaypointFileMeta(
+          relativePath: 'checkpoints.gpx',
+          originalName: 'ПП_КП.gpx',
+          importedAtMs: 100,
+          waypoints: 19,
+          label: 'ПП и КП',
+        ),
+        placeLayers: [
+          WaypointFileMeta(
+            relativePath: 'place-1.gpx',
+            originalName: 'Знаковые места.gpx',
+            importedAtMs: 200,
+            waypoints: 13,
+            label: 'Знаковые места',
+          ),
+        ],
+      );
+      final restored = PaceTableData.tryFromJson(
+        base(mountain: mountain).toJson(),
+      )!.mountain;
+
+      expect(restored.checkpoints!.relativePath, 'checkpoints.gpx');
+      expect(restored.checkpoints!.waypoints, 19);
+      expect(restored.checkpoints!.displayName, 'ПП и КП');
+      expect(restored.placeLayers, hasLength(1));
+      expect(restored.placeLayers.single.displayName, 'Знаковые места');
+      expect(restored.placeLayers.single.waypoints, 13);
+    });
+
+    test('битые метаданные точек не роняют загрузку', () {
+      final json = base().toJson()
+        ..['mountain'] = {
+          'checkpoints': 42,
+          'placeLayers': [
+            'x',
+            {'relativePath': 'p.gpx'},
+          ],
+        };
+      final mountain = PaceTableData.tryFromJson(json)!.mountain;
+      expect(mountain.checkpoints, isNull);
+      expect(mountain.placeLayers, hasLength(1));
+      expect(mountain.placeLayers.single.relativePath, 'p.gpx');
+    });
   });
 
   group('trackDistanceKey', () {

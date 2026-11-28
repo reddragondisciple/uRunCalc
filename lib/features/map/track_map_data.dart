@@ -91,6 +91,7 @@ class TrackMapTrack {
     List<SurfaceRun>? coverage,
     double? lengthM,
     this.isPrimary = false,
+    this.isWaypointLayer = false,
   }) : assert(
          segments != null || vertices != null,
          'Нужны segments или vertices',
@@ -129,6 +130,10 @@ class TrackMapTrack {
   /// Основной трек: рисуется толще, подписи всегда видны.
   final bool isPrimary;
 
+  /// Слой точек (знаковые места): не дистанция, маркеры показываем даже на
+  /// второстепенных слоях, длина не участвует в цветовой шкале.
+  final bool isWaypointLayer;
+
   List<List<TrackMapVertex>> get vertices => _vertices;
 
   late final List<List<LatLng>> segments = List<List<LatLng>>.unmodifiable([
@@ -139,7 +144,11 @@ class TrackMapTrack {
   bool get isEmpty =>
       _vertices.every((segment) => segment.length < 2) && markers.isEmpty;
 
-  TrackMapTrack copyWith({int? colorValue, bool? isPrimary}) {
+  TrackMapTrack copyWith({
+    int? colorValue,
+    bool? isPrimary,
+    bool? isWaypointLayer,
+  }) {
     return TrackMapTrack(
       id: id,
       label: label,
@@ -149,6 +158,7 @@ class TrackMapTrack {
       coverage: coverage,
       lengthM: lengthM,
       isPrimary: isPrimary ?? this.isPrimary,
+      isWaypointLayer: isWaypointLayer ?? this.isWaypointLayer,
     );
   }
 
@@ -301,6 +311,7 @@ TrackMapTrack buildTrackMapTrack({
   List<SurfaceRun> coverage = const <SurfaceRun>[],
   bool isPrimary = false,
   int maxPoints = 8000,
+  List<GpxWaypoint> extraWaypoints = const <GpxWaypoint>[],
 }) {
   return TrackMapTrack(
     id: id,
@@ -314,10 +325,48 @@ TrackMapTrack buildTrackMapTrack({
       limitTimes: limitTimes,
       planTimes: planTimes,
       stopsSec: stopsSec,
+      extraWaypoints: extraWaypoints,
     ),
     coverage: coverage,
     lengthM: parsed.metrics.totalDistance2d,
     isPrimary: isPrimary,
+  );
+}
+
+/// Слой точек на карте: знаковые места из отдельного GPX.
+///
+/// Такой слой не является дистанцией: длина нулевая, километраж точек не
+/// считается. Короткие линии из файла (если они есть) рисуем как есть.
+TrackMapTrack buildWaypointMapTrack({
+  required String id,
+  required String label,
+  required int colorValue,
+  required GpxWaypointFile file,
+}) {
+  return TrackMapTrack(
+    id: id,
+    label: label,
+    colorValue: colorValue,
+    vertices: [
+      for (final segment in file.segments)
+        [
+          for (final point in segment)
+            TrackMapVertex(point: LatLng(point.lat, point.lon)),
+        ],
+    ],
+    markers: [
+      for (final waypoint in file.waypoints)
+        if (waypoint.lat.isFinite &&
+            waypoint.lon.isFinite &&
+            waypoint.name.trim().isNotEmpty)
+          TrackMapMarker(
+            point: LatLng(waypoint.lat, waypoint.lon),
+            label: waypoint.name.trim(),
+            kind: TrackMapMarkerKind.waypoint,
+          ),
+    ],
+    lengthM: 0,
+    isWaypointLayer: true,
   );
 }
 
@@ -406,10 +455,11 @@ List<TrackMapMarker> buildTrackMapMarkers(
   List<String> limitTimes = const <String>[],
   List<String> planTimes = const <String>[],
   List<int> stopsSec = const <int>[],
+  List<GpxWaypoint> extraWaypoints = const <GpxWaypoint>[],
 }) {
   final track = parsed.track;
   final waypoints = [
-    for (final waypoint in track.waypoints)
+    for (final waypoint in [...track.waypoints, ...extraWaypoints])
       if (waypoint.lat.isFinite && waypoint.lon.isFinite)
         (
           point: LatLng(waypoint.lat, waypoint.lon),

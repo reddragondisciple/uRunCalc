@@ -717,6 +717,11 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       final colored = _applyLengthColors(tracks);
       setState(() {
         _secondary = colored;
+        // Слои знаковых мест включаем сразу: иначе их маркеры не видны.
+        _selectedTrackIds.addAll([
+          for (final track in colored)
+            if (track.isWaypointLayer) track.id,
+        ]);
         _loadingTracks = false;
       });
     } catch (error) {
@@ -731,19 +736,27 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   List<TrackMapTrack> _applyLengthColors(List<TrackMapTrack> others) {
     final primary = _primaryTrack;
     if (primary == null) return others;
+    // Слои точек не дистанции: их нулевая длина не должна сдвигать шкалу.
+    final ranked = [
+      for (final track in others)
+        if (!track.isWaypointLayer) track,
+    ];
     final lengths = <double>[
       primary.lengthM,
-      for (final track in others) track.lengthM,
+      for (final track in ranked) track.lengthM,
     ];
     final colors = trackColorsByLength(lengths);
     _primaryColorValue = colors.isEmpty ? null : colors.first;
     return [
-      for (var index = 0; index < others.length; index++)
-        others[index].copyWith(
-          colorValue: colors.length > index + 1
-              ? colors[index + 1]
-              : others[index].colorValue,
-        ),
+      for (final track in others)
+        if (track.isWaypointLayer)
+          track.copyWith(colorValue: Colors.grey.shade400.toARGB32())
+        else
+          track.copyWith(
+            colorValue: colors.length > ranked.indexOf(track) + 1
+                ? colors[ranked.indexOf(track) + 1]
+                : track.colorValue,
+          ),
     ];
   }
 
@@ -1185,29 +1198,53 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
                           ],
                         ),
                       )
-                    else if (_secondary.isEmpty)
+                    else if (_secondary.every((track) => track.isWaypointLayer))
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 8),
                         child: Text(AppStrings.trackMapLayersNoTracks),
                       )
                     else
                       for (final track in _secondary)
+                        if (!track.isWaypointLayer)
+                          CheckboxListTile(
+                            key: ValueKey('track-map-track-${track.id}'),
+                            value: _selectedTrackIds.contains(track.id),
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            secondary: _TrackColorDot(
+                              color: Color(track.colorValue),
+                            ),
+                            title: Text(track.label),
+                            onChanged: (value) {
+                              refresh(() {
+                                if (value ?? false) {
+                                  _selectedTrackIds.add(track.id);
+                                } else {
+                                  _selectedTrackIds.remove(track.id);
+                                }
+                              });
+                              if (value ?? false) _fitVisibleTracks();
+                            },
+                          ),
+                    if (_secondary.any((track) => track.isWaypointLayer))
+                      const _SectionLabel(AppStrings.pacePlacesLayerLabel),
+                    for (final layer in _secondary)
+                      if (layer.isWaypointLayer)
                         CheckboxListTile(
-                          key: ValueKey('track-map-track-${track.id}'),
-                          value: _selectedTrackIds.contains(track.id),
+                          key: ValueKey('track-map-place-${layer.id}'),
+                          value: _selectedTrackIds.contains(layer.id),
                           dense: true,
                           contentPadding: EdgeInsets.zero,
                           controlAffinity: ListTileControlAffinity.leading,
-                          secondary: _TrackColorDot(
-                            color: Color(track.colorValue),
-                          ),
-                          title: Text(track.label),
+                          secondary: const Icon(Icons.place_outlined),
+                          title: Text(layer.label),
                           onChanged: (value) {
                             refresh(() {
                               if (value ?? false) {
-                                _selectedTrackIds.add(track.id);
+                                _selectedTrackIds.add(layer.id);
                               } else {
-                                _selectedTrackIds.remove(track.id);
+                                _selectedTrackIds.remove(layer.id);
                               }
                             });
                             if (value ?? false) _fitVisibleTracks();
@@ -1478,7 +1515,13 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     for (final track in _secondary) {
       if (!_selectedTrackIds.contains(track.id)) continue;
       for (final marker in track.markers) {
-        if (marker.kind == TrackMapMarkerKind.waypoint) continue;
+        if (marker.kind == TrackMapMarkerKind.waypoint) {
+          // Author waypoints of regular tracks stay hidden on secondary
+          // lines; separate place layers exist to show their names.
+          if (!track.isWaypointLayer) continue;
+          markers.add(_waypointLayerMarker(track, marker));
+          continue;
+        }
         if (hiddenSecondary.contains(_secondaryMarkerKey(track, marker))) {
           continue;
         }
@@ -2138,6 +2181,38 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         _expandedMarkerKeys.add(key);
       }
     });
+  }
+
+  /// Маркер знакового места на отдельном слое: иконка и название точки.
+  Marker _waypointLayerMarker(TrackMapTrack track, TrackMapMarker marker) {
+    final color = Color(track.colorValue);
+    return Marker(
+      point: marker.point,
+      width: 170,
+      height: 30,
+      child: Row(
+        key: ValueKey('track-map-waypoint-${track.id}-${marker.label}'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.place, size: 15, color: color),
+          const SizedBox(width: 2),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.65),
+              borderRadius: const BorderRadius.all(Radius.circular(4)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              child: Text(
+                marker.label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: color),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Marker _secondaryMarker(TrackMapTrack track, TrackMapMarker marker) {

@@ -130,10 +130,13 @@ extension _PaceMountainPart on _PaceViewState {
 
     var choices = <ColumnChoice>[];
     if (mode == GpxImportMode.checkpoints) {
+      // Один и тот же список для подсказок и выпадающего выбора: проходки
+      // должны быть теми же объектами, иначе выбор не совпадёт с подсказкой.
+      final candidates = candidatesFromStart(track);
       final suggestions = suggestColumns(
         columnLabels: labels,
         columnDistancesM: [for (final km in currentKm) km * 1000],
-        candidates: candidatesFromStart(track),
+        candidates: candidates,
         trackLengthM: track.lengthKm * 1000,
       );
       final picks = await showCheckpointCompareDialog(
@@ -141,6 +144,7 @@ extension _PaceMountainPart on _PaceViewState {
         labels: [for (final l in labels) _labelText(l)],
         currentKm: currentKm,
         suggestions: suggestions,
+        allCandidates: candidates,
       );
       if (picks == null || !mounted) return;
       choices = picks;
@@ -218,6 +222,317 @@ extension _PaceMountainPart on _PaceViewState {
     }, persist: false);
     _refreshEnvironmentIfEnabled();
     _showMessage(AppStrings.paceTrackImportApplied);
+  }
+
+  /// Загружает файл точек из каталога дистанции, кэшируя разбор в памяти.
+  Future<GpxWaypointFile?> _loadWaypointFile(
+    String distanceKey,
+    WaypointFileMeta meta,
+  ) async {
+    final cacheKey = '$distanceKey/${meta.relativePath}';
+    final cached = _waypointFileCache[cacheKey];
+    if (cached != null) return cached;
+    final files = _trackFiles;
+    if (files == null) return null;
+    final content = await files.read(
+      distanceKey: distanceKey,
+      fileName: meta.relativePath,
+    );
+    if (content == null) return null;
+    try {
+      final parsed = parseWaypointsGpx(content);
+      _waypointFileCache[cacheKey] = parsed;
+      return parsed;
+    } on GpxFormatException catch (error) {
+      debugPrint('uRunCalc: не удалось разобрать файл точек: $error');
+      return null;
+    }
+  }
+
+  /// Отдельный файл чекпойнтов: считаем километраж по уже загруженному треку
+  /// и применяем только отмеченные колонки. Финиш не переписываем.
+  Future<void> _loadCheckpointsFlow() async {
+    _hideKeyboard();
+    final files = _trackFiles;
+    if (files == null) {
+      _showMessage(AppStrings.paceTrackReadError);
+      return;
+    }
+    if (_loadedTrack == null || _loadedTrack!.track.length == 0) {
+      await _ensureTrackLoaded();
+    }
+    final track = _loadedTrack;
+    if (track == null || track.track.length == 0) {
+      _showMessage(AppStrings.paceCheckpointNoTrack);
+      return;
+    }
+    if (!mounted) return;
+
+    if (_locked) {
+      final unlock = await confirmUnlockForImport(context);
+      if (!unlock || !mounted) return;
+      _applyLocks(all: false);
+    }
+    if (_checkpoints != null) {
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text(AppStrings.paceCheckpointReplaceTitle),
+          content: const Text(AppStrings.paceCheckpointReplaceBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text(AppStrings.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text(AppStrings.paceTrackImportReplace),
+            ),
+          ],
+        ),
+      );
+      if (replace != true || !mounted) return;
+    }
+
+    final PickedTrackFile? picked;
+    try {
+      picked = await TrackFilePicker.pick();
+    } on TrackFilePickException catch (error) {
+      if (!mounted) return;
+      _showMessage(error.message);
+      return;
+    }
+    if (picked == null || !mounted) return;
+
+    final GpxWaypointFile file;
+    try {
+      file = parseWaypointsGpx(picked.content);
+    } on GpxFormatException catch (error) {
+      _showMessage('${AppStrings.paceTrackParseErrorPrefix}${error.message}');
+      return;
+    }
+    if (file.waypoints.isEmpty) {
+      _showMessage(AppStrings.paceCheckpointNoPoints);
+      return;
+    }
+
+    final candidates = buildCandidatesFromWaypoints(
+      track.track,
+      track.metrics,
+      file.waypoints,
+      startOffsetM: track.startOffsetM,
+    );
+    final labels = _checkpointLabels(_tableDistances.length);
+    final currentKm = [
+      for (final value in _tableDistances) parseDecimal(value) ?? 0,
+    ];
+    final suggestions = suggestColumns(
+      columnLabels: labels,
+      columnDistancesM: [for (final km in currentKm) km * 1000],
+      candidates: candidates,
+      trackLengthM: track.lengthKm * 1000,
+    );
+    final picks = await showCheckpointCompareDialog(
+      context,
+      labels: [for (final label in labels) _labelText(label)],
+      currentKm: currentKm,
+      suggestions: suggestions,
+      allCandidates: candidates,
+    );
+    if (picks == null || !mounted) return;
+
+    final result = applyGpxImport(
+      mode: GpxImportMode.checkpoints,
+      distances: List<String>.of(_tableDistances),
+      notes: List<String>.of(_notes),
+      finishKm: track.lengthKm,
+      choices: picks,
+      updateFinish: false,
+    );
+    if (!result.ok) {
+      _showMessage(importErrorText(result.error!));
+      return;
+    }
+
+    const fileName = 'checkpoints.gpx';
+    final key = trackDistanceKey(
+      _controller.selectedEvent,
+      _controller.selectedDistance,
+    );
+    try {
+      await files.write(
+        distanceKey: key,
+        fileName: fileName,
+        content: picked.content,
+      );
+    } catch (error) {
+      debugPrint('uRunCalc: не удалось сохранить чекпойнты: $error');
+      _showMessage(AppStrings.paceTrackReadError);
+      return;
+    }
+    if (!mounted) return;
+
+    final meta = WaypointFileMeta(
+      relativePath: fileName,
+      originalName: picked.name,
+      importedAtMs: DateTime.now().millisecondsSinceEpoch,
+      waypoints: file.waypoints.length,
+      label: file.name,
+    );
+    _waypointFileCache['$key/$fileName'] = file;
+    _update(() {
+      for (final index in result.changedColumns) {
+        _tableDistances[index] = result.distances[index];
+      }
+      for (var i = 0; i < _notes.length && i < result.notes.length; i++) {
+        _notes[i] = result.notes[i];
+      }
+      _checkpoints = meta;
+      _recomputeMountainPlan();
+    });
+    _showMessage(AppStrings.paceCheckpointApplied);
+  }
+
+  /// GPX со знаковыми местами: файлы сохраняются как слои карты дистанции
+  /// и не влияют на таблицу или каталог дистанций.
+  Future<void> _loadPlaceLayersFlow() async {
+    _hideKeyboard();
+    final files = _trackFiles;
+    if (files == null) {
+      _showMessage(AppStrings.paceTrackReadError);
+      return;
+    }
+    List<PickedTrackFile> picked;
+    try {
+      picked = await TrackFilePicker.pickMany();
+    } on TrackFilePickException catch (error) {
+      if (!mounted) return;
+      _showMessage(error.message);
+      return;
+    }
+    if (picked.isEmpty || !mounted) return;
+
+    final key = trackDistanceKey(
+      _controller.selectedEvent,
+      _controller.selectedDistance,
+    );
+    final added = <WaypointFileMeta>[];
+    final now = DateTime.now().microsecondsSinceEpoch;
+    for (var i = 0; i < picked.length; i++) {
+      final GpxWaypointFile file;
+      try {
+        file = parseWaypointsGpx(picked[i].content);
+      } on GpxFormatException catch (error) {
+        debugPrint('uRunCalc: файл точек пропущен: $error');
+        continue;
+      }
+      final fileName = 'place-$now-$i.gpx';
+      try {
+        await files.write(
+          distanceKey: key,
+          fileName: fileName,
+          content: picked[i].content,
+        );
+      } catch (error) {
+        debugPrint('uRunCalc: не удалось сохранить слой точек: $error');
+        continue;
+      }
+      final meta = WaypointFileMeta(
+        relativePath: fileName,
+        originalName: picked[i].name,
+        importedAtMs: DateTime.now().millisecondsSinceEpoch,
+        waypoints: file.waypoints.length,
+        label: file.name.isNotEmpty ? file.name : picked[i].name,
+      );
+      _waypointFileCache['$key/$fileName'] = file;
+      added.add(meta);
+    }
+    if (added.isEmpty) {
+      _showMessage(AppStrings.paceCheckpointNoPoints);
+      return;
+    }
+    if (!mounted) return;
+    _update(() => _placeLayers = [..._placeLayers, ...added]);
+    _showMessage(AppStrings.pacePlacesApplied);
+    await _showPlaceLayersDialog();
+  }
+
+  /// Список загруженных слоёв: удаление и добавление новых файлов.
+  Future<void> _showPlaceLayersDialog() async {
+    final files = _trackFiles;
+    final key = trackDistanceKey(
+      _controller.selectedEvent,
+      _controller.selectedDistance,
+    );
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setState) {
+            return AlertDialog(
+              title: const Text(AppStrings.pacePlacesListTitle),
+              content: SizedBox(
+                width: double.maxFinite,
+                child: _placeLayers.isEmpty
+                    ? const Text(AppStrings.pacePlacesEmpty)
+                    : ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: _placeLayers.length,
+                        itemBuilder: (context, index) {
+                          final meta = _placeLayers[index];
+                          return ListTile(
+                            key: ValueKey('place-layer-${meta.relativePath}'),
+                            title: Text(meta.displayName),
+                            subtitle: Text('${meta.waypoints}'),
+                            trailing: IconButton(
+                              key: ValueKey(
+                                'place-layer-remove-${meta.relativePath}',
+                              ),
+                              icon: const Icon(Icons.delete_outline),
+                              tooltip: AppStrings.pacePlacesRemove,
+                              onPressed: () async {
+                                if (files is DirectoryTrackFileStore) {
+                                  await files.deleteFile(
+                                    distanceKey: key,
+                                    fileName: meta.relativePath,
+                                  );
+                                }
+                                _waypointFileCache.remove(
+                                  '$key/${meta.relativePath}',
+                                );
+                                _update(() {
+                                  _placeLayers = [
+                                    for (final item in _placeLayers)
+                                      if (item.relativePath !=
+                                          meta.relativePath)
+                                        item,
+                                  ];
+                                });
+                                if (context.mounted) setState(() {});
+                              },
+                            ),
+                          );
+                        },
+                      ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialogContext);
+                    unawaited(_loadPlaceLayersFlow());
+                  },
+                  child: const Text(AppStrings.pacePlacesAddMore),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text(AppStrings.close),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
   }
 
   TrackSlots _withActive(TrackSlots current, String active) {
@@ -576,6 +891,27 @@ extension _PaceMountainPart on _PaceViewState {
     final event = _controller.eventNamed(_controller.selectedEvent);
     final tracks = <TrackMapTrack>[];
 
+    MountainData mountainFor(String distanceName) {
+      if (distanceName == _controller.selectedDistance) {
+        return MountainData(
+          enabled: _mountainEnabled,
+          tracks: _tracks,
+          checkpoints: _checkpoints,
+          placeLayers: _placeLayers,
+        );
+      }
+      return _controller.tableFor(event.name, distanceName)?.mountain ??
+          MountainData.empty;
+    }
+
+    GpxWaypointFile? currentCheckpoints;
+    if (_checkpoints != null) {
+      currentCheckpoints = await _loadWaypointFile(
+        trackDistanceKey(event.name, _controller.selectedDistance),
+        _checkpoints!,
+      );
+    }
+
     for (final distance in event.distances) {
       final isCurrent = distance.name == _controller.selectedDistance;
       final table = isCurrent
@@ -634,6 +970,26 @@ extension _PaceMountainPart on _PaceViewState {
                 ? _stopsSec
                 : (table?.mountain.stopsSec ?? const <int>[]),
             isPrimary: false,
+            extraWaypoints: isCurrent
+                ? (currentCheckpoints?.waypoints ?? const <GpxWaypoint>[])
+                : const <GpxWaypoint>[],
+          ),
+        );
+      }
+    }
+
+    // Знаковые места — отдельные слои карты, не дистанции и не слоты трека.
+    for (final distance in event.distances) {
+      final key = trackDistanceKey(event.name, distance.name);
+      for (final meta in mountainFor(distance.name).placeLayers) {
+        final file = await _loadWaypointFile(key, meta);
+        if (file == null) continue;
+        tracks.add(
+          buildWaypointMapTrack(
+            id: '${event.name}/${distance.name}/place/${meta.relativePath}',
+            label: meta.displayName,
+            colorValue: Colors.grey.shade400.toARGB32(),
+            file: file,
           ),
         );
       }
@@ -778,6 +1134,17 @@ extension _PaceMountainPart on _PaceViewState {
       return;
     }
 
+    GpxWaypointFile? checkpointFile;
+    if (_checkpoints != null) {
+      checkpointFile = await _loadWaypointFile(
+        trackDistanceKey(
+          _controller.selectedEvent,
+          _controller.selectedDistance,
+        ),
+        _checkpoints!,
+      );
+    }
+
     final data = TrackMapData(
       title: _controller.selectedDistance,
       tracks: [
@@ -795,6 +1162,7 @@ extension _PaceMountainPart on _PaceViewState {
           stopsSec: _stopsSec,
           coverage: _coverageRunsWithMarks(),
           isPrimary: true,
+          extraWaypoints: checkpointFile?.waypoints ?? const <GpxWaypoint>[],
         ),
       ],
     );
@@ -832,6 +1200,44 @@ extension _PaceMountainPart on _PaceViewState {
     );
   }
 
+  /// Точки трека, которые не совпали ни с одной колонкой ПП. На профиле они
+  /// рисуются более тусклой линией без подписи до выбора сегмента.
+  List<ElevationMarker> _auxiliaryElevationMarkers(List<double?> kms) {
+    final parsed = _loadedTrack;
+    final key = '${_loadedTrackKey ?? ''}|${kms.join(',')}';
+    if (key == _auxiliaryMarkersKey) return _auxiliaryMarkers;
+
+    final result = <ElevationMarker>[];
+    if (parsed != null && parsed.track.waypoints.isNotEmpty) {
+      final columns = [
+        for (final km in kms)
+          if (km != null) km * 1000,
+      ];
+      final candidates = buildCandidatesFromWaypoints(
+        parsed.track,
+        parsed.metrics,
+        parsed.track.waypoints,
+        startOffsetM: parsed.startOffsetM,
+      );
+      for (final candidate in unmatchedWaypoints(candidates, columns)) {
+        final name = candidate.rawName.trim();
+        for (final pass in candidate.passes) {
+          final km = pass.distanceM / 1000;
+          result.add(
+            ElevationMarker(
+              km: km,
+              label: auxiliaryMarkerLabel(km, name),
+              isCheckpoint: false,
+            ),
+          );
+        }
+      }
+    }
+    _auxiliaryMarkersKey = key;
+    _auxiliaryMarkers = result;
+    return result;
+  }
+
   /// Данные для профиля трассы по текущему треку и дистанциям.
   ElevationChartData _elevationChartData({bool includeStartLabel = true}) {
     final elevation = _elevationSegments;
@@ -841,6 +1247,7 @@ extension _PaceMountainPart on _PaceViewState {
       markers: [
         for (var i = 0; i < kms.length; i++)
           ?_elevationMarker(i, kms[i], includeStartLabel: includeStartLabel),
+        ..._auxiliaryElevationMarkers(kms),
       ],
       totalAscentM: elevation?.totalAscentM ?? 0,
       totalDescentM: elevation?.totalDescentM ?? 0,

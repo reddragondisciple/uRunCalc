@@ -9,6 +9,14 @@ class GpxWaypoint {
   final double lon;
 }
 
+/// Координата точки в GPX-файле точек (без высоты и времени).
+class GpxGeoPoint {
+  const GpxGeoPoint(this.lat, this.lon);
+
+  final double lat;
+  final double lon;
+}
+
 /// Разобранный трек: точки в порядке файла, склеенные `trkseg`.
 ///
 /// Высоты храним как `NaN`, если в точке нет `ele`.

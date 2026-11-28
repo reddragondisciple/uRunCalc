@@ -40,6 +40,8 @@ PaceSettingsActions _actions({
   VoidCallback? onMap,
   VoidCallback? onRecalculatePlan,
   VoidCallback? onNutrition,
+  VoidCallback? onLoadCheckpoints,
+  VoidCallback? onLoadPlaces,
 }) {
   return PaceSettingsActions(
     onColumns: () async {},
@@ -70,6 +72,16 @@ PaceSettingsActions _actions({
     onNutrition: () async {
       onNutrition?.call();
     },
+    onLoadCheckpoints: onLoadCheckpoints == null
+        ? null
+        : () async {
+            onLoadCheckpoints.call();
+          },
+    onLoadPlaces: onLoadPlaces == null
+        ? null
+        : () async {
+            onLoadPlaces.call();
+          },
   );
 }
 
@@ -224,5 +236,45 @@ void main() {
       find.byKey(const ValueKey('pace-settings-export-tcx')),
       findsNothing,
     );
+  });
+
+  testWidgets('checkpoint and place GPX items call their actions', (
+    tester,
+  ) async {
+    var checkpoints = false;
+    var places = false;
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(
+        onLoadCheckpoints: () => checkpoints = true,
+        onLoadPlaces: () => places = true,
+      ),
+    );
+
+    expect(find.text(AppStrings.paceSettingsLoadCheckpoints), findsOneWidget);
+    expect(find.text(AppStrings.paceSettingsLoadPlaces), findsOneWidget);
+
+    final checkpointItem = find.byKey(
+      const ValueKey('pace-settings-load-checkpoints'),
+    );
+    await tester.ensureVisible(checkpointItem);
+    await tester.tap(checkpointItem);
+    await tester.pumpAndSettle();
+    expect(checkpoints, isTrue);
+
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(
+        onLoadCheckpoints: () => checkpoints = true,
+        onLoadPlaces: () => places = true,
+      ),
+    );
+    final placeItem = find.byKey(const ValueKey('pace-settings-load-places'));
+    await tester.ensureVisible(placeItem);
+    await tester.tap(placeItem);
+    await tester.pumpAndSettle();
+    expect(places, isTrue);
   });
 }

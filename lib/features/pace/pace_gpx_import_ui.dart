@@ -178,58 +178,141 @@ Future<List<ColumnChoice>?> showCheckpointCompareDialog(
   required List<String> labels,
   required List<double> currentKm,
   required List<ColumnSuggestion> suggestions,
+  List<CheckpointCandidate> allCandidates = const [],
 }) {
   final checked = [for (final s in suggestions) s.checked];
+  // Все точки внешнего файла: пользователь выбирает, какую именно проходку
+  // применить к колонке. Для обычного импорта список пуст — UI не меняется.
+  final options = <_CandidateOption>[
+    for (final cand in allCandidates)
+      for (final pass in cand.passes)
+        _CandidateOption(candidate: cand, pass: pass),
+  ]..sort((a, b) => a.pass.distanceM.compareTo(b.pass.distanceM));
+  final selected = List<int>.generate(suggestions.length, (column) {
+    final pass = suggestions[column].pass;
+    if (pass == null) return -1;
+    return options.indexWhere((option) => identical(option.pass, pass));
+  });
+
+  ColumnSuggestion? chosenSuggestion(int column) {
+    if (selected[column] < 0 || selected[column] >= options.length) {
+      return null;
+    }
+    final option = options[selected[column]];
+    return ColumnSuggestion(
+      column: column,
+      candidate: option.candidate,
+      pass: option.pass,
+      checked: true,
+    );
+  }
+
   return showDialog<List<ColumnChoice>>(
     context: context,
     builder: (dialogContext) {
       return StatefulBuilder(
         builder: (context, setState) {
-          return AlertDialog(
-            title: const Text(AppStrings.paceTrackCompareTitle),
-            content: SizedBox(
-              width: double.maxFinite,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (var i = 0; i < suggestions.length; i++)
-                      _CompareRow(
-                        label: labels[i],
-                        currentKm: currentKm[i],
-                        suggestion: suggestions[i],
-                        checked: checked[i],
-                        onChanged: suggestions[i].pass == null
-                            ? null
-                            : (value) => setState(() => checked[i] = value),
+          return Dialog.fullscreen(
+            child: SafeArea(
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        AppStrings.paceTrackCompareTitle,
+                        style: Theme.of(context).textTheme.titleLarge,
                       ),
-                  ],
-                ),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < suggestions.length; i++)
+                            _CompareRow(
+                              label: labels[i],
+                              currentKm: currentKm[i],
+                              suggestion: suggestions[i],
+                              checked: checked[i],
+                              options: options.isEmpty ? null : options,
+                              selected: selected[i],
+                              onChanged: options.isEmpty
+                                  ? (suggestions[i].pass == null
+                                        ? null
+                                        : (value) => setState(
+                                            () => checked[i] = value,
+                                          ))
+                                  : (value) => setState(() {
+                                      checked[i] = value;
+                                      if (value && selected[i] < 0) {
+                                        selected[i] = 0;
+                                      }
+                                    }),
+                              onSelected: options.isEmpty
+                                  ? null
+                                  : (value) => setState(() {
+                                      selected[i] = value;
+                                      if (value >= 0) checked[i] = true;
+                                    }),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialogContext),
+                          child: const Text(AppStrings.cancel),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () {
+                            Navigator.pop(dialogContext, [
+                              for (var i = 0; i < suggestions.length; i++)
+                                ColumnChoice(
+                                  column: i,
+                                  pass: options.isEmpty
+                                      ? (checked[i] ? suggestions[i] : null)
+                                      : (checked[i]
+                                            ? chosenSuggestion(i)
+                                            : null),
+                                ),
+                            ]);
+                          },
+                          child: const Text(AppStrings.paceTrackCompareApply),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text(AppStrings.cancel),
-              ),
-              FilledButton(
-                onPressed: () {
-                  Navigator.pop(dialogContext, [
-                    for (var i = 0; i < suggestions.length; i++)
-                      ColumnChoice(
-                        column: i,
-                        pass: checked[i] ? suggestions[i] : null,
-                      ),
-                  ]);
-                },
-                child: const Text(AppStrings.paceTrackCompareApply),
-              ),
-            ],
           );
         },
       );
     },
   );
+}
+
+/// Один выбор точки во внешнем GPX: имя + проходка по треку.
+class _CandidateOption {
+  const _CandidateOption({required this.candidate, required this.pass});
+
+  final CheckpointCandidate candidate;
+  final TrackPass pass;
+
+  String get label =>
+      '${formatKm(pass.distanceM / 1000)} км · '
+      '${candidate.rawName.trim().isEmpty ? AppStrings.trackMapWaypoint : candidate.rawName.trim()}';
 }
 
 class _CompareRow extends StatelessWidget {
@@ -239,6 +322,9 @@ class _CompareRow extends StatelessWidget {
     required this.suggestion,
     required this.checked,
     required this.onChanged,
+    this.options,
+    this.selected = -1,
+    this.onSelected,
   });
 
   final String label;
@@ -246,6 +332,9 @@ class _CompareRow extends StatelessWidget {
   final ColumnSuggestion suggestion;
   final bool checked;
   final ValueChanged<bool>? onChanged;
+  final List<_CandidateOption>? options;
+  final int selected;
+  final ValueChanged<int>? onSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -257,13 +346,52 @@ class _CompareRow extends StatelessWidget {
         : '${suggestion.candidate?.rawName ?? ''}: '
               '${trackKm.toStringAsFixed(2)} км'
               '  Δ ${delta! >= 0 ? '+' : ''}${delta.toStringAsFixed(2)}';
-    return CheckboxListTile(
-      key: ValueKey('gpx-compare-$label'),
-      dense: true,
-      value: checked && pass != null,
-      onChanged: onChanged == null ? null : (v) => onChanged!(v ?? false),
-      title: Text('$label  ${currentKm.toStringAsFixed(2)} км'),
-      subtitle: Text(subtitle),
+    final choice = options == null
+        ? null
+        : DropdownButton<int>(
+            key: ValueKey('gpx-compare-choice-$label'),
+            isExpanded: true,
+            value: selected >= 0 && selected < options!.length
+                ? selected
+                : null,
+            hint: const Text(AppStrings.paceTrackCompareNoMatch),
+            items: [
+              const DropdownMenuItem<int>(
+                value: -1,
+                child: Text(AppStrings.paceTrackCompareNoMatch),
+              ),
+              for (var i = 0; i < options!.length; i++)
+                DropdownMenuItem<int>(
+                  value: i,
+                  child: Text(
+                    options![i].label,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: onSelected == null
+                ? null
+                : (value) => onSelected!(value ?? -1),
+          );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CheckboxListTile(
+          key: ValueKey('gpx-compare-$label'),
+          dense: true,
+          value: options == null
+              ? checked && pass != null
+              : checked && selected >= 0,
+          onChanged: onChanged == null ? null : (v) => onChanged!(v ?? false),
+          title: Text('$label  ${currentKm.toStringAsFixed(2)} км'),
+          subtitle: options == null ? Text(subtitle) : null,
+        ),
+        if (choice != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: choice,
+          ),
+      ],
     );
   }
 }

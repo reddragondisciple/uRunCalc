@@ -9,12 +9,28 @@ import '../map/manual_coverage_mark.dart';
 import 'environment_data.dart';
 import 'weather_summary.dart';
 
-/// Маркер ПП на профиле: километраж и подпись.
+/// Маркер на профиле: километраж и подпись.
 class ElevationMarker {
-  const ElevationMarker({required this.km, required this.label});
+  const ElevationMarker({
+    required this.km,
+    required this.label,
+    this.isCheckpoint = true,
+  });
 
   final double km;
   final String label;
+
+  /// `false` — дополнительная отметка на треке, не ПП таблицы. Рисуется
+  /// тусклее, а подпись показывается только в выбранном сегменте профиля.
+  final bool isCheckpoint;
+}
+
+/// Подпись дополнительной отметки: километраж, затем имя точки.
+String auxiliaryMarkerLabel(double km, String name) {
+  var text = km.toStringAsFixed(2);
+  text = text.replaceFirst(RegExp(r'0+$'), '');
+  text = text.replaceFirst(RegExp(r'\.$'), '');
+  return '$text км · $name';
 }
 
 /// Цвет по классу крутизны (§8.3: зелёный → жёлтый → оранжевый → красный).
@@ -303,6 +319,7 @@ class ElevationProfilePainter extends CustomPainter {
     this.environment,
     this.surfaceRuns,
     this.manualMarks = const <ManualCoverageMark>[],
+    this.showAuxiliaryLabels = false,
   });
 
   final List<ProfilePoint> profile;
@@ -319,6 +336,9 @@ class ElevationProfilePainter extends CustomPainter {
 
   /// Ручные метки покрытия. Рисуются пунктиром цветом типа.
   final List<ManualCoverageMark> manualMarks;
+
+  /// Подписи дополнительных отметок показываем только в выбранном сегменте.
+  final bool showAuxiliaryLabels;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -599,15 +619,25 @@ class ElevationProfilePainter extends CustomPainter {
     for (final m in markers) {
       if (m.km < fromKm || m.km > toKm) continue;
       final x = xOf(m.km);
+      final auxiliary = !m.isCheckpoint;
+      final color = auxiliary
+          ? Colors.white38
+          : Colors.amberAccent.withValues(alpha: 0.7);
       canvas.drawLine(
         Offset(x, 0),
         Offset(x, size.height),
         Paint()
-          ..color = Colors.amberAccent.withValues(alpha: 0.7)
+          ..color = color
           ..strokeWidth = 1,
       );
-      if (m.label.isNotEmpty) {
-        _text(canvas, m.label, Offset(x + 2, 2), 10, color: Colors.amberAccent);
+      if (m.label.isNotEmpty && (!auxiliary || showAuxiliaryLabels)) {
+        _text(
+          canvas,
+          m.label,
+          Offset(x + 2, 2),
+          10,
+          color: auxiliary ? Colors.white70 : Colors.amberAccent,
+        );
       }
     }
   }
@@ -636,7 +666,8 @@ class ElevationProfilePainter extends CustomPainter {
       old.touchKm != touchKm ||
       !identical(old.profile, profile) ||
       !identical(old.environment, environment) ||
-      old.markers.length != markers.length;
+      old.markers.length != markers.length ||
+      old.showAuxiliaryLabels != showAuxiliaryLabels;
 }
 
 /// Данные для карты, собранные экраном таблицы.
@@ -1044,6 +1075,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                             fromKm: _fromKm,
                             toKm: _toKm,
                             markers: data.markers,
+                            showAuxiliaryLabels: _focused,
                             touchKm: _touchKm,
                             environment: data.environment,
                             surfaceRuns: data.surfaceRuns,

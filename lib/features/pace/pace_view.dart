@@ -22,6 +22,7 @@ import '../gpx/elevation_profile.dart';
 import '../gpx/elevation_segments.dart';
 import '../gpx/gpx_import.dart';
 import '../gpx/gpx_parser.dart';
+import '../gpx/gpx_track.dart';
 import '../gpx/parsed_track.dart';
 import '../gpx/plan_math.dart';
 import '../gpx/track_parse.dart';
@@ -350,6 +351,12 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   /// через снимок, поэтому при переключении дистанции не смешиваются.
   TrackSlots _tracks = TrackSlots.empty;
 
+  /// Отдельный файл чекпойнтов текущей таблицы (например, `ПП_КП.gpx`).
+  WaypointFileMeta? _checkpoints;
+
+  /// GPX-слои знаковых мест текущей таблицы.
+  List<WaypointFileMeta> _placeLayers = const <WaypointFileMeta>[];
+
   /// Опора плана (docs/gpx-mountain-mode.md §7.2). `null` — ещё не задана.
   PlanAnchor? _planAnchor;
 
@@ -403,6 +410,15 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   /// переключение между двумя дистанциями не должно перечитывать файл.
   final Map<String, ParsedTrack> _parsedTrackCache = {};
   static const int _parsedTrackCacheLimit = 3;
+
+  /// Разобранные файлы точек (чекпойнты и слои карты), ключ — путь дистанции
+  /// плюс имя файла. Маленькие файлы читаются один раз за сессию.
+  final Map<String, GpxWaypointFile> _waypointFileCache = {};
+
+  /// Дополнительные отметки профиля: точки трека, не совпавшие с ПП таблицы.
+  /// Пересчитываются при смене трека или километража колонок.
+  String? _auxiliaryMarkersKey;
+  List<ElevationMarker> _auxiliaryMarkers = const <ElevationMarker>[];
 
   /// Кэш производных от трека. Пересчитывается только при смене трека,
   /// дистанций или числа колонок — иначе один и тот же проход по точкам

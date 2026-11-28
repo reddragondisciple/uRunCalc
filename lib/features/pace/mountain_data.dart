@@ -126,6 +126,64 @@ class TrackMeta {
   }
 }
 
+/// Метаданные отдельного GPX-файла с точками (чекпойнты или знаковые места).
+///
+/// Сам файл лежит в каталоге дистанции рядом с `primary.gpx`/`backup.gpx`.
+class WaypointFileMeta {
+  const WaypointFileMeta({
+    required this.relativePath,
+    required this.originalName,
+    required this.importedAtMs,
+    required this.waypoints,
+    this.label = '',
+  });
+
+  final String relativePath;
+  final String originalName;
+  final int importedAtMs;
+  final int waypoints;
+
+  /// Имя из `trk/name` GPX. Для файла без имени используется имя файла.
+  final String label;
+
+  String get displayName => label.isNotEmpty
+      ? label
+      : (originalName.isNotEmpty ? originalName : 'GPX');
+
+  Map<String, dynamic> toJson() => {
+    'relativePath': relativePath,
+    'originalName': originalName,
+    'importedAtMs': importedAtMs,
+    'waypoints': waypoints,
+    'label': label,
+  };
+
+  static WaypointFileMeta? tryFromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final path = raw['relativePath'];
+    if (path is! String || path.isEmpty) return null;
+    return WaypointFileMeta(
+      relativePath: path,
+      originalName: raw['originalName'] is String
+          ? raw['originalName'] as String
+          : '',
+      importedAtMs: _readInt(raw['importedAtMs']) ?? 0,
+      waypoints: _readInt(raw['waypoints']) ?? 0,
+      label: raw['label'] is String ? raw['label'] as String : '',
+    );
+  }
+}
+
+List<WaypointFileMeta> _readWaypointFileMetaList(dynamic raw) {
+  if (raw is! List) return const <WaypointFileMeta>[];
+  final result = <WaypointFileMeta>[];
+  for (final item in raw) {
+    final meta = WaypointFileMeta.tryFromJson(item);
+    if (meta != null) result.add(meta);
+  }
+  return result;
+}
+
 /// Два слота треков и активный выбор.
 class TrackSlots {
   const TrackSlots({this.active = 'primary', this.primary, this.backup});
@@ -165,6 +223,8 @@ class MountainData {
     this.tracks = TrackSlots.empty,
     this.manualAscent = const <int?>[],
     this.manualDescent = const <int?>[],
+    this.checkpoints,
+    this.placeLayers = const <WaypointFileMeta>[],
   });
 
   static const MountainData empty = MountainData();
@@ -180,6 +240,12 @@ class MountainData {
   final List<int?> manualAscent;
   final List<int?> manualDescent;
 
+  /// Отдельный файл чекпойнтов (например, `ПП_КП.gpx`).
+  final WaypointFileMeta? checkpoints;
+
+  /// Дополнительные GPX-слои точек на карте (знаковые места, вершины).
+  final List<WaypointFileMeta> placeLayers;
+
   Map<String, dynamic> toJson() => {
     'enabled': enabled,
     'stopsSec': stopsSec,
@@ -187,6 +253,8 @@ class MountainData {
     'tracks': tracks.toJson(),
     'manualAscent': manualAscent,
     'manualDescent': manualDescent,
+    'checkpoints': checkpoints?.toJson(),
+    'placeLayers': [for (final layer in placeLayers) layer.toJson()],
   };
 
   static MountainData tryFromJson(dynamic raw, {required int columns}) {
@@ -198,6 +266,8 @@ class MountainData {
       tracks: TrackSlots.tryFromJson(raw['tracks']),
       manualAscent: _readNullableIntList(raw['manualAscent'], columns),
       manualDescent: _readNullableIntList(raw['manualDescent'], columns),
+      checkpoints: WaypointFileMeta.tryFromJson(raw['checkpoints']),
+      placeLayers: _readWaypointFileMetaList(raw['placeLayers']),
     );
   }
 }

@@ -133,6 +133,20 @@ bool _isFinish(String text) => text == 'FINISH' || text == 'ФИНИШ';
 
 bool _isStartOrFinish(String part) => _isStart(part) || _isFinish(part);
 
+/// Похоже ли имя точки на ПП/старт/финиш.
+///
+/// Отличается от [normalizeCheckpointName]: точки `CC start`/`CC end` нужны
+/// для стартовой подводки, но на профиле они не ПП, поэтому здесь они
+/// считаются обычными отметками.
+bool looksLikeCheckpointName(String raw) {
+  final text = raw.trim().toUpperCase().replaceAll(RegExp(r'\s+'), ' ');
+  if (text.startsWith('CC ')) return false;
+  if (RegExp(r'^(CP|СР|КП|ПП|ГПП)(\d|\s|/|$)').hasMatch(text)) return true;
+  if (text == 'СТАРТ' || text == 'ФИНИШ') return true;
+  if (text.contains('START') || text.contains('FINISH')) return true;
+  return false;
+}
+
 /// Добавляет суффикс в заметку колонки по правилам §4.4:
 /// пустая → суффикс; непустая → `старая · суффикс`; дубликат не пишем.
 String mergeNote(String existing, String suffix) {

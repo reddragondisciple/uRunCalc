@@ -38,6 +38,8 @@ extension _PaceTableStatePart on _PaceViewState {
       tracks: _tracks,
       manualAscent: saved.manualAscent,
       manualDescent: saved.manualDescent,
+      checkpoints: _checkpoints,
+      placeLayers: _placeLayers,
     );
   }
 
@@ -164,6 +166,8 @@ extension _PaceTableStatePart on _PaceViewState {
   void _applyTableData(PaceTableData data) {
     _mountainEnabled = data.mountain.enabled;
     _tracks = data.mountain.tracks;
+    _checkpoints = data.mountain.checkpoints;
+    _placeLayers = data.mountain.placeLayers;
     _planAnchor = data.mountain.anchor;
     _planSource = data.planSource;
     _stopsSec = data.mountain.stopsSec;
@@ -213,6 +217,8 @@ extension _PaceTableStatePart on _PaceViewState {
     _clearDerivedTrackCache();
     _mountainEnabled = false;
     _tracks = TrackSlots.empty;
+    _checkpoints = null;
+    _placeLayers = const <WaypointFileMeta>[];
     _planAnchor = null;
     _planSource = const PlanSource.none();
     _stopsSec = const <int>[];

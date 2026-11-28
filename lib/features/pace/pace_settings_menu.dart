@@ -140,6 +140,20 @@ class PaceSettingsMenu {
               child: const Text(AppStrings.paceSettingsImportGpx),
             ),
             SimpleDialogOption(
+              key: const ValueKey('pace-settings-load-checkpoints'),
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                PaceSettingsChoice.loadCheckpoints,
+              ),
+              child: const Text(AppStrings.paceSettingsLoadCheckpoints),
+            ),
+            SimpleDialogOption(
+              key: const ValueKey('pace-settings-load-places'),
+              onPressed: () =>
+                  Navigator.pop(dialogContext, PaceSettingsChoice.loadPlaces),
+              child: const Text(AppStrings.paceSettingsLoadPlaces),
+            ),
+            SimpleDialogOption(
               key: const ValueKey('pace-settings-track-slot'),
               onPressed: () =>
                   Navigator.pop(dialogContext, PaceSettingsChoice.trackSlot),
@@ -165,6 +179,10 @@ class PaceSettingsMenu {
         actions.onMountainChanged(false);
       case PaceSettingsChoice.importGpx:
         await actions.onImportGpx();
+      case PaceSettingsChoice.loadCheckpoints:
+        await actions.onLoadCheckpoints?.call();
+      case PaceSettingsChoice.loadPlaces:
+        await actions.onLoadPlaces?.call();
       case PaceSettingsChoice.trackSlot:
         await actions.onTrackSlot();
       case PaceSettingsChoice.map:
@@ -213,6 +231,8 @@ enum PaceSettingsChoice {
   mountainOn,
   mountainOff,
   importGpx,
+  loadCheckpoints,
+  loadPlaces,
   trackSlot,
   map,
   surface,
@@ -259,6 +279,8 @@ class PaceSettingsActions {
     required this.onFactors,
     required this.onCalibration,
     required this.onNutrition,
+    this.onLoadCheckpoints,
+    this.onLoadPlaces,
   });
 
   final Future<void> Function() onColumns;
@@ -273,4 +295,9 @@ class PaceSettingsActions {
   final Future<void> Function() onFactors;
   final Future<void> Function() onCalibration;
   final Future<void> Function() onNutrition;
+
+  /// Загрузка отдельных файлов точек. Необязательны, чтобы старые вызовы
+  /// меню (и тесты) продолжали работать без правок.
+  final Future<void> Function()? onLoadCheckpoints;
+  final Future<void> Function()? onLoadPlaces;
 }

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" creator="http://nakarte.me" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd" version="1.1">
+	<metadata>
+		<time>2026-11-18T08:31:46.447Z</time>
+	</metadata>
+	<wpt lat="56.663943" lon="39.036100">
+		<ele>225.5</ele>
+		<name>The heavenly palace</name>
+	</wpt>
+	<wpt lat="56.629826" lon="39.055841">
+		<ele>236.4</ele>
+		<name>Run away</name>
+	</wpt>
+	<wpt lat="56.669329" lon="39.089272">
+		<ele>184.2</ele>
+		<name>озеро Утино</name>
+	</wpt>
+	<wpt lat="56.647228" lon="39.090216">
+		<ele>219.9</ele>
+		<name>Старый парк в барской усадьбе Васильчиковых</name>
+	</wpt>
+	<wpt lat="56.647163" lon="39.093628">
+		<ele>227.2</ele>
+		<name>Преображенская церковь</name>
+	</wpt>
+	<wpt lat="56.665488" lon="39.142015">
+		<ele>186.9</ele>
+		<name>Церковь Покрова Пресвятой Богородицы</name>
+	</wpt>
+	<wpt lat="56.666797" lon="39.140320">
+		<ele>191.0</ele>
+		<name>село Алексино</name>
+	</wpt>
+	<wpt lat="56.622423" lon="39.066698">
+		<ele>212.8</ele>
+		<name>ЛЭП</name>
+	</wpt>
+	<wpt lat="56.628002" lon="39.117682">
+		<ele>228.8</ele>
+		<name>СНТ Дубрава</name>
+	</wpt>
+	<wpt lat="56.638194" lon="39.139311">
+		<ele>210.5</ele>
+		<name>с.Рождествено</name>
+	</wpt>
+	<wpt lat="56.671775" lon="39.019449">
+		<ele>211.9</ele>
+		<name>Карасаково</name>
+	</wpt>
+	<wpt lat="56.669222" lon="38.994300">
+		<ele>214.9</ele>
+		<name>Иванисово</name>
+	</wpt>
+	<wpt lat="56.617530" lon="39.014256">
+		<ele>207.1</ele>
+		<name>Петровское</name>
+	</wpt>
+	<trk>
+		<name>Знаковые места</name>
+		<trkseg>
+			<trkpt lat="56.661583" lon="39.050863"><ele>199.3</ele><time>1970-01-01T00:00:01.000Z</time></trkpt>
+			<trkpt lat="56.660982" lon="39.046700"><ele>210.1</ele><time>1970-01-01T00:00:01.000Z</time></trkpt>
+			<trkpt lat="56.660811" lon="39.042880"><ele>217.6</ele><time>1970-01-01T00:00:01.000Z</time></trkpt>
+			<trkpt lat="56.663192" lon="39.038889"><ele>219.8</ele><time>1970-01-01T00:00:01.000Z</time></trkpt>
+			<trkpt lat="56.664995" lon="39.034469"><ele>232.3</ele><time>1970-01-01T00:00:01.000Z</time></trkpt>
+			<trkpt lat="56.667076" lon="39.032066"><ele>206.4</ele><time>1970-01-01T00:00:01.000Z</time></trkpt>
+			<trkpt lat="56.668278" lon="39.030821"><ele>197.5</ele><time>1970-01-01T00:00:01.000Z</time></trkpt>
+			<trkpt lat="56.669715" lon="39.030349"><ele>197.7</ele><time>1970-01-01T00:00:01.000Z</time></trkpt>
+		</trkseg>
+		<trkseg>
+			<trkpt lat="56.626543" lon="39.028203"><ele>220.8</ele><time>1970-01-01T00:00:01.000Z</time></trkpt>
+			<trkpt lat="56.630620" lon="39.057472"><ele>229.6</ele><time>1970-01-01T00:00:01.000Z</time></trkpt>
+			<trkpt lat="56.632272" lon="39.071891"><ele>218.0</ele><time>1970-01-01T00:00:01.000Z</time></trkpt>
+			<trkpt lat="56.633495" lon="39.079916"><ele>216.3</ele><time>1970-01-01T00:00:01.000Z</time></trkpt>
+		</trkseg>
+	</trk>
+</gpx>
