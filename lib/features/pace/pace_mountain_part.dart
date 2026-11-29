@@ -1075,6 +1075,149 @@ extension _PaceMountainPart on _PaceViewState {
     );
   }
 
+  /// Сводка о точке карты для нижней панели: километраж, следующий ПП,
+  /// высота, уклон, покрытие и погода в этой части трека.
+  TrackMapPointInfo? _mapPointInfo(LatLng point) {
+    final parsed = _mapTrack ?? _loadedTrack;
+    if (parsed == null || parsed.track.length == 0) return null;
+    final snapped = _mapSnapResolver(parsed)?.call(point) ?? point;
+    final offTrack = haversineMeters(
+      point.latitude,
+      point.longitude,
+      snapped.latitude,
+      snapped.longitude,
+    );
+    if (offTrack > onTrackMaxMeters) return null;
+
+    final distanceM = _mapDistanceResolver(parsed)!(snapped);
+    final km = distanceM / 1000;
+    final rows = <TrackMapInfoRow>[];
+
+    // Следующий ПП по километражу таблицы.
+    String? nextCheckpoint;
+    for (var i = 1; i < _tableDistances.length; i++) {
+      final targetKm = parseDecimal(_tableDistances[i]);
+      if (targetKm == null || targetKm <= km) continue;
+      final isFinish = i == _tableDistances.length - 1;
+      final note = i < _notes.length ? _notes[i].trim() : '';
+      final name = isFinish
+          ? AppStrings.paceTrackFinishLabel
+          : (note.isEmpty ? 'ПП $i' : note);
+      nextCheckpoint = '$name · ${formatLiveDistance((targetKm - km) * 1000)}';
+      break;
+    }
+
+    final profile =
+        identical(_cachedProfileTrack, parsed) && _cachedProfile != null
+        ? _cachedProfile!
+        : buildElevationProfile(parsed, maxPoints: 1000);
+    final profilePoint = nearestProfilePoint(profile, km);
+    if (profilePoint != null) {
+      rows.add(
+        TrackMapInfoRow(
+          AppStrings.trackMapPointElevation,
+          '${profilePoint.eleM.round()} м',
+        ),
+      );
+      rows.add(
+        TrackMapInfoRow(
+          AppStrings.trackMapPointGrade,
+          '${(profilePoint.gradeFraction * 100).toStringAsFixed(1)}%',
+        ),
+      );
+    }
+
+    final environment = _environmentData;
+    final run = _runAt(_coverageRunsWithMarks(), distanceM);
+    if (run != null) {
+      rows.add(
+        TrackMapInfoRow(
+          AppStrings.trackMapPointCoverage,
+          surfaceTypeLabel(run.type),
+        ),
+      );
+      rows.add(
+        TrackMapInfoRow(
+          AppStrings.trackMapPointWetness,
+          wetnessLabel(run.wetness),
+        ),
+      );
+      if (run.isBog) {
+        rows.add(
+          TrackMapInfoRow(
+            AppStrings.trackMapPointBog,
+            run.bogKind ?? AppStrings.trackMapPointNoData,
+          ),
+        );
+      }
+      if (run.isFord) {
+        rows.add(TrackMapInfoRow(AppStrings.trackMapPointFord, AppStrings.ok));
+      }
+    }
+
+    if (environment != null) {
+      for (final snow in environment.snow) {
+        if (distanceM >= snow.startM && distanceM <= snow.endM) {
+          final depthCm = (snow.effectiveDepthM * 100).round();
+          if (depthCm > 0) {
+            rows.add(
+              TrackMapInfoRow(AppStrings.trackMapPointSnow, '$depthCm см'),
+            );
+          }
+          break;
+        }
+      }
+
+      WeatherSample? weather;
+      var bestDelta = double.infinity;
+      for (final sample in environment.weather) {
+        final delta = (sample.distanceM - distanceM).abs();
+        if (delta < bestDelta) {
+          bestDelta = delta;
+          weather = sample;
+        }
+      }
+      if (weather != null && bestDelta <= 20000) {
+        final soil = (weather.soilMoistureEff * 100).round();
+        if (soil > 0) {
+          rows.add(TrackMapInfoRow(AppStrings.trackMapPointSoil, '$soil%'));
+        }
+        rows.add(
+          TrackMapInfoRow(
+            AppStrings.trackMapPointWeather,
+            '${weather.tempC.toStringAsFixed(0)}° '
+            '(ощущается ${weather.apparentC.toStringAsFixed(0)}°), '
+            'осадки ${weather.precipMm.toStringAsFixed(1)} мм, '
+            'ветер ${weather.windKmh.toStringAsFixed(0)} км/ч',
+          ),
+        );
+      }
+    }
+
+    return TrackMapPointInfo(
+      km: km,
+      nextCheckpoint: nextCheckpoint,
+      rows: List<TrackMapInfoRow>.unmodifiable(rows),
+    );
+  }
+
+  /// Участок покрытия, содержащий [distanceM], иначе ближайший.
+  SurfaceRun? _runAt(List<SurfaceRun> runs, double distanceM) {
+    SurfaceRun? best;
+    var bestGap = double.infinity;
+    for (final run in runs) {
+      if (distanceM >= run.startM && distanceM <= run.endM) return run;
+      final gap = distanceM < run.startM
+          ? run.startM - distanceM
+          : distanceM - run.endM;
+      if (gap < bestGap) {
+        bestGap = gap;
+        best = run;
+      }
+    }
+    return best;
+  }
+
   /// Открывает полноэкранную карту по активному треку.
   Future<void> _openTrackMap() async {
     _hideKeyboard();
@@ -1133,6 +1276,7 @@ extension _PaceMountainPart on _PaceViewState {
       _showMessage(AppStrings.trackMapNoPoints);
       return;
     }
+    _mapTrack = parsed;
 
     GpxWaypointFile? checkpointFile;
     if (_checkpoints != null) {
@@ -1177,6 +1321,7 @@ extension _PaceMountainPart on _PaceViewState {
       },
       distanceResolver: _mapDistanceResolver(parsed),
       snapResolver: _mapSnapResolver(parsed),
+      pointInfoResolver: _mapPointInfo,
       raceStart: _raceStartForMap(),
     );
   }
@@ -1223,13 +1368,7 @@ extension _PaceMountainPart on _PaceViewState {
         final name = candidate.rawName.trim();
         for (final pass in candidate.passes) {
           final km = pass.distanceM / 1000;
-          result.add(
-            ElevationMarker(
-              km: km,
-              label: auxiliaryMarkerLabel(km, name),
-              isCheckpoint: false,
-            ),
-          );
+          result.add(ElevationMarker(km: km, label: name, isCheckpoint: false));
         }
       }
     }

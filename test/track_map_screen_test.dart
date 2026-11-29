@@ -79,6 +79,8 @@ Future<void> _pumpScreen(
   List<ManualCoverageMark> manualMarks = const <ManualCoverageMark>[],
   ValueChanged<List<ManualCoverageMark>>? onMarks,
   double Function(LatLng)? distanceResolver,
+  LatLng Function(LatLng)? snapResolver,
+  TrackMapPointInfo? Function(LatLng)? pointInfoResolver,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -91,6 +93,8 @@ Future<void> _pumpScreen(
         manualMarks: manualMarks,
         onManualMarksChanged: onMarks,
         distanceResolver: distanceResolver,
+        snapResolver: snapResolver,
+        pointInfoResolver: pointInfoResolver,
       ),
     ),
   );
@@ -169,10 +173,13 @@ void main() {
       basemap: MapBasemap.none,
       cache: cache,
       loader: () async => [layer],
+      distanceResolver: (_) => 12345,
     );
 
     expect(
-      find.byKey(const ValueKey('track-map-waypoint-places-озеро Утино')),
+      find.byKey(
+        const ValueKey('track-map-waypoint-places-12.35 км · озеро Утино'),
+      ),
       findsOneWidget,
     );
 
@@ -984,5 +991,110 @@ void main() {
     expect(find.text('Тестовая дистанция'), findsOneWidget);
     expect(find.byKey(const ValueKey('track-map-close')), findsOneWidget);
     expect(find.byType(TileLayer), findsOneWidget);
+  });
+
+  testWidgets('тап по треку открывает панель с данными о точке', (
+    tester,
+  ) async {
+    final cache = _FakeCache();
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      pointInfoResolver: (_) => const TrackMapPointInfo(
+        km: 12.345,
+        nextCheckpoint: 'CP2 · 3.4 км',
+        rows: [
+          TrackMapInfoRow('Высота', '240 м'),
+          TrackMapInfoRow('Покрытие', 'Грунт'),
+        ],
+      ),
+    );
+
+    expect(find.byKey(const ValueKey('track-map-point-km')), findsNothing);
+    final map = tester.widget<FlutterMap>(find.byType(FlutterMap));
+    final onTap = map.options.onTap;
+    expect(onTap, isNotNull);
+    onTap!(
+      const TapPosition(Offset(100, 200), Offset(100, 200)),
+      const LatLng(55.75, 37.61),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('12.35 км'), findsOneWidget);
+    expect(
+      find.text('${AppStrings.trackMapPointNext}: CP2 · 3.4 км'),
+      findsOneWidget,
+    );
+    expect(find.text('Высота: 240 м'), findsOneWidget);
+    expect(find.text('Покрытие: Грунт'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('track-map-point-marker')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('track-map-point-close')));
+    await tester.pumpAndSettle();
+    expect(find.text('12.35 км'), findsNothing);
+    expect(find.byKey(const ValueKey('track-map-point-marker')), findsNothing);
+  });
+
+  testWidgets('линейка считает расстояние по треку и убирается крестиком', (
+    tester,
+  ) async {
+    final cache = _FakeCache();
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      distanceResolver: (point) => point.longitude * 100000,
+      snapResolver: (point) => point,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('track-map-ruler')));
+    await tester.pumpAndSettle();
+    expect(find.text(AppStrings.trackMapRulerHint), findsOneWidget);
+
+    await tester.tapAt(const Offset(200, 300));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(280, 340));
+    await tester.pumpAndSettle();
+
+    final alongLabel = tester
+        .widget<Text>(find.byKey(const ValueKey('track-map-ruler-distance')))
+        .data;
+    expect(alongLabel, matches(RegExp(r'^\d+([.,]\d+)?\s*(м|км)$')));
+
+    await tester.tap(find.byKey(const ValueKey('track-map-ruler-clear')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('track-map-ruler-distance')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('линейка считает по прямой, если точка вне трека', (
+    tester,
+  ) async {
+    final cache = _FakeCache();
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.none,
+      cache: cache,
+      distanceResolver: (point) => point.longitude * 100000,
+      snapResolver: (point) => LatLng(point.latitude + 1, point.longitude),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('track-map-ruler')));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(200, 300));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(280, 340));
+    await tester.pumpAndSettle();
+
+    final straightLabel = tester
+        .widget<Text>(find.byKey(const ValueKey('track-map-ruler-distance')))
+        .data;
+    expect(straightLabel, matches(RegExp(r'^\d+([.,]\d+)?\s*(м|км)$')));
   });
 }

@@ -162,10 +162,14 @@ void main() {
   const portrait = Size(390, 844);
   const landscape = Size(844, 390);
 
-  test('подпись отметки начинается с километража', () {
-    expect(auxiliaryMarkerLabel(15.28, 'Брод'), '15.28 км · Брод');
-    expect(auxiliaryMarkerLabel(0, 'CC start'), '0 км · CC start');
-    expect(auxiliaryMarkerLabel(109.3, 'MP3'), '109.3 км · MP3');
+  test('подписи близких отметок чередуют стороны', () {
+    expect(
+      nextAuxiliaryLabelSide(100, double.negativeInfinity, false),
+      isFalse,
+    );
+    expect(nextAuxiliaryLabelSide(110, 100, false), isTrue);
+    expect(nextAuxiliaryLabelSide(120, 110, true), isFalse);
+    expect(nextAuxiliaryLabelSide(300, 120, false), isFalse);
   });
 
   group('портрет (bottom sheet)', () {

@@ -25,14 +25,6 @@ class ElevationMarker {
   final bool isCheckpoint;
 }
 
-/// Подпись дополнительной отметки: километраж, затем имя точки.
-String auxiliaryMarkerLabel(double km, String name) {
-  var text = km.toStringAsFixed(2);
-  text = text.replaceFirst(RegExp(r'0+$'), '');
-  text = text.replaceFirst(RegExp(r'\.$'), '');
-  return '$text км · $name';
-}
-
 /// Цвет по классу крутизны (§8.3: зелёный → жёлтый → оранжевый → красный).
 Color gradeColor(GradeBand band) => switch (band) {
   GradeBand.flat => const Color(0xFF4CAF50),
@@ -57,6 +49,15 @@ double distanceGridStep(double rangeKm) {
   if (rangeKm <= 120) return 10;
   return 20;
 }
+
+/// Подпись влажности покрытия.
+String wetnessLabel(Wetness wetness) => switch (wetness) {
+  Wetness.dry => 'Сухо',
+  Wetness.damp => 'Влажно',
+  Wetness.wet => 'Мокро',
+  Wetness.saturated => 'Насыщено',
+  Wetness.bog => 'Болото',
+};
 
 /// Подпись типа покрытия для легенды и подсказки.
 String surfaceTypeLabel(SurfaceType type) => switch (type) {
@@ -307,6 +308,15 @@ Color apparentTemperatureColor(double apparentC) {
   return const Color(0xFFD32F2F);
 }
 
+/// Пиксельный зазор: если вертикальные линии ближе, подписи разводим по
+/// разные стороны.
+const double _auxiliaryLabelGap = 26;
+
+/// Сторона подписи следующей отметки: первая и удалённые — слева, близкие пары
+/// попеременно меняют сторону.
+bool nextAuxiliaryLabelSide(double x, double lastX, bool lastToRight) =>
+    x - lastX >= _auxiliaryLabelGap ? false : !lastToRight;
+
 /// Рисует профиль: сетку, линию с цветом по крутизне, маркеры ПП и
 /// подсветку тапа. Путь строится один раз на данные и диапазон.
 class ElevationProfilePainter extends CustomPainter {
@@ -390,7 +400,7 @@ class ElevationProfilePainter extends CustomPainter {
       );
     }
 
-    _paintMarkers(canvas, size, xOf);
+    _paintMarkers(canvas, size, xOf, yOf);
 
     final touch = touchKm;
     if (touch != null && touch >= fromKm && touch <= toKm) {
@@ -615,30 +625,61 @@ class ElevationProfilePainter extends CustomPainter {
     }
   }
 
-  void _paintMarkers(Canvas canvas, Size size, double Function(double) xOf) {
+  void _paintMarkers(
+    Canvas canvas,
+    Size size,
+    double Function(double) xOf,
+    double Function(double) yOf,
+  ) {
+    final auxiliaryLabels = <(double x, String label)>[];
     for (final m in markers) {
       if (m.km < fromKm || m.km > toKm) continue;
       final x = xOf(m.km);
       final auxiliary = !m.isCheckpoint;
-      final color = auxiliary
-          ? Colors.white38
-          : Colors.amberAccent.withValues(alpha: 0.7);
       canvas.drawLine(
         Offset(x, 0),
         Offset(x, size.height),
         Paint()
-          ..color = color
+          ..color = auxiliary
+              ? Colors.white38
+              : Colors.amberAccent.withValues(alpha: 0.7)
           ..strokeWidth = 1,
       );
-      if (m.label.isNotEmpty && (!auxiliary || showAuxiliaryLabels)) {
-        _text(
-          canvas,
-          m.label,
-          Offset(x + 2, 2),
-          10,
-          color: auxiliary ? Colors.white70 : Colors.amberAccent,
-        );
+      if (m.label.isEmpty) continue;
+      if (!auxiliary) {
+        _text(canvas, m.label, Offset(x + 2, 2), 10, color: Colors.amberAccent);
+      } else if (showAuxiliaryLabels) {
+        auxiliaryLabels.add((x, m.label));
       }
+    }
+
+    // Подписи дополнительных точек идут вдоль вертикальной линии.
+    // Близкие точки разводим по разные стороны, чтобы подписи не накладывались.
+    auxiliaryLabels.sort((a, b) => a.$1.compareTo(b.$1));
+    var lastX = double.negativeInfinity;
+    var toRight = false;
+    for (final entry in auxiliaryLabels) {
+      final x = entry.$1;
+      toRight = nextAuxiliaryLabelSide(x, lastX, toRight);
+      lastX = x;
+      // Если профиль в этом месте проходит низко, подпись уходит вверх,
+      // чтобы не пересекать линию. Сверху отступаем от подписей ПП.
+      final kmAtX = fromKm + (x / size.width) * (toKm - fromKm);
+      final linePoint = nearestProfilePoint(profile, kmAtX);
+      final lineY = linePoint == null ? size.height : yOf(linePoint.eleM);
+      final atTop = lineY > size.height * 0.72;
+      canvas.save();
+      canvas.translate(x + (toRight ? 4 : -4), atTop ? 24 : size.height - 28);
+      canvas.rotate(atTop ? math.pi / 2 : -math.pi / 2);
+      _text(
+        canvas,
+        entry.$2,
+        Offset.zero,
+        10,
+        color: Colors.white70,
+        maxWidth: size.height - 48,
+      );
+      canvas.restore();
     }
   }
 
@@ -648,6 +689,7 @@ class ElevationProfilePainter extends CustomPainter {
     Offset at,
     double size, {
     Color color = Colors.white70,
+    double? maxWidth,
   }) {
     final tp = TextPainter(
       text: TextSpan(
@@ -655,7 +697,9 @@ class ElevationProfilePainter extends CustomPainter {
         style: TextStyle(color: color, fontSize: size),
       ),
       textDirection: TextDirection.ltr,
-    )..layout();
+      maxLines: 1,
+      ellipsis: maxWidth == null ? null : '…',
+    )..layout(maxWidth: maxWidth ?? double.infinity);
     tp.paint(canvas, at);
   }
 

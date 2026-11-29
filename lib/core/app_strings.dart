@@ -460,6 +460,20 @@ class AppStrings {
   static const String trackMapCheckpointStop = 'Стоянка';
   static const String trackMapCheckpointDistance = 'Километраж';
   static const String trackMapNoTime = '—';
+  static const String trackMapRuler = 'Линейка';
+  static const String trackMapRulerHint = 'Коснитесь двух точек на карте';
+  static const String trackMapPointTitle = 'Точка на треке';
+  static const String trackMapPointNext = 'До следующего ПП';
+  static const String trackMapPointElevation = 'Высота';
+  static const String trackMapPointGrade = 'Уклон';
+  static const String trackMapPointCoverage = 'Покрытие';
+  static const String trackMapPointWeather = 'Погода';
+  static const String trackMapPointNoData = 'нет данных';
+  static const String trackMapPointWetness = 'Влажность';
+  static const String trackMapPointSnow = 'Снег';
+  static const String trackMapPointSoil = 'Влажность почвы';
+  static const String trackMapPointFord = 'Брод';
+  static const String trackMapPointBog = 'Болото';
   static const String trackMapAddMark = 'Ручная метка';
   static const String trackMapAddMarkHint =
       'Коснитесь карты в месте метки. Показ и правка — тапом по метке.';

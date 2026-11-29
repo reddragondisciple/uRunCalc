@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/app_strings.dart';
 import '../../theme/app_colors.dart';
+import '../gpx/gpx_import.dart' show formatWaypointLabel;
 import '../gpx/gpx_parser.dart' show haversineMeters;
 import 'live_checkpoint.dart';
 import 'live_location_panel.dart';
@@ -39,6 +40,7 @@ class TrackMapScreen extends StatefulWidget {
     this.onManualMarksChanged,
     this.distanceResolver,
     this.snapResolver,
+    this.pointInfoResolver,
     this.raceStart,
     this.positionSource,
     this.now,
@@ -73,6 +75,9 @@ class TrackMapScreen extends StatefulWidget {
 
   /// Ближайшая точка трека: касание по карте притягивается к линии.
   final LatLng Function(LatLng point)? snapResolver;
+
+  /// Сводка о точке трека для нижней панели. `null` — панель не показываем.
+  final TrackMapPointInfo? Function(LatLng point)? pointInfoResolver;
 
   /// Дата и время старта гонки (локальные). Нужны, чтобы отличать день гонки
   /// от календарного и правильно считать лимиты после полуночи.
@@ -155,6 +160,16 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
 
   DateTime _now() => (widget.now ?? DateTime.now)();
 
+  /// Жёлтая линейка хорошо видна на тёмном треке, но сливается с жёлтым.
+  Color get _rulerColor {
+    final trackColor = _primaryColorValue == null
+        ? AppColors.accent
+        : Color(_primaryColorValue!);
+    final hsl = HSLColor.fromColor(trackColor);
+    final yellowTrack = hsl.hue >= 35 && hsl.hue <= 65 && hsl.saturation >= 0.4;
+    return yellowTrack ? Colors.cyanAccent : Colors.amberAccent;
+  }
+
   String get _liveTrackId => _primaryTrack?.id ?? widget.data.title;
 
   /// Раскрытые подписи чекпойнтов: нажатие на метку показывает детали в
@@ -171,6 +186,19 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   String _pendingComment = '';
   LatLng? _sectionStart;
   double? _sectionStartM;
+
+  // Подсказка о точке трека и линейка.
+
+  TrackMapPointInfo? _pointInfo;
+  LatLng? _pointInfoPoint;
+
+  bool _rulerActive = false;
+  LatLng? _rulerStart;
+  LatLng? _rulerEnd;
+  double? _rulerDistanceM;
+  List<LatLng> _rulerLine = const <LatLng>[];
+
+  static const double _rulerOnTrackMeters = 100;
 
   @override
   void initState() {
@@ -929,6 +957,13 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     );
     if (result == null || !mounted) return;
     setState(() {
+      _rulerActive = false;
+      _rulerStart = null;
+      _rulerEnd = null;
+      _rulerDistanceM = null;
+      _rulerLine = const <LatLng>[];
+      _pointInfo = null;
+      _pointInfoPoint = null;
       _pendingKind = result.kind;
       _pendingComment = result.comment;
       _sectionStart = null;
@@ -946,8 +981,20 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   }
 
   void _handleMapTap(LatLng point) {
+    if (_rulerActive) {
+      _handleRulerTap(point);
+      return;
+    }
     final kind = _pendingKind;
-    if (kind == null) return;
+    if (kind == null) {
+      final info = widget.pointInfoResolver?.call(point);
+      final snapped = widget.snapResolver?.call(point) ?? point;
+      setState(() {
+        _pointInfo = info;
+        _pointInfoPoint = info == null ? null : snapped;
+      });
+      return;
+    }
     final snapped = widget.snapResolver?.call(point) ?? point;
     final distance = widget.distanceResolver?.call(snapped);
 
@@ -1015,6 +1062,86 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     });
     _notifyMarksChanged();
     _showMessage(AppStrings.trackMapMarkSectionAdded);
+  }
+
+  // Линейка.
+
+  void _toggleRuler() {
+    setState(() {
+      _rulerActive = !_rulerActive;
+      _rulerStart = null;
+      _rulerEnd = null;
+      _rulerDistanceM = null;
+      _rulerLine = const <LatLng>[];
+      _pointInfo = null;
+      _pointInfoPoint = null;
+      if (_rulerActive) _pendingKind = null;
+    });
+  }
+
+  void _clearRuler() {
+    setState(() {
+      _rulerStart = null;
+      _rulerEnd = null;
+      _rulerDistanceM = null;
+      _rulerLine = const <LatLng>[];
+    });
+  }
+
+  void _handleRulerTap(LatLng point) {
+    final start = _rulerStart;
+    if (start == null) {
+      setState(() {
+        _rulerStart = point;
+        _rulerEnd = null;
+        _rulerDistanceM = null;
+        _rulerLine = const <LatLng>[];
+      });
+      return;
+    }
+
+    final snappedStart = widget.snapResolver?.call(start) ?? start;
+    final snappedEnd = widget.snapResolver?.call(point) ?? point;
+    final offStart = haversineMeters(
+      start.latitude,
+      start.longitude,
+      snappedStart.latitude,
+      snappedStart.longitude,
+    );
+    final offEnd = haversineMeters(
+      point.latitude,
+      point.longitude,
+      snappedEnd.latitude,
+      snappedEnd.longitude,
+    );
+    final alongTrack =
+        offStart <= _rulerOnTrackMeters &&
+        offEnd <= _rulerOnTrackMeters &&
+        widget.distanceResolver != null;
+
+    late final double distance;
+    late final List<LatLng> line;
+    if (alongTrack) {
+      final from = widget.distanceResolver!(snappedStart);
+      final to = widget.distanceResolver!(snappedEnd);
+      distance = (to - from).abs();
+      final trackPoints = _primaryWithColor?.pointsBetween(from, to) ?? [];
+      line = trackPoints.length >= 2 ? trackPoints : [start, point];
+    } else {
+      distance = haversineMeters(
+        start.latitude,
+        start.longitude,
+        point.latitude,
+        point.longitude,
+      );
+      line = [start, point];
+    }
+
+    setState(() {
+      _rulerEnd = point;
+      _rulerDistanceM = distance;
+      _rulerLine = line;
+    });
   }
 
   Future<void> _editMarkAt(int index) async {
@@ -1322,7 +1449,26 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
               right: padding.right + 12,
               child: _buildAddMarkHint(),
             ),
-          if (landscape)
+          if (_rulerActive && _rulerStart == null)
+            Positioned(
+              top: hintTop,
+              left: hintLeft,
+              right: padding.right + 12,
+              child: _buildRulerHint(),
+            ),
+          if (_pointInfo != null)
+            Positioned(
+              left: padding.left + (landscape ? panelWidth + 16 : 56),
+              right: padding.right + 12,
+              bottom: padding.bottom + 8,
+              child: _buildPointInfoPanel(),
+            ),
+          Positioned(
+            left: padding.left + (landscape ? panelWidth + 16 : 12),
+            bottom: padding.bottom + (landscape ? 12 : 56),
+            child: _rulerButton(),
+          ),
+          if (landscape && _pointInfo == null)
             // В горизонтальном режиме легенда живёт справа, чтобы не
             // налезать на боковую панель.
             Positioned(
@@ -1330,7 +1476,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
               bottom: padding.bottom + 12,
               child: _buildProjectionLegend(),
             )
-          else
+          else if (_pointInfo == null)
             Positioned(
               left: padding.left + 12,
               bottom: padding.bottom + 12,
@@ -1417,6 +1563,12 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
           strokeWidth: primaryTrackWidth,
         ),
       ..._manualSectionPolylines(primary),
+      if (_rulerLine.length >= 2 && _rulerDistanceM != null)
+        Polyline(
+          points: _rulerLine,
+          strokeWidth: 3,
+          color: _rulerColor.withValues(alpha: 0.9),
+        ),
     ];
 
     // Прямая от текущей позиции до целевого ПП: тонкая пунктирная линия.
@@ -1528,9 +1680,69 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         markers.add(_secondaryMarker(track, marker));
       }
     }
+    final selectedPoint = _pointInfoPoint;
+    if (selectedPoint != null) {
+      markers.add(
+        Marker(
+          point: selectedPoint,
+          width: 16,
+          height: 16,
+          child: Container(
+            key: const ValueKey('track-map-point-marker'),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: AppColors.accent.withValues(alpha: 0.85),
+              border: Border.all(color: Colors.white, width: 2),
+            ),
+          ),
+        ),
+      );
+    }
     markers.addAll(_manualMarkers());
+    if (_rulerEnd != null && _rulerDistanceM != null) {
+      markers.addAll(_rulerMarkers());
+    }
     if (_livePosition != null) markers.add(_livePositionMarker());
     return markers;
+  }
+
+  /// Подпись линейки и крестик у её конца для сброса.
+  List<Marker> _rulerMarkers() {
+    final midpoint = _rulerLine[(_rulerLine.length - 1) ~/ 2] ?? _rulerEnd!;
+    final text = formatLiveDistance(_rulerDistanceM);
+    return [
+      Marker(
+        point: midpoint,
+        width: 140,
+        height: 26,
+        child: Center(
+          child: Material(
+            color: AppColors.surface.withValues(alpha: 0.9),
+            borderRadius: const BorderRadius.all(Radius.circular(6)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: Text(
+                text,
+                key: const ValueKey('track-map-ruler-distance'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Marker(
+        point: _rulerEnd!,
+        width: 28,
+        height: 28,
+        child: IconButton(
+          key: const ValueKey('track-map-ruler-clear'),
+          icon: const Icon(Icons.close, size: 18),
+          color: AppColors.danger,
+          tooltip: AppStrings.cancel,
+          onPressed: _clearRuler,
+        ),
+      ),
+    ];
   }
 
   Marker _livePositionMarker() {
@@ -2186,27 +2398,33 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   /// Маркер знакового места на отдельном слое: иконка и название точки.
   Marker _waypointLayerMarker(TrackMapTrack track, TrackMapMarker marker) {
     final color = Color(track.colorValue);
+    final distance = widget.distanceResolver?.call(marker.point);
+    final label = distance == null
+        ? marker.label
+        : formatWaypointLabel(distance, marker.label);
     return Marker(
       point: marker.point,
-      width: 170,
+      width: 200,
       height: 30,
       child: Row(
-        key: ValueKey('track-map-waypoint-${track.id}-${marker.label}'),
+        key: ValueKey('track-map-waypoint-${track.id}-$label'),
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(Icons.place, size: 15, color: color),
           const SizedBox(width: 2),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.65),
-              borderRadius: const BorderRadius.all(Radius.circular(4)),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-              child: Text(
-                marker.label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, color: color),
+          Flexible(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.65),
+                borderRadius: const BorderRadius.all(Radius.circular(4)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: color),
+                ),
               ),
             ),
           ),
@@ -2513,6 +2731,105 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     );
   }
 
+  Widget _rulerButton() {
+    return IconButton(
+      key: const ValueKey('track-map-ruler'),
+      tooltip: AppStrings.trackMapRuler,
+      icon: Icon(_rulerActive ? Icons.straighten : Icons.straighten_outlined),
+      color: _rulerActive ? AppColors.accent : null,
+      onPressed: _toggleRuler,
+    );
+  }
+
+  Widget _buildRulerHint() {
+    return Material(
+      color: AppColors.surface.withValues(alpha: 0.94),
+      elevation: 6,
+      borderRadius: const BorderRadius.all(Radius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            const Icon(Icons.straighten, size: 20, color: AppColors.accent),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                AppStrings.trackMapRulerHint,
+                style: TextStyle(fontSize: 13),
+              ),
+            ),
+            TextButton(
+              key: const ValueKey('track-map-ruler-cancel'),
+              onPressed: _toggleRuler,
+              child: const Text(AppStrings.cancel),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPointInfoPanel() {
+    final info = _pointInfo!;
+    return Material(
+      color: AppColors.surface.withValues(alpha: 0.94),
+      elevation: 6,
+      borderRadius: const BorderRadius.all(Radius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.place_outlined,
+                  size: 16,
+                  color: AppColors.accent,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '${info.km.toStringAsFixed(2)} км',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  key: const ValueKey('track-map-point-km'),
+                ),
+                const Spacer(),
+                IconButton(
+                  key: const ValueKey('track-map-point-close'),
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: () => setState(() {
+                    _pointInfo = null;
+                    _pointInfoPoint = null;
+                  }),
+                ),
+              ],
+            ),
+            if (info.nextCheckpoint != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  '${AppStrings.trackMapPointNext}: ${info.nextCheckpoint}',
+                  key: const ValueKey('track-map-point-next'),
+                ),
+              ),
+            for (final row in info.rows)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  '${row.label}: ${row.value}',
+                  key: ValueKey('track-map-point-${row.label}'),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _layersButton() {
     return IconButton(
       key: const ValueKey('track-map-basemap'),
@@ -2680,6 +2997,7 @@ Future<void> showTrackMap(
   ValueChanged<List<ManualCoverageMark>>? onManualMarksChanged,
   double Function(LatLng point)? distanceResolver,
   LatLng Function(LatLng point)? snapResolver,
+  TrackMapPointInfo? Function(LatLng point)? pointInfoResolver,
   DateTime? raceStart,
   LivePositionSource? positionSource,
   DateTime Function()? now,
@@ -2694,6 +3012,7 @@ Future<void> showTrackMap(
         onManualMarksChanged: onManualMarksChanged,
         distanceResolver: distanceResolver,
         snapResolver: snapResolver,
+        pointInfoResolver: pointInfoResolver,
         raceStart: raceStart,
         positionSource: positionSource,
         now: now,

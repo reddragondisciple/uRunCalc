@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:latlong2/latlong.dart';
 
 import '../../core/app_strings.dart';
+import '../gpx/gpx_import.dart';
 import '../gpx/gpx_parser.dart';
 import '../gpx/gpx_track.dart';
 import '../gpx/parsed_track.dart';
@@ -218,6 +219,31 @@ class TrackMapTrack {
     }
     return maxDistance;
   }
+}
+
+/// Одна строка подсказки о точке трека.
+class TrackMapInfoRow {
+  const TrackMapInfoRow(this.label, this.value);
+
+  final String label;
+  final String value;
+}
+
+/// Сводка о точке трека, показанная в нижней панели карты.
+class TrackMapPointInfo {
+  const TrackMapPointInfo({
+    required this.km,
+    this.nextCheckpoint,
+    this.rows = const <TrackMapInfoRow>[],
+  });
+
+  final double km;
+
+  /// Подпись следующего ПП и расстояние до него, уже отформатированные.
+  final String? nextCheckpoint;
+
+  /// Высота, покрытие, погода и прочие данные в этой части трека.
+  final List<TrackMapInfoRow> rows;
 }
 
 /// Все треки, которые показывает один экран карты.
@@ -467,17 +493,21 @@ List<TrackMapMarker> buildTrackMapMarkers(
         ),
   ];
 
+  TrackMapMarker waypointMarker(({LatLng point, String label}) waypoint) {
+    final name = waypoint.label.isEmpty
+        ? AppStrings.trackMapWaypoint
+        : waypoint.label;
+    final distance = waypointDistanceM(parsed, waypoint.point);
+    return TrackMapMarker(
+      point: waypoint.point,
+      label: distance == null ? name : formatWaypointLabel(distance, name),
+      distanceM: distance,
+      kind: TrackMapMarkerKind.waypoint,
+    );
+  }
+
   if (track.length == 0 || distanceValues.isEmpty) {
-    return [
-      for (final waypoint in waypoints)
-        TrackMapMarker(
-          point: waypoint.point,
-          label: waypoint.label.isEmpty
-              ? AppStrings.trackMapWaypoint
-              : waypoint.label,
-          kind: TrackMapMarkerKind.waypoint,
-        ),
-    ];
+    return [for (final waypoint in waypoints) waypointMarker(waypoint)];
   }
 
   final total = parsed.metrics.totalDistance2d;
@@ -559,17 +589,30 @@ List<TrackMapMarker> buildTrackMapMarkers(
           200,
     );
     if (matched) continue;
-    markers.add(
-      TrackMapMarker(
-        point: waypoint.point,
-        label: waypoint.label.isEmpty
-            ? AppStrings.trackMapWaypoint
-            : waypoint.label,
-        kind: TrackMapMarkerKind.waypoint,
-      ),
-    );
+    markers.add(waypointMarker(waypoint));
   }
   return markers;
+}
+
+/// Километраж произвольной точки карты от `Start` активного трека.
+double? waypointDistanceM(ParsedTrack parsed, LatLng point) {
+  final track = parsed.track;
+  if (track.length == 0) return null;
+  var bestIndex = 0;
+  var bestMeters = double.infinity;
+  for (var i = 0; i < track.length; i++) {
+    final meters = haversineMeters(
+      point.latitude,
+      point.longitude,
+      track.lats[i],
+      track.lons[i],
+    );
+    if (meters < bestMeters) {
+      bestMeters = meters;
+      bestIndex = i;
+    }
+  }
+  return parsed.distanceFromStartM(parsed.metrics.cumDist2d[bestIndex]);
 }
 
 String? _nearestWaypoint(

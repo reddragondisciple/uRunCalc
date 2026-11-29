@@ -29,6 +29,7 @@ import '../gpx/track_parse.dart';
 import '../gpx/track_parse_async.dart';
 import '../gpx/track_store.dart';
 import '../map/manual_coverage_mark.dart';
+import '../map/live_checkpoint.dart';
 import '../map/manual_coverage_overlay.dart';
 import '../map/track_map_data.dart';
 import '../map/track_map_screen.dart';
@@ -66,6 +67,7 @@ import 'pace_table_data.dart';
 import 'plan_source.dart';
 import 'raster_comparison_screen.dart';
 import 'weather_provider.dart';
+import 'weather_summary.dart';
 
 part 'pace_calculator_part.dart';
 part 'pace_events_part.dart';
@@ -396,6 +398,9 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   ParsedTrack? _loadedTrack;
   String? _loadedTrackKey;
   bool _loadingTrack = false;
+
+  /// Трек, открытый на карте: может отличаться от активного слота таблицы.
+  ParsedTrack? _mapTrack;
 
   /// Во время чтения поступил ещё один запрос: после завершения текущего
   /// нужно проверить актуальный ключ и при необходимости загрузить другой трек.

@@ -42,6 +42,11 @@ void main() {
       expect(formatKm(109.31), '109.31');
       expect(formatKm(40.2004), '40.2');
     });
+
+    test('подпись точки начинается с километража', () {
+      expect(formatWaypointLabel(15280, 'Брод'), '15.28 км · Брод');
+      expect(formatWaypointLabel(0, 'CC start'), '0 км · CC start');
+    });
   });
 
   group('режим «только финиш»', () {

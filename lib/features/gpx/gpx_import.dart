@@ -162,6 +162,10 @@ GpxImportResult _finish(
   );
 }
 
+/// Подпись точки на треке: сначала километраж, затем имя.
+String formatWaypointLabel(double distanceM, String name) =>
+    '${formatKm(distanceM / 1000)} км · ${name.trim()}';
+
 double? _parseKm(String text) {
   final normalized = text.trim().replaceAll(',', '.');
   if (normalized.isEmpty) return null;

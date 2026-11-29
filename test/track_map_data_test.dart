@@ -116,7 +116,7 @@ void main() {
     expect(markers[1].kind, TrackMapMarkerKind.finish);
     final waypoint = markers.last;
     expect(waypoint.kind, TrackMapMarkerKind.waypoint);
-    expect(waypoint.label, 'Болото');
+    expect(waypoint.label, endsWith('км · Болото'));
     expect(waypoint.point, const LatLng(10, 20));
   });
 
@@ -220,9 +220,11 @@ void main() {
     );
 
     expect(markers[1].label, 'ПП Ширдау');
-    expect(
-      markers.where((m) => m.kind == TrackMapMarkerKind.waypoint).single.label,
-      'Дальняя точка',
-    );
+    final waypoint = markers
+        .where((m) => m.kind == TrackMapMarkerKind.waypoint)
+        .single;
+    expect(waypoint.label, contains('Дальняя точка'));
+    expect(waypoint.label, contains('км · '));
+    expect(waypoint.distanceM, isNotNull);
   });
 }
