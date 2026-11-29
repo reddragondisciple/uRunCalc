@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ultra_run_calc/core/app_strings.dart';
 import 'package:ultra_run_calc/features/pace/calibration.dart';
 import 'package:ultra_run_calc/features/pace/calibration_screen.dart';
 import 'package:ultra_run_calc/features/pace/calibration_store.dart';
@@ -130,5 +131,39 @@ void main() {
 
     expect(applied, isNotNull);
     expect(applied!.surface[SurfaceType.dirt], closeTo(1.10, 0.001));
+  });
+
+  testWidgets('тип обуви выбирается при загрузке и правится в карточке', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      CalibrationTrackStore.tracksKey: jsonEncode([_city().toJson()]),
+    });
+    await tester.pumpWidget(
+      MaterialApp(home: CalibrationScreen(profile: FactorProfile.defaults())),
+    );
+    await tester.pumpAndSettle();
+
+    // Перед выбором файлов спрашиваем обувь; отменяем, чтобы не дёргать
+    // платформенный pickер в тесте.
+    await tester.tap(find.byKey(const ValueKey('calibration-add-city')));
+    await tester.pumpAndSettle();
+    expect(find.text(AppStrings.calibrationShoesTitle), findsOneWidget);
+    expect(find.text(AppStrings.shoeTrail), findsOneWidget);
+    await tester.tap(find.text(AppStrings.cancel));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('calibration-track-shoe-city')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AppStrings.shoeRoad));
+    await tester.tap(find.byKey(const ValueKey('calibration-shoes-apply')));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining(AppStrings.shoeRoad), findsWidgets);
+    final stored = await SharedPreferences.getInstance();
+    final saved = CalibrationTrack.tryFromJson(
+      jsonDecode(stored.getString(CalibrationTrackStore.tracksKey)!).first,
+    );
+    expect(saved!.shoe, ShoeKind.road);
   });
 }

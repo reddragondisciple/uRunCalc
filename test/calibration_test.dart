@@ -155,6 +155,58 @@ void main() {
       expect(track.classes.keys, [SurfaceType.grass]);
     });
 
+    test('приводит темп к эталону — трейловым кроссовкам', () {
+      final parsed = parseTrackContent(
+        content: _gpx(),
+        withCandidates: false,
+      ).parsed!;
+      final trail = buildCalibrationTrack(
+        id: 't',
+        name: 'trail.gpx',
+        scenario: CalibrationScenario.city,
+        parsed: parsed,
+        shoe: ShoeKind.trail,
+      ).track!;
+      final road = buildCalibrationTrack(
+        id: 'r',
+        name: 'road.gpx',
+        scenario: CalibrationScenario.city,
+        parsed: parsed,
+        shoe: ShoeKind.road,
+      ).track!;
+
+      // Гладкая подошва быстрее на сухом асфальте: 0.95 против 1.00.
+      expect(trail.flatPaceSecPerKm, closeTo(300, 1));
+      expect(road.flatPaceSecPerKm, closeTo(300 / 0.95, 1));
+      expect(road.shoe, ShoeKind.road);
+      expect(trail.shoe, ShoeKind.trail);
+    });
+
+    test('в грязи дорожные проигрывают трейловым', () {
+      final parsed = parseTrackContent(
+        content: _gpx(),
+        withCandidates: false,
+      ).parsed!;
+      final road = buildCalibrationTrack(
+        id: 'r',
+        name: 'mud.gpx',
+        scenario: CalibrationScenario.mud,
+        parsed: parsed,
+        shoe: ShoeKind.road,
+      ).track!;
+      final trail = buildCalibrationTrack(
+        id: 't',
+        name: 'mud.gpx',
+        scenario: CalibrationScenario.mud,
+        parsed: parsed,
+        shoe: ShoeKind.trail,
+      ).track!;
+
+      expect(road.flatPaceSecPerKm, closeTo(300 / 1.23, 1));
+      expect(trail.flatPaceSecPerKm, closeTo(300, 1));
+      expect(road.classes.keys, [SurfaceType.mud]);
+    });
+
     test('трек без времени отклоняется', () {
       const gpx =
           '<gpx><trk><trkseg>'
@@ -173,6 +225,45 @@ void main() {
       );
       expect(built.track, isNull);
       expect(built.error, contains('времени'));
+    });
+  });
+
+  group('обувь в сохранённом треке', () {
+    test('смена обуви пересчитывает агрегаты без исходного GPX', () {
+      final profile = FactorProfile.defaults();
+      final neutral = _track(
+        id: 'city',
+        scenario: CalibrationScenario.city,
+        classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
+      );
+      final road = neutral.withShoe(ShoeKind.road, profile);
+      // Нейтральная сводка — темп в трейловых; для дорожных он был бы меньше.
+      expect(road.flatPaceSecPerKm, closeTo(300 * 0.95, 0.001));
+      expect(
+        road.classes[SurfaceType.asphalt]!.flatPaceSecPerKm,
+        closeTo(300 * 0.95, 0.001),
+      );
+
+      final back = road.withShoe(null, profile);
+      expect(back.flatPaceSecPerKm, closeTo(300, 0.001));
+      expect(back.shoe, isNull);
+
+      final restored = CalibrationTrack.tryFromJson(road.toJson());
+      expect(restored, isNotNull);
+      expect(restored!.shoe, ShoeKind.road);
+      expect(restored.flatPaceSecPerKm, closeTo(285, 0.001));
+    });
+
+    test('старые записи без обуви читаются как нейтральные', () {
+      final json = _track(
+        id: 'old',
+        scenario: CalibrationScenario.city,
+        overallPace: 300,
+      ).toJson();
+      json.remove('shoe');
+      final restored = CalibrationTrack.tryFromJson(json);
+      expect(restored, isNotNull);
+      expect(restored!.shoe, isNull);
     });
   });
 

@@ -182,7 +182,8 @@ class FactorProfile {
     required this.clampMax,
   });
 
-  static const int currentVersion = 1;
+  /// Версия 2: матрица обуви стала относительной к трейловым кроссовкам.
+  static const int currentVersion = 2;
 
   final int version;
   final Map<SurfaceType, double> surface;
@@ -258,42 +259,45 @@ class FactorProfile {
         'frozenTopTempC': -10,
         'frozenTopMinDays': 7,
       },
+      // Относительные множители: трейловые кроссовки = 1.00 на любом
+      // покрытии. Значение < 1 — выигрыш обуви, > 1 — проигрыш. Абсолютная
+      // сложность покрытия уже учтена в `surface` и `wetness` (§7).
       shoes: const {
         ShoeKind.road: {
-          ShoeSurfaceClass.dryAsphalt: 1.00,
-          ShoeSurfaceClass.wetAsphalt: 1.08,
+          ShoeSurfaceClass.dryAsphalt: 0.95,
+          ShoeSurfaceClass.wetAsphalt: 0.97,
           ShoeSurfaceClass.dryDirt: 1.06,
-          ShoeSurfaceClass.wetDirt: 1.15,
-          ShoeSurfaceClass.saturated: 1.35,
+          ShoeSurfaceClass.wetDirt: 1.11,
+          ShoeSurfaceClass.saturated: 1.23,
           ShoeSurfaceClass.grass: 1.05,
-          ShoeSurfaceClass.sand: 1.15,
-          ShoeSurfaceClass.snowPacked: 1.25,
-          ShoeSurfaceClass.snowDeep: 1.60,
-          ShoeSurfaceClass.ford: 1.10,
+          ShoeSurfaceClass.sand: 1.11,
+          ShoeSurfaceClass.snowPacked: 1.11,
+          ShoeSurfaceClass.snowDeep: 1.15,
+          ShoeSurfaceClass.ford: 1.15,
         },
         ShoeKind.trail: {
-          ShoeSurfaceClass.dryAsphalt: 1.02,
-          ShoeSurfaceClass.wetAsphalt: 1.03,
+          ShoeSurfaceClass.dryAsphalt: 1.00,
+          ShoeSurfaceClass.wetAsphalt: 1.00,
           ShoeSurfaceClass.dryDirt: 1.00,
-          ShoeSurfaceClass.wetDirt: 1.04,
-          ShoeSurfaceClass.saturated: 1.10,
+          ShoeSurfaceClass.wetDirt: 1.00,
+          ShoeSurfaceClass.saturated: 1.00,
           ShoeSurfaceClass.grass: 1.00,
-          ShoeSurfaceClass.sand: 1.04,
-          ShoeSurfaceClass.snowPacked: 1.05,
-          ShoeSurfaceClass.snowDeep: 1.20,
-          ShoeSurfaceClass.ford: 1.02,
+          ShoeSurfaceClass.sand: 1.00,
+          ShoeSurfaceClass.snowPacked: 1.00,
+          ShoeSurfaceClass.snowDeep: 1.00,
+          ShoeSurfaceClass.ford: 1.00,
         },
         ShoeKind.spikes: {
-          ShoeSurfaceClass.dryAsphalt: 1.01,
-          ShoeSurfaceClass.wetAsphalt: 1.05,
-          ShoeSurfaceClass.dryDirt: 1.02,
-          ShoeSurfaceClass.wetDirt: 1.08,
-          ShoeSurfaceClass.saturated: 1.20,
+          ShoeSurfaceClass.dryAsphalt: 1.15,
+          ShoeSurfaceClass.wetAsphalt: 1.15,
+          ShoeSurfaceClass.dryDirt: 1.05,
+          ShoeSurfaceClass.wetDirt: 1.00,
+          ShoeSurfaceClass.saturated: 1.09,
           ShoeSurfaceClass.grass: 1.01,
-          ShoeSurfaceClass.sand: 1.08,
-          ShoeSurfaceClass.snowPacked: 1.15,
-          ShoeSurfaceClass.snowDeep: 1.40,
-          ShoeSurfaceClass.ford: 1.05,
+          ShoeSurfaceClass.sand: 1.04,
+          ShoeSurfaceClass.snowPacked: 0.97,
+          ShoeSurfaceClass.snowDeep: 1.00,
+          ShoeSurfaceClass.ford: 0.95,
         },
       },
       heat: const ProfileCurve([
@@ -459,6 +463,14 @@ class FactorProfile {
     final fallback = defaults();
     if (raw is! Map) return fallback;
 
+    final version = _double(raw['version'])?.round() ?? fallback.version;
+    // Версия 1 хранила абсолютные множители обуви: они второй раз платили
+    // за грязь, которую уже учитывало покрытие. Сбрасываем только матрицу
+    // обуви — остальные поля и ручные правки профиля сохраняются.
+    final shoes = version < currentVersion
+        ? fallback.shoes
+        : _shoeMap(raw['shoes'], fallback.shoes);
+
     final soil = _map(raw['soil']);
     final snowRaw = _map(raw['snow']);
     final positive = _map(snowRaw['positiveTemp']);
@@ -468,7 +480,7 @@ class FactorProfile {
     final clampRaw = _map(raw['clamp']);
 
     return FactorProfile(
-      version: _double(raw['version'])?.round() ?? fallback.version,
+      version: version,
       surface: _surfaceMap(raw['surface'], fallback.surface),
       wetness: _wetnessMap(raw['wetness'], fallback.wetness),
       weightTop: _double(soil['weightTop']) ?? fallback.weightTop,
@@ -480,7 +492,7 @@ class FactorProfile {
       dampBelow: _double(soil['dampBelow']) ?? fallback.dampBelow,
       wetBelow: _double(soil['wetBelow']) ?? fallback.wetBelow,
       bog: _stringDoubleMap(raw['bog'], fallback.bog),
-      shoes: _shoeMap(raw['shoes'], fallback.shoes),
+      shoes: shoes,
       heat: ProfileCurve.tryFromJson(raw['heat']) ?? fallback.heat,
       snow: SnowProfile(
         thresholdM: _double(snowRaw['thresholdM']) ?? fallback.snow.thresholdM,

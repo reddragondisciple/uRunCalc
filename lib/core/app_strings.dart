@@ -273,6 +273,12 @@ class AppStrings {
   static const String calibrationApply = 'Применить выбранные';
   static const String calibrationResults = 'Результат';
   static const String calibrationDeleteTrack = 'Удалить трек';
+  static const String calibrationShoesTitle = 'Кроссовки в треке';
+  static const String calibrationShoesHint =
+      'Темп приводится к трейловым кроссовкам, поэтому разница обуви не '
+      'попадает в коэффициент покрытия.';
+  static const String calibrationShoeUnknown = 'обувь не указана';
+  static const String calibrationShoeEdit = 'Изменить обувь';
   static const String calibrationClearAll = 'Удалить все треки';
   static const String calibrationClearTitle = 'Удалить все треки?';
   static const String calibrationClearBody =
@@ -341,8 +347,9 @@ class AppStrings {
       'для будущих дат — прогноз или климатические нормы.';
   static const String environmentShoesTitle = 'Кроссовки';
   static const String environmentShoesHint =
-      'Множитель обуви применяется ко всем участкам относительно трейловых '
-      'кроссовок на природном покрытии.';
+      'Трейловые кроссовки — эталон (1.00). Дорожные легче на асфальте, но '
+      'тяжелее в грязи; трейловый протектор цепляется на асфальте, шипастые '
+      'выигрывают на снегу.';
   static const String environmentStartDate = 'Дата старта';
   static const String environmentStartTime = 'Время старта';
   static const String environmentGroomedSnow = 'Укатанный снег';

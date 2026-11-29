@@ -16,6 +16,8 @@ import '../gpx/gap_model.dart';
 import '../gpx/parsed_track.dart';
 import 'weather_summary.dart';
 import 'environment_data.dart';
+import 'environment_factors.dart';
+import 'factor_profile.dart';
 
 /// Минимальная длина класса в треке, чтобы он попал в регрессию, м.
 const double calibrationMinClassM = 250;
@@ -132,6 +134,29 @@ enum CalibrationScenario {
   }
 }
 
+/// Множитель обуви, на который делится темп трека при загрузке (§4).
+///
+/// Влажность берётся из сценария, а не из погоды: погода в калибровке не
+/// нормализуется, а сценарий «грязь» уже задаёт насыщенный грунт. Благодаря
+/// этому множитель можно пересчитать и при смене обуви в сохранённом треке —
+/// сырые точки для этого не нужны.
+double calibrationShoeFactor({
+  required ShoeKind? shoe,
+  required CalibrationScenario scenario,
+  required SurfaceType surface,
+  required FactorProfile profile,
+}) {
+  if (shoe == null) return 1.0;
+  return shoeFactor(
+    shoe: shoe,
+    surface: surface,
+    wetness: scenario == CalibrationScenario.mud
+        ? Wetness.saturated
+        : Wetness.dry,
+    profile: profile,
+  );
+}
+
 /// Сумма ровного времени и длины по одному покрытию в треке.
 class CalibrationAggregate {
   const CalibrationAggregate({required this.distanceM, required this.flatSec});
@@ -182,6 +207,7 @@ class CalibrationTrack {
     this.region,
     this.avgHeartRate,
     this.weather,
+    this.shoe,
   });
 
   final String id;
@@ -213,6 +239,10 @@ class CalibrationTrack {
   /// Погода за время трека. `null` — данных нет.
   final WeatherSummary? weather;
 
+  /// Обувь, в которой записан трек. Ровный темп уже приведён к эталону —
+  /// трейловым кроссовкам; `null` означает «не указано» (тот же эталон).
+  final ShoeKind? shoe;
+
   bool get hasAutoSurface => classifiedShare > 0.05;
 
   /// В файле есть заметные пропуски времени: часть пути не попала в темп.
@@ -223,6 +253,77 @@ class CalibrationTrack {
 
   /// Город, а если его нет — регион.
   String? get place => city ?? region;
+
+  /// Копия трека с другой обувью. В сохранённых агрегатах темп уже поделён
+  /// на старый множитель, поэтому меняем его на новый по каждому классу —
+  /// исходный GPX для этого не нужен.
+  CalibrationTrack withShoe(ShoeKind? next, FactorProfile profile) {
+    if (next == shoe) return this;
+
+    final nextClasses = <SurfaceType, CalibrationAggregate>{};
+    var flatSec = 0.0;
+    var distanceM = 0.0;
+    for (final entry in classes.entries) {
+      final before = calibrationShoeFactor(
+        shoe: shoe,
+        scenario: scenario,
+        surface: entry.key,
+        profile: profile,
+      );
+      final after = calibrationShoeFactor(
+        shoe: next,
+        scenario: scenario,
+        surface: entry.key,
+        profile: profile,
+      );
+      final aggregate = CalibrationAggregate(
+        distanceM: entry.value.distanceM,
+        flatSec: entry.value.flatSec * after / before,
+      );
+      nextClasses[entry.key] = aggregate;
+      flatSec += aggregate.flatSec;
+      distanceM += aggregate.distanceM;
+    }
+
+    var pace = flatPaceSecPerKm;
+    if (distanceM > 0) {
+      pace = flatSec / distanceM * 1000;
+    } else {
+      final surface = scenario.targetSurface ?? SurfaceType.dirt;
+      final before = calibrationShoeFactor(
+        shoe: shoe,
+        scenario: scenario,
+        surface: surface,
+        profile: profile,
+      );
+      final after = calibrationShoeFactor(
+        shoe: next,
+        scenario: scenario,
+        surface: surface,
+        profile: profile,
+      );
+      pace = flatPaceSecPerKm * after / before;
+    }
+
+    return CalibrationTrack(
+      id: id,
+      name: name,
+      scenario: scenario,
+      totalKm: totalKm,
+      movingKm: movingKm,
+      ascentM: ascentM,
+      flatPaceSecPerKm: pace,
+      classifiedShare: classifiedShare,
+      classes: nextClasses,
+      createdAt: createdAt,
+      gapKm: gapKm,
+      city: city,
+      region: region,
+      avgHeartRate: avgHeartRate,
+      weather: weather,
+      shoe: next,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -242,6 +343,7 @@ class CalibrationTrack {
     if (region != null) 'region': region,
     if (avgHeartRate != null) 'hr': avgHeartRate,
     if (weather != null) 'weather': weather!.toJson(),
+    if (shoe != null) 'shoe': shoe!.name,
   };
 
   static CalibrationTrack? tryFromJson(dynamic raw) {
@@ -291,7 +393,16 @@ class CalibrationTrack {
       region: _string(raw['region']),
       avgHeartRate: _double(raw['hr']),
       weather: WeatherSummary.tryFromJson(raw['weather']),
+      shoe: _shoe(raw['shoe']),
     );
+  }
+
+  static ShoeKind? _shoe(dynamic value) {
+    if (value is! String) return null;
+    for (final kind in ShoeKind.values) {
+      if (kind.name == value) return kind;
+    }
+    return null;
   }
 
   static String? _string(dynamic value) {
@@ -324,7 +435,10 @@ CalibrationBuildResult buildCalibrationTrack({
   String? city,
   String? region,
   WeatherSummary? weather,
+  ShoeKind? shoe,
+  FactorProfile? profile,
 }) {
+  final factors = profile ?? FactorProfile.defaults();
   final track = parsed.track;
   if (track.length < 2) {
     return const CalibrationBuildResult.failure('В треке меньше двух точек.');
@@ -373,7 +487,6 @@ CalibrationBuildResult buildCalibrationTrack({
     final grade = track.hasElevation
         ? (track.eles[i] - track.eles[i - 1]) / d
         : 0.0;
-    final intervalFlatSec = dt / gapFactor(grade);
     final middle =
         (parsed.metrics.cumDist2d[i - 1] + parsed.metrics.cumDist2d[i]) / 2;
 
@@ -381,6 +494,16 @@ CalibrationBuildResult buildCalibrationTrack({
     var type = run?.type ?? scenario.targetSurface ?? SurfaceType.dirt;
     if (run != null) classifiedM += d;
     type = scenario.adjustType(type);
+
+    // Приводим темп к эталону — трейловым кроссовкам: разница обуви не
+    // должна попасть в коэффициент покрытия (§4 документации).
+    final shoeDivisor = calibrationShoeFactor(
+      shoe: shoe,
+      scenario: scenario,
+      surface: type,
+      profile: factors,
+    );
+    final intervalFlatSec = dt / gapFactor(grade) / shoeDivisor;
 
     movingM += d;
     flatSec += intervalFlatSec;
@@ -413,6 +536,7 @@ CalibrationBuildResult buildCalibrationTrack({
       region: region,
       avgHeartRate: track.averageHeartRate,
       weather: weather,
+      shoe: shoe,
     ),
   );
 }

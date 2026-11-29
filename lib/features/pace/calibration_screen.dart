@@ -89,8 +89,99 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
       _tracks.any((track) => track.scenario == CalibrationScenario.city) &&
       _tracks.length > 1;
 
+  /// Выбор обуви для пачки треков. `null` — диалог закрыт без выбора;
+  /// `unspecified` — обувь неизвестна (нейтральный эталон).
+  Future<({bool unspecified, ShoeKind? shoe})?> _pickShoe({
+    ShoeKind? initial,
+    bool unspecifiedInitial = false,
+  }) {
+    var selected = initial ?? ShoeKind.trail;
+    var unspecified = unspecifiedInitial;
+    return showDialog<({bool unspecified, ShoeKind? shoe})>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            return AlertDialog(
+              title: const Text(AppStrings.calibrationShoesTitle),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(AppStrings.calibrationShoesHint),
+                    const SizedBox(height: 8),
+                    RadioGroup<ShoeKind?>(
+                      groupValue: unspecified ? null : selected,
+                      onChanged: (value) => setDialogState(() {
+                        unspecified = value == null;
+                        if (value != null) selected = value;
+                      }),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          RadioListTile<ShoeKind?>(
+                            value: null,
+                            title: const Text(
+                              AppStrings.calibrationShoeUnknown,
+                            ),
+                          ),
+                          for (final kind in ShoeKind.values)
+                            RadioListTile<ShoeKind?>(
+                              value: kind,
+                              title: Text(_shoeLabel(kind)),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text(AppStrings.cancel),
+                ),
+                TextButton(
+                  key: const ValueKey('calibration-shoes-apply'),
+                  onPressed: () => Navigator.pop(dialogContext, (
+                    unspecified: unspecified,
+                    shoe: selected,
+                  )),
+                  child: const Text(AppStrings.apply),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _editShoe(CalibrationTrack track) async {
+    final choice = await _pickShoe(
+      initial: track.shoe,
+      unspecifiedInitial: track.shoe == null,
+    );
+    if (choice == null || !mounted) return;
+    final next = choice.unspecified ? null : choice.shoe;
+    if (next == track.shoe) return;
+    setState(() {
+      final index = _tracks.indexWhere((item) => item.id == track.id);
+      if (index >= 0) {
+        _tracks[index] = _tracks[index].withShoe(next, widget.profile);
+      }
+      _report = null;
+      _selected.clear();
+    });
+    await _store.save(_tracks);
+  }
+
   Future<void> _addTracks(CalibrationScenario scenario) async {
     if (_busy) return;
+    final choice = await _pickShoe();
+    if (choice == null || !mounted) return;
+    final shoe = choice.unspecified ? null : choice.shoe;
     List<PickedTrackFile> files;
     try {
       files = await TrackFilePicker.pickMany();
@@ -153,7 +244,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
               weatherEnabled: wantsWeather,
               startUtc: startUtc,
             ),
-            profile: FactorProfile.defaults(),
+            profile: widget.profile,
             flatPaceSecPerKm: 360,
           );
           if (_autoSurface) runs = data.surface;
@@ -174,6 +265,8 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
         city: place?.city,
         region: place?.region,
         weather: weather,
+        shoe: shoe,
+        profile: widget.profile,
       );
       if (built.track == null) {
         errors.add('${file.name}: ${built.error}');
@@ -408,6 +501,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
                           enabled: !_busy,
                           onAdd: () => _addTracks(scenario),
                           onRemove: _removeTrack,
+                          onEditShoe: _editShoe,
                         ),
                       if (_report != null)
                         _ResultsCard(
@@ -468,6 +562,7 @@ class _ScenarioCard extends StatelessWidget {
     required this.enabled,
     required this.onAdd,
     required this.onRemove,
+    required this.onEditShoe,
   });
 
   final CalibrationScenario scenario;
@@ -475,6 +570,7 @@ class _ScenarioCard extends StatelessWidget {
   final bool enabled;
   final VoidCallback onAdd;
   final ValueChanged<CalibrationTrack> onRemove;
+  final ValueChanged<CalibrationTrack> onEditShoe;
 
   @override
   Widget build(BuildContext context) {
@@ -534,6 +630,20 @@ class _ScenarioCard extends StatelessWidget {
                         _trackMeta(track),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
+                    TextButton(
+                      key: ValueKey('calibration-track-shoe-${track.id}'),
+                      onPressed: enabled ? () => onEditShoe(track) : null,
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        textStyle: const TextStyle(fontSize: 12),
+                      ),
+                      child: Text(
+                        '${_shoeText(track.shoe)} · '
+                        '${AppStrings.calibrationShoeEdit}',
+                      ),
+                    ),
                   ],
                 ),
                 trailing: IconButton(
@@ -780,6 +890,15 @@ class _CheckTile extends StatelessWidget {
     );
   }
 }
+
+String _shoeLabel(ShoeKind kind) => switch (kind) {
+  ShoeKind.road => AppStrings.shoeRoad,
+  ShoeKind.trail => AppStrings.shoeTrail,
+  ShoeKind.spikes => AppStrings.shoeSpikes,
+};
+
+String _shoeText(ShoeKind? shoe) =>
+    shoe == null ? AppStrings.calibrationShoeUnknown : _shoeLabel(shoe);
 
 String _qualityLabel(CalibrationQuality quality) => switch (quality) {
   CalibrationQuality.strong => AppStrings.calibrationQualityStrong,

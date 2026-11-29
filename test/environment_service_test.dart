@@ -283,8 +283,8 @@ void main() {
     final run = data.surface.first;
     expect(run.wetness, Wetness.saturated);
     expect(run.type, SurfaceType.mud);
-    expect(run.shoeFactor, closeTo(1.35, 0.001));
-    // 1.45 × 1.20 × 1.35 выходит за верхний предел и зажимается в 2.00.
+    expect(run.shoeFactor, closeTo(1.23, 0.001));
+    // 1.45 × 1.20 × 1.23 выходит за верхний предел и зажимается в 2.00.
     expect(run.factor, closeTo(2.0, 0.001));
   });
 

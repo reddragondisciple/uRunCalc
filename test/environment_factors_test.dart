@@ -108,7 +108,7 @@ void main() {
       );
     });
 
-    test('road shoes on saturated ground are 1.35', () {
+    test('road shoes on saturated ground are 1.23 relative to trail', () {
       expect(
         shoeFactor(
           shoe: ShoeKind.road,
@@ -116,7 +116,7 @@ void main() {
           wetness: Wetness.saturated,
           profile: profile,
         ),
-        closeTo(1.35, 0.001),
+        closeTo(1.23, 0.001),
       );
       expect(
         shoeFactor(
@@ -127,6 +127,7 @@ void main() {
         ),
         closeTo(1.00, 0.001),
       );
+      // Не выбрана модель — нейтральный эталон, а не трейловый штраф.
       expect(
         shoeFactor(
           shoe: null,
@@ -134,7 +135,45 @@ void main() {
           wetness: Wetness.saturated,
           profile: profile,
         ),
-        closeTo(1.10, 0.001),
+        closeTo(1.00, 0.001),
+      );
+    });
+
+    test('road wins on asphalt, trail wins in mud', () {
+      final roadAsphalt = shoeFactor(
+        shoe: ShoeKind.road,
+        surface: SurfaceType.asphalt,
+        wetness: Wetness.dry,
+        profile: profile,
+      );
+      final trailAsphalt = shoeFactor(
+        shoe: ShoeKind.trail,
+        surface: SurfaceType.asphalt,
+        wetness: Wetness.dry,
+        profile: profile,
+      );
+      final roadMud = shoeFactor(
+        shoe: ShoeKind.road,
+        surface: SurfaceType.mud,
+        wetness: Wetness.saturated,
+        profile: profile,
+      );
+      final trailMud = shoeFactor(
+        shoe: ShoeKind.trail,
+        surface: SurfaceType.mud,
+        wetness: Wetness.saturated,
+        profile: profile,
+      );
+      expect(roadAsphalt, lessThan(trailAsphalt));
+      expect(roadMud, greaterThan(trailMud));
+      expect(
+        surfaceFactor(
+              surface: SurfaceType.mud,
+              wetness: Wetness.saturated,
+              profile: profile,
+            ) *
+            trailMud,
+        closeTo(1.74, 0.001),
       );
     });
   });
@@ -299,7 +338,11 @@ void main() {
       expect(restored.surface[SurfaceType.dirt], 1.05);
       expect(restored.surface[SurfaceType.pavingStones], 1.03);
       expect(restored.wetness[Wetness.saturated], 1.20);
-      expect(restored.shoes[ShoeKind.road]![ShoeSurfaceClass.saturated], 1.35);
+      expect(restored.shoes[ShoeKind.road]![ShoeSurfaceClass.saturated], 1.23);
+      expect(
+        restored.shoes[ShoeKind.spikes]![ShoeSurfaceClass.snowPacked],
+        0.97,
+      );
       expect(restored.heat.at(35), closeTo(1.20, 0.001));
       expect(restored.bog['frozenTop'], 1.20);
       expect(restored.snow.depthCoeff, 0.21);
@@ -330,7 +373,30 @@ void main() {
 
       expect(
         restored.shoes[ShoeKind.spikes]![ShoeSurfaceClass.saturated],
-        1.20,
+        1.09,
+      );
+    });
+
+    test('version 1 profile drops only the old shoe matrix', () {
+      final json = profile.toJson();
+      json['version'] = 1;
+      json['surface'] = {'asphalt': 1.00, 'dirt': 1.07};
+      json['shoes'] = {
+        'road': {'saturated': 9.0},
+        'trail': {'saturated': 9.0},
+        'spikes': {'saturated': 9.0},
+      };
+
+      final restored = FactorProfile.tryFromJson(json);
+
+      expect(restored.version, 1);
+      expect(restored.surface[SurfaceType.dirt], 1.07);
+      expect(restored.dryBelow, 0.25);
+      expect(restored.shoes[ShoeKind.road]![ShoeSurfaceClass.saturated], 1.23);
+      expect(restored.shoes[ShoeKind.trail]![ShoeSurfaceClass.saturated], 1.00);
+      expect(
+        restored.shoes[ShoeKind.spikes]![ShoeSurfaceClass.saturated],
+        1.09,
       );
     });
   });

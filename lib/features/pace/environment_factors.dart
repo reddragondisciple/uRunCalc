@@ -102,7 +102,8 @@ double surfaceFactor({
   return clampDouble(typePart * wetPart, profile.clampMin, profile.clampMax);
 }
 
-/// Строка матрицы кроссовок для участка (§7).
+/// Строка матрицы кроссовок для участка (§7). Грязь — отдельный класс:
+/// насыщенный грунт уже превращён в `mud` и не должен попадать в мокрый грунт.
 ShoeSurfaceClass shoeSurfaceClass({
   required SurfaceType surface,
   required Wetness wetness,
@@ -143,7 +144,11 @@ ShoeSurfaceClass shoeSurfaceClass({
   }
 }
 
-/// Множитель обуви. Если модель не выбрана, считаем трейловые кроссовки.
+/// Относительный множитель обуви (§7): эталон — трейловые кроссовки, для
+/// них на любом покрытии возвращается 1.00. Значения меньше единицы означают
+/// выигрыш обуви на этом покрытии, больше единицы — проигрыш. Абсолютная
+/// сложность участка уже учтена [surfaceFactor], поэтому обувь не добавляет
+/// второй штраф за грязь, снег и т.п. Если модель не выбрана — трейловые.
 double shoeFactor({
   required ShoeKind? shoe,
   required SurfaceType surface,
