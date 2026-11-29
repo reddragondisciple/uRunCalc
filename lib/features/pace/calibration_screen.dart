@@ -14,7 +14,6 @@ import 'environment_service.dart';
 import 'factor_profile.dart';
 import 'pace_gpx_import_ui.dart';
 import 'track_location_provider.dart';
-import 'worldcover_provider.dart';
 
 /// Полноэкранный инструмент калибровки по личным трекам.
 ///
@@ -42,8 +41,7 @@ class CalibrationScreen extends StatefulWidget {
 class _CalibrationScreenState extends State<CalibrationScreen> {
   final CalibrationTrackStore _store = CalibrationTrackStore();
   late final EnvironmentService _service =
-      widget.environmentService ??
-      EnvironmentService(raster: WorldCoverProvider());
+      widget.environmentService ?? EnvironmentService.withDefaultRasters();
   late final TrackPlaceProvider _places =
       widget.placeProvider ?? NominatimPlaceProvider();
   final ScrollController _scroll = ScrollController();

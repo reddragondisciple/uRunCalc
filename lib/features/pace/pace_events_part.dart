@@ -471,7 +471,7 @@ extension _PaceEventsPart on _PaceViewState {
     await FactorProfileStore().save(updated);
     if (!mounted) return;
     _factorProfile = updated;
-    await _environmentCache.remove(_currentTrackKey());
+    await _environmentCache.removeTrack(_currentTrackKey());
     if (!mounted) return;
     _update(() => _environmentReady = false, persist: false);
     unawaited(_refreshEnvironment());
@@ -492,7 +492,7 @@ extension _PaceEventsPart on _PaceViewState {
     if (!mounted) return;
     _factorProfile = updated;
     _calibrationTracks = null;
-    await _environmentCache.remove(_currentTrackKey());
+    await _environmentCache.removeTrack(_currentTrackKey());
     if (!mounted) return;
     _update(() => _environmentReady = false, persist: false);
     unawaited(_refreshEnvironment());
@@ -504,42 +504,135 @@ extension _PaceEventsPart on _PaceViewState {
   }
 
   /// Покрытие, влажность, болота и броды считаются автоматически по треку.
-  /// Диалог пока только подтверждает включение: ручного ввода пока нет.
+  /// Здесь же выбирается растровый источник: он хранится в настройках
+  /// дистанции, а не глобально. Кнопка сравнения открывает отдельный экран
+  /// и не меняет выбранный источник.
   Future<void> _showSurfaceDialog() async {
     if (!_requireTrackForEnvironment()) return;
 
-    final apply = await showDialog<bool>(
+    var selected = _environment.surfaceRaster;
+    final result = await showDialog<_SurfaceDialogResult>(
       context: context,
       builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text(AppStrings.environmentSurfaceTitle),
-          content: const Text(AppStrings.environmentSurfaceHint),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text(AppStrings.cancel),
-            ),
-            if (_environment.surfaceEnabled)
-              TextButton(
-                key: const ValueKey('environment-surface-disable'),
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text(AppStrings.environmentDisable),
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text(AppStrings.environmentSurfaceTitle),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(AppStrings.environmentSurfaceHint),
+                    const SizedBox(height: 16),
+                    Text(
+                      AppStrings.environmentSurfaceSource,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      AppStrings.environmentSurfaceSourceHint,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 4),
+                    for (final source in SurfaceRasterSource.values)
+                      RadioListTile<SurfaceRasterSource>(
+                        key: ValueKey(
+                          'environment-surface-source-${source.id}',
+                        ),
+                        value: source,
+                        groupValue: selected,
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        onChanged: (value) {
+                          if (value == null) return;
+                          setDialogState(() => selected = value);
+                        },
+                        title: Text(source.label),
+                        subtitle: Text(source.classesHint),
+                      ),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      key: const ValueKey('environment-surface-compare'),
+                      onPressed: () => Navigator.pop(
+                        dialogContext,
+                        _SurfaceDialogResult(
+                          apply: _environment.surfaceEnabled,
+                          source: selected,
+                          compare: true,
+                        ),
+                      ),
+                      icon: const Icon(Icons.compare_arrows),
+                      label: const Text(AppStrings.environmentSurfaceCompare),
+                    ),
+                    Text(
+                      AppStrings.environmentSurfaceCompareHint,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
-            FilledButton(
-              key: const ValueKey('environment-surface-apply'),
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text(AppStrings.apply),
-            ),
-          ],
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text(AppStrings.cancel),
+                ),
+                if (_environment.surfaceEnabled)
+                  TextButton(
+                    key: const ValueKey('environment-surface-disable'),
+                    onPressed: () => Navigator.pop(
+                      dialogContext,
+                      _SurfaceDialogResult(apply: false, source: selected),
+                    ),
+                    child: const Text(AppStrings.environmentDisable),
+                  ),
+                FilledButton(
+                  key: const ValueKey('environment-surface-apply'),
+                  onPressed: () => Navigator.pop(
+                    dialogContext,
+                    _SurfaceDialogResult(apply: true, source: selected),
+                  ),
+                  child: const Text(AppStrings.apply),
+                ),
+              ],
+            );
+          },
         );
       },
     );
 
-    if (!mounted || apply == null) return;
+    if (!mounted || result == null) return;
+    if (result.compare) {
+      await _openRasterComparison();
+      return;
+    }
     _update(() {
-      _environment = _environment.copyWith(surfaceEnabled: apply);
+      _environment = _environment.copyWith(
+        surfaceEnabled: result.apply,
+        surfaceRaster: result.source,
+      );
     });
-    unawaited(_refreshEnvironment());
+    unawaited(_restoreEnvironmentOrRefresh(force: true));
+  }
+
+  /// Открывает сравнение источников на текущем треке. OSM и расчёты не
+  /// меняют таблицу: экран только показывает, где растр сходится с OSM и
+  /// другим растром.
+  Future<void> _openRasterComparison() async {
+    final parsed = _loadedTrack;
+    if (parsed == null) return;
+    final profile = _factorProfile ??= await FactorProfileStore().load();
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => RasterComparisonScreen(
+          parsed: parsed,
+          settings: _environment.copyWith(surfaceEnabled: true),
+          profile: profile,
+          service: _environmentService,
+        ),
+      ),
+    );
   }
 
   /// Погода: дата и время старта плюс переключатель укатанного снега.
@@ -659,7 +752,7 @@ extension _PaceEventsPart on _PaceViewState {
       _update(() {
         _environment = _environment.copyWith(weatherEnabled: false);
       });
-      unawaited(_refreshEnvironment());
+      unawaited(_restoreEnvironmentOrRefresh(force: true));
       return;
     }
     final startLocal = DateTime(
@@ -676,7 +769,7 @@ extension _PaceEventsPart on _PaceViewState {
         startUtc: startLocal.toUtc(),
       );
     });
-    unawaited(_refreshEnvironment());
+    unawaited(_restoreEnvironmentOrRefresh(force: true));
   }
 
   /// Кроссовки: один глобальный множитель на всю таблицу.
@@ -756,7 +849,7 @@ extension _PaceEventsPart on _PaceViewState {
           ? _environment.copyWith(shoesEnabled: false)
           : _environment.copyWith(shoesEnabled: true, shoe: result.shoe);
     });
-    unawaited(_refreshEnvironment());
+    unawaited(_restoreEnvironmentOrRefresh(force: true));
   }
 
   /// Дальше 16 дней Open-Meteo прогноза не даёт: будут климатические нормы.
@@ -778,22 +871,46 @@ extension _PaceEventsPart on _PaceViewState {
     unawaited(_restoreEnvironmentOrRefresh());
   }
 
-  Future<void> _restoreEnvironmentOrRefresh() async {
-    if (_environmentReady) return;
-    final key = _currentTrackKey();
+  /// Ключ кэша окружения: трек + источник + настройки, влияющие на результат.
+  ///
+  /// Кроссовки, укатанный снег и время старта входят в отпечаток, поэтому
+  /// переключение туда-обратно восстанавливает уже посчитанные данные, а не
+  /// тянет сеть заново.
+  String _environmentCacheKey([EnvironmentSettings? settings]) {
+    final current = settings ?? _environment;
+    final flags = <String>[
+      current.surfaceEnabled ? '1' : '0',
+      current.weatherEnabled ? '1' : '0',
+      current.shoesEnabled ? '1' : '0',
+      current.groomedSnow ? '1' : '0',
+      '${current.startUtc?.millisecondsSinceEpoch ?? 0}',
+      current.shoe?.name ?? '-',
+    ];
+    return '${_currentTrackKey()}'
+        '|${surfaceRasterFingerprint(current.surfaceRaster)}'
+        '|${flags.join(':')}';
+  }
+
+  /// Сначала пробуем восстановить результат из кэша, и только при промахе
+  /// идём в сеть. [force] нужен после диалогов: флаг готовности ещё может
+  /// относиться к предыдущим настройкам.
+  Future<void> _restoreEnvironmentOrRefresh({bool force = false}) async {
+    if (_environmentReady && !force) return;
+    final key = _environmentCacheKey();
     final cached = await _environmentCache.read(key);
-    if (!mounted || key != _currentTrackKey()) return;
-    if (cached != null && cached.settings == _environment) {
-      _update(() {
-        _environmentData = cached;
-        _environmentReady = true;
-        _environmentLoading = false;
-      }, persist: false);
-      _recomputeMountainPlan();
+    if (!mounted ||
+        key != _environmentCacheKey() ||
+        cached?.settings != _environment) {
+      if (!mounted) return;
+      await _refreshEnvironment();
       return;
     }
-    if (!mounted) return;
-    await _refreshEnvironment();
+    _update(() {
+      _environmentData = cached;
+      _environmentReady = true;
+      _environmentLoading = false;
+    }, persist: false);
+    _recomputeMountainPlan();
   }
 
   /// Пересчитывает окружение после применения галочек. Сеть может отвечать
@@ -802,7 +919,7 @@ extension _PaceEventsPart on _PaceViewState {
     final request = ++_environmentRequest;
     final parsed = _loadedTrack;
     final settings = _environment;
-    final cacheKey = _currentTrackKey();
+    final cacheKey = _environmentCacheKey(settings);
     if (parsed == null || !settings.anyEnabled) {
       if (!mounted) return;
       _update(() {
@@ -1519,6 +1636,19 @@ extension _PaceEventsPart on _PaceViewState {
       child: button,
     );
   }
+}
+
+/// Результат диалога покрытия: включение, источник и переход к сравнению.
+class _SurfaceDialogResult {
+  const _SurfaceDialogResult({
+    required this.apply,
+    required this.source,
+    this.compare = false,
+  });
+
+  final bool apply;
+  final SurfaceRasterSource source;
+  final bool compare;
 }
 
 /// Результат диалога погоды. `disabled` отделяет «Отключить» от «Отмены»:

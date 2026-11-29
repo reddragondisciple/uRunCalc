@@ -14,11 +14,11 @@ import 'environment_data.dart';
 class EnvironmentCacheStore {
   EnvironmentCacheStore({
     this.storageKey = defaultStorageKey,
-    this.maxEntries = 12,
+    this.maxEntries = 24,
   });
 
-  static const String defaultStorageKey = 'environment_cache_v3';
-  static const int _schemaVersion = 1;
+  static const String defaultStorageKey = 'environment_cache_v4';
+  static const int _schemaVersion = 2;
 
   final String storageKey;
 
@@ -72,6 +72,21 @@ class EnvironmentCacheStore {
   Future<void> remove(String trackKey) async {
     await ensureLoaded();
     if (_entries!.remove(trackKey) != null) await _flush();
+  }
+
+  /// Удаляет все варианты трека: ключи с отпечатком источника имеют вид
+  /// `trackKey|worldcover-2021@1`. Нужно после правки коэффициентов, чтобы
+  /// не остался результат, посчитанный по старому профилю.
+  Future<void> removeTrack(String trackKey) async {
+    await ensureLoaded();
+    final keys = _entries!.keys
+        .where((key) => key == trackKey || key.startsWith('$trackKey|'))
+        .toList();
+    if (keys.isEmpty) return;
+    for (final key in keys) {
+      _entries!.remove(key);
+    }
+    await _flush();
   }
 
   /// Полная очистка — например, для тестов или будущей настройки.

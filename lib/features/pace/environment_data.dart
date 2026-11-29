@@ -5,6 +5,8 @@
 /// таблицы без блока `environment` читаются как «всё выключено».
 library;
 
+import 'raster_sources.dart';
+
 /// Откуда взята погода.
 enum WeatherMode { forecast, normals, historical }
 
@@ -48,6 +50,7 @@ class EnvironmentSettings {
     this.weatherEnabled = false,
     this.shoesEnabled = false,
     this.groomedSnow = false,
+    this.surfaceRaster = defaultSurfaceRasterSource,
     this.startUtc,
     this.shoe,
   });
@@ -57,6 +60,10 @@ class EnvironmentSettings {
   final bool surfaceEnabled;
   final bool weatherEnabled;
   final bool shoesEnabled;
+
+  /// Растровый источник, уточняющий покрытие. Старые таблицы без поля
+  /// читаются как WorldCover 2021.
+  final SurfaceRasterSource surfaceRaster;
 
   /// Укатанный/натоптанный снег. По умолчанию выключено.
   final bool groomedSnow;
@@ -74,6 +81,7 @@ class EnvironmentSettings {
     bool? weatherEnabled,
     bool? shoesEnabled,
     bool? groomedSnow,
+    SurfaceRasterSource? surfaceRaster,
     DateTime? startUtc,
     ShoeKind? shoe,
     bool clearStart = false,
@@ -84,6 +92,7 @@ class EnvironmentSettings {
       weatherEnabled: weatherEnabled ?? this.weatherEnabled,
       shoesEnabled: shoesEnabled ?? this.shoesEnabled,
       groomedSnow: groomedSnow ?? this.groomedSnow,
+      surfaceRaster: surfaceRaster ?? this.surfaceRaster,
       startUtc: clearStart ? null : (startUtc ?? this.startUtc),
       shoe: clearShoe ? null : (shoe ?? this.shoe),
     );
@@ -94,6 +103,7 @@ class EnvironmentSettings {
     'weatherEnabled': weatherEnabled,
     'shoesEnabled': shoesEnabled,
     'groomedSnow': groomedSnow,
+    'surfaceRaster': surfaceRaster.id,
     if (startUtc != null) 'startUtcMs': startUtc!.millisecondsSinceEpoch,
     if (shoe != null) 'shoe': shoe!.name,
   };
@@ -106,6 +116,7 @@ class EnvironmentSettings {
           weatherEnabled == other.weatherEnabled &&
           shoesEnabled == other.shoesEnabled &&
           groomedSnow == other.groomedSnow &&
+          surfaceRaster == other.surfaceRaster &&
           startUtc == other.startUtc &&
           shoe == other.shoe;
 
@@ -115,6 +126,7 @@ class EnvironmentSettings {
     weatherEnabled,
     shoesEnabled,
     groomedSnow,
+    surfaceRaster,
     startUtc,
     shoe,
   );
@@ -134,6 +146,9 @@ class EnvironmentSettings {
       groomedSnow: raw['groomedSnow'] is bool
           ? raw['groomedSnow'] as bool
           : false,
+      surfaceRaster: surfaceRasterSourceFromId(
+        raw['surfaceRaster'] is String ? raw['surfaceRaster'] as String : null,
+      ),
       startUtc: _readDateTime(raw['startUtcMs']),
       shoe: _readShoe(raw['shoe']),
     );

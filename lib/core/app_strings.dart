@@ -305,6 +305,36 @@ class AppStrings {
   static const String environmentSurfaceHint =
       'Тип покрытия, влажность, болота и броды определяются автоматически '
       'по треку: OSM, растрам и погодным API.';
+  static const String environmentSurfaceSource = 'Источник растра';
+  static const String environmentSurfaceSourceHint =
+      'Растр уточняет покрытие только там, где OSM не указал surface. '
+      'Явные теги OSM всегда важнее.';
+  static const String environmentSurfaceCompare = 'Сравнить источники';
+  static const String environmentSurfaceCompareHint =
+      'Отдельный экран: покрытие, расхождения и вода по каждому источнику.';
+
+  // Сравнение растровых источников.
+  static const String rasterComparisonTitle = 'Сравнение источников';
+  static const String rasterComparisonLoading = 'Считаем источники по треку…';
+  static const String rasterComparisonRefresh = 'Пересчитать';
+  static const String rasterComparisonNoTrack = 'Сначала загрузите трек';
+  static const String rasterComparisonOsm = 'OSM без растра';
+  static const String rasterComparisonCoverage = 'Покрытие';
+  static const String rasterComparisonWetland = 'Болото';
+  static const String rasterComparisonWater = 'Вода';
+  static const String rasterComparisonNoData = 'Нет данных';
+  static const String rasterComparisonAgreement = 'Совпадение';
+  static const String rasterComparisonDisagreements = 'Расхождения';
+  static const String rasterComparisonNoDisagreements =
+      'Источники совпали на всём треке';
+  static const String rasterComparisonWaterLayer = 'JRC: вода на треке';
+  static const String rasterComparisonNoWater = 'Вода на треке не найдена';
+  static const String rasterComparisonPossibleFord = 'возможный брод';
+  static const String rasterComparisonPermanent = 'постоянная';
+  static const String rasterComparisonSeasonal = 'сезонная';
+  static const String rasterComparisonNote =
+      'Растр не назначает брод: короткое пересечение воды — только подсказка. '
+      'Решение остаётся за OSM и ручными метками.';
   static const String environmentWeatherTitle = 'Погода';
   static const String environmentWeatherHint =
       'Погода берётся по координатам и времени старта. Для истории — архив, '

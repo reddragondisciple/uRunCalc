@@ -135,7 +135,8 @@ Map<String, dynamic> _state() => {
 };
 
 String _cacheKey() =>
-    '${trackDistanceKey('GRUT', 'T100')}/primary/primary.gpx/1';
+    '${trackDistanceKey('GRUT', 'T100')}/primary/primary.gpx/1'
+    '|worldcover-2021@1|1:0:0:0:0:-';
 
 EnvironmentData _cachedEnvironment() => const EnvironmentData(
   settings: EnvironmentSettings(surfaceEnabled: true),
@@ -211,7 +212,7 @@ void main() {
     SharedPreferences.setMockInitialValues({
       'app_mode_v1': 'simple',
       'ultra_state_v1': jsonEncode(_state()),
-      'environment_cache_v3': _cacheJson(),
+      'environment_cache_v4': _cacheJson(),
     });
 
     debugTrackFileStoreOverride = _MemoryTrackStore({

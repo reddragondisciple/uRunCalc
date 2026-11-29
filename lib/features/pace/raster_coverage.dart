@@ -36,9 +36,18 @@ class RasterCandidate {
 
 /// Результат растрового сэмплирования: кандидаты выровнены по точкам.
 class RasterCoverageResult {
-  const RasterCoverageResult({required this.candidates, this.warning});
+  const RasterCoverageResult({
+    required this.candidates,
+    this.codes = const [],
+    this.warning,
+  });
 
   final List<RasterCandidate?> candidates;
+
+  /// Исходные коды классов, выровненные по точкам. Нужны экрану сравнения,
+  /// чтобы отличать воду и облака от «нет данных». В расчёте темпа не
+  /// используются.
+  final List<int?> codes;
   final String? warning;
 }
 
@@ -69,4 +78,15 @@ class RasterCoverageException implements Exception {
 
   @override
   String toString() => 'RasterCoverageException: $message';
+}
+
+/// Тайла нет: океан, полярная область или другой лист покрытия. Это не
+/// сетевая ошибка, поэтому провайдер не должен показывать предупреждение.
+class RasterTileMissingException implements Exception {
+  const RasterTileMissingException(this.tile);
+
+  final String tile;
+
+  @override
+  String toString() => 'RasterTileMissingException: $tile';
 }

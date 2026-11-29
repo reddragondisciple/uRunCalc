@@ -118,14 +118,28 @@
 - `environment_factors.dart` — влажность почвы, мокрость, грязь, покрытие,
   обувь, жара, снег и зимнее болото;
 - `environment_sampling.dart` — отбор погодных точек и точек классификации;
-- `environment_service.dart` — сборка OSM + растра + погоды + множителей;
-- `environment_cache.dart` — кэш посчитанного окружения;
+- `environment_service.dart` — сборка OSM + растра + погоды + множителей и
+  сравнение источников на треке; кэши OSM, покрытия и погоды до 8 вариантов,
+  чтобы смена кроссовок/источника не повторяла запросы;
+- `environment_cache.dart` — кэш посчитанного окружения; ключ включает
+  отпечаток растра и настроек (`environment_cache_v4`);
 - `weather_provider.dart`, `weather_fallback_provider.dart`,
   `weather_summary.dart` — Open-Meteo, резервные данные и сводки;
 - `nasa_power_provider.dart` — резервный источник погоды;
 - `osm_provider.dart` — Overpass с зеркалами и backoff;
-- `raster_coverage.dart`, `worldcover_provider.dart` — растровое покрытие
-  ESA WorldCover;
+- `raster_coverage.dart` — контракт растрового кандидата;
+- `raster_sources.dart` — реестр источников (id, версия, вес, атрибуция),
+  выбор хранится в настройках дистанции;
+- `cog_tile_reader.dart` — общее чтение COG по HTTP Range, выбор обзорного
+  уровня и пересчёт WGS84 → UTM;
+- `worldcover_provider.dart`, `io_lulc_provider.dart`, `io_lulc_tile.dart` —
+  ESA WorldCover 2021 и IO LULC 2021;
+- `copernicus_lc100_provider.dart` — LC100 2019 с Zenodo, третий источник
+  только по явному выбору (`defaultComparisonSources` его не содержит);
+- `jrc_water_provider.dart`, `jrc_water_tile.dart` — водный слой JRC GSW
+  2020 (только сравнение, не множители темпа);
+- `raster_comparison.dart`, `raster_comparison_screen.dart` — статистика по
+  длине трека, расхождения и отдельный экран сравнения;
 - `factor_profile.dart`, `factor_profile_screen.dart` — профиль
   коэффициентов и его редактор;
 - `calibration.dart`, `calibration_store.dart`,
@@ -204,9 +218,12 @@
   `environment_factors_test`, `environment_sampling_test`,
   `environment_service_test`, `environment_status_test`,
   `environment_cache_test`, `environment_cache_widget_test`,
+  `environment_cache_reuse_test`,
   `weather_provider_test`, `weather_fallback_test`, `weather_summary_test`,
   `nasa_power_provider_test`, `osm_provider_test`, `osm_api_provider_test`,
-  `osm_network_test`, `worldcover_provider_test`, `track_location_provider_test`,
+  `osm_network_test`, `worldcover_provider_test`, `raster_sources_test`,
+  `raster_source_selection_test`,
+  `track_location_provider_test`,
   `calibration_test`, `calibration_screen_test`,
   `factor_profile_screen_test`, `pace_prediction_test`.
 - **Time и печать**: `time_calculator_test`, `time_math_test`,

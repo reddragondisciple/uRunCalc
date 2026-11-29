@@ -4,20 +4,27 @@
 /// [EnvironmentData] уже готов для плана и графика.
 library;
 
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
 import '../gpx/parsed_track.dart';
+import 'copernicus_lc100_provider.dart';
 import 'environment_data.dart';
 import 'environment_factors.dart';
 import 'environment_sampling.dart';
 import 'factor_profile.dart';
+import 'io_lulc_provider.dart';
+import 'jrc_water_provider.dart';
 import 'nasa_power_provider.dart';
 import 'osm_provider.dart';
+import 'raster_comparison.dart';
 import 'raster_coverage.dart';
+import 'raster_sources.dart';
 import 'weather_fallback_provider.dart';
 import 'weather_provider.dart';
+import 'worldcover_provider.dart';
 
 /// Короткое описание сетевой ошибки для предупреждения и logcat.
 ///
@@ -35,6 +42,8 @@ class EnvironmentService {
     OsmProvider? osm,
     WeatherProvider? weather,
     RasterCoverageProvider? raster,
+    Map<SurfaceRasterSource, RasterCoverageProvider>? rasterProviders,
+    JrcWaterProvider? water,
   }) : _osm =
            osm ??
            FallbackOsmProvider(
@@ -47,28 +56,55 @@ class EnvironmentService {
              primary: OpenMeteoProvider(),
              fallback: NasaPowerProvider(),
            ),
-       _raster = raster ?? const NoopRasterCoverageProvider();
+       _raster = raster ?? const NoopRasterCoverageProvider(),
+       _rasterProviders = rasterProviders ?? const {},
+       _water = water;
+
+  /// Сервис с реальными сетевыми источниками для приложения.
+  factory EnvironmentService.withDefaultRasters() {
+    return EnvironmentService(
+      rasterProviders: {
+        SurfaceRasterSource.worldCover2021: WorldCoverProvider(),
+        SurfaceRasterSource.ioLulc2021: IoLulcProvider(),
+        SurfaceRasterSource.copernicusLc1002019: CopernicusLc100Provider(),
+      },
+      water: JrcWaterProvider(),
+    );
+  }
 
   final OsmProvider _osm;
   final WeatherProvider _weather;
+
+  /// Старый одиночный провайдер: используется тестами и как fallback, если
+  /// в карте нет выбранного источника.
   final RasterCoverageProvider _raster;
+  final Map<SurfaceRasterSource, RasterCoverageProvider> _rasterProviders;
+  final JrcWaterProvider? _water;
 
-  /// OSM не зависит от времени и погоды: при итерациях погоды и повторном
-  /// включении галочек запрашиваем Overpass один раз на трек.
-  String? _osmCacheKey;
-  OsmData? _osmCache;
+  RasterCoverageProvider _rasterFor(SurfaceRasterSource source) =>
+      _rasterProviders[source] ?? _raster;
 
-  /// Ключ трека, для которого OSM уже не ответил. Итерации времени прибытия
-  /// переиспользуют эту неудачу, чтобы не ждать сеть по второму кругу.
-  String? _osmFailedKey;
-  String? _osmFailedReason;
+  /// Сколько вариантов трека/настроек держим в памяти. Этого хватает, чтобы
+  /// переключатель источников и кроссовок не дёргал сеть повторно.
+  static const int _maxCachedVariants = 8;
 
-  /// Готовые участки покрытия (OSM + растр). Кэшируем только если оба
-  /// источника ответили успешно, иначе следующий расчёт повторит растр.
-  String? _surfaceCacheKey;
-  OsmSurfaceResult? _surfaceCache;
+  /// OSM не зависит от покрытия и погоды: один и тот же трек переиспользуется
+  /// при смене растра, кроссовок и времени старта.
+  final Map<String, OsmData> _osmCache = {};
 
-  /// Ключ трека, для которого растр уже не ответил.
+  /// Ключи треков, для которых OSM уже не ответил. Итерации времени прибытия
+  /// переиспользуют неудачу, чтобы не ждать сеть по второму кругу.
+  final Map<String, String> _osmFailed = {};
+
+  /// Готовые участки покрытия (OSM + растр) по ключу трека и растра.
+  /// Переключение источника туда-обратно не пересчитывает покрытие.
+  final Map<String, OsmSurfaceResult> _surfaceCache = {};
+
+  /// Погода по сигнатуре запроса. Смена кроссовок не меняет точков погоды,
+  /// поэтому повторного запроса к API нет.
+  final Map<String, WeatherFetchResult> _weatherCache = {};
+
+  /// Ключ трека/растра, для которого растр уже не ответил.
   String? _rasterFailedKey;
   String? _rasterFailedReason;
 
@@ -98,51 +134,39 @@ class EnvironmentService {
 
     final pointsKey = _pointsKey(surfacePoints);
     final needsRaster = settings.surfaceEnabled || settings.shoesEnabled;
-    final surfaceKey = '$pointsKey|raster:${needsRaster ? 1 : 0}';
+    final source = settings.surfaceRaster;
+    final rasterKey = needsRaster ? '${source.id}@${source.version}' : 'none';
+    final surfaceKey = '$pointsKey|raster:$rasterKey';
     OsmSurfaceResult surfaceResult;
-    if (_surfaceCacheKey == surfaceKey && _surfaceCache != null) {
-      surfaceResult = _surfaceCache!;
+    final cachedSurface = _surfaceCache[surfaceKey];
+    if (cachedSurface != null) {
+      surfaceResult = cachedSurface;
     } else {
-      OsmData osmData;
-      var osmOk = true;
-      if (_osmCacheKey == pointsKey && _osmCache != null) {
-        osmData = _osmCache!;
-        if (osmData.warning != null) warning.add(osmData.warning!);
-      } else if (!retryFailed && _osmFailedKey == pointsKey) {
-        osmData = const OsmData();
-        warning.add(_osmWarning(_osmFailedReason));
-        osmOk = false;
-      } else {
-        try {
-          osmData = await _osm.fetch(points: surfacePoints);
-          _osmCacheKey = pointsKey;
-          _osmCache = osmData;
-          _osmFailedKey = null;
-          _osmFailedReason = null;
-          if (osmData.warning != null) warning.add(osmData.warning!);
-        } catch (error) {
-          osmData = const OsmData();
-          _osmFailedKey = pointsKey;
-          _osmFailedReason = environmentErrorReason(error);
-          warning.add(_osmWarning(_osmFailedReason));
-          // Сетевую ошибку не кэшируем: следующий пересчёт попробует снова.
-          osmOk = false;
-        }
-      }
+      final osm = await _fetchOsm(
+        points: surfacePoints,
+        pointsKey: pointsKey,
+        warning: warning,
+        retryFailed: retryFailed,
+      );
+      final osmData = osm.data;
+      final osmOk = osm.ok;
 
       var rasterSamples = const <RasterCandidate?>[];
       var rasterOk = true;
+      final rasterFailedKey = '$pointsKey|$rasterKey';
       if (needsRaster) {
-        if (!retryFailed && _rasterFailedKey == pointsKey) {
-          warning.add(_rasterWarning(_rasterFailedReason));
+        if (!retryFailed && _rasterFailedKey == rasterFailedKey) {
+          warning.add(_rasterWarning(_rasterFailedReason, source.shortLabel));
           rasterOk = false;
         } else {
           try {
-            final rasterResult = await _raster.sample(points: surfacePoints);
+            final rasterResult = await _rasterFor(
+              source,
+            ).sample(points: surfacePoints);
             rasterSamples = rasterResult.candidates;
             if (rasterResult.warning != null) {
               warning.add(rasterResult.warning!);
-              _rasterFailedKey = pointsKey;
+              _rasterFailedKey = rasterFailedKey;
               _rasterFailedReason = rasterResult.warning;
               rasterOk = false;
             } else {
@@ -150,9 +174,9 @@ class EnvironmentService {
               _rasterFailedReason = null;
             }
           } catch (error) {
-            _rasterFailedKey = pointsKey;
+            _rasterFailedKey = rasterFailedKey;
             _rasterFailedReason = environmentErrorReason(error);
-            warning.add(_rasterWarning(_rasterFailedReason));
+            warning.add(_rasterWarning(_rasterFailedReason, source.shortLabel));
             rasterOk = false;
           }
         }
@@ -165,8 +189,7 @@ class EnvironmentService {
         rasterSamples: rasterSamples,
       );
       if (osmOk && rasterOk) {
-        _surfaceCacheKey = surfaceKey;
-        _surfaceCache = surfaceResult;
+        _remember(_surfaceCache, surfaceKey, surfaceResult);
       }
     }
 
@@ -197,17 +220,13 @@ class EnvironmentService {
               ),
             ),
         ];
-        try {
-          final result = await _weather.fetch(
-            queries: queries,
-            profile: profile,
-          );
-          weatherSamples = result.samples;
-          hasWeatherBand = result.hasWeatherBand;
-          if (result.warning != null) warning.add(result.warning!);
-        } catch (error) {
-          warning.add(_weatherWarning(environmentErrorReason(error)));
-        }
+        final result = await _fetchWeather(
+          queries: queries,
+          profile: profile,
+          warning: warning,
+        );
+        weatherSamples = result.samples;
+        hasWeatherBand = result.hasWeatherBand;
       }
     }
 
@@ -335,6 +354,229 @@ class EnvironmentService {
     );
   }
 
+  /// Сравнивает несколько растровых источников на одном треке.
+  ///
+  /// OSM запрашивается один раз и переиспользуется; вода JRC — отдельный
+  /// слой, в расчёт темпа не попадает. Экран сравнения вызывает этот метод
+  /// и показывает таблицу, расхождения и водные пересечения.
+  Future<RasterComparison> compareSources({
+    required ParsedTrack parsed,
+    required EnvironmentSettings settings,
+    required FactorProfile profile,
+    List<SurfaceRasterSource> sources = defaultComparisonSources,
+    bool includeWater = true,
+    bool retryFailed = true,
+    void Function(SurfaceRasterSource source)? onSourceStart,
+  }) async {
+    if (parsed.track.length < 2) {
+      return const RasterComparison(
+        sources: [],
+        disagreements: [],
+        totalM: 0,
+        warning: 'В треке меньше двух точек',
+      );
+    }
+
+    final points = sampleTrackPoints(parsed);
+    final pointsKey = _pointsKey(points);
+    final warnings = <String>[];
+    final osm = await _fetchOsm(
+      points: points,
+      pointsKey: pointsKey,
+      warning: warnings,
+      retryFailed: retryFailed,
+    );
+    final osmBaseline = computeOsmBaseline(
+      points: points,
+      result: buildOsmSurfaceResult(
+        points: points,
+        data: osm.data,
+        profile: profile,
+      ),
+    );
+
+    final results = <SurfaceRasterSource, RasterCoverageResult>{};
+    final stats = <RasterSourceStats>[];
+    for (final source in sources) {
+      onSourceStart?.call(source);
+      try {
+        final result = await _rasterFor(source).sample(points: points);
+        results[source] = result;
+        final reference = source == SurfaceRasterSource.worldCover2021
+            ? null
+            : results[SurfaceRasterSource.worldCover2021];
+        stats.add(
+          computeRasterStats(
+            source: source,
+            points: points,
+            result: result,
+            reference: reference,
+          ),
+        );
+        if (result.warning != null) warnings.add(result.warning!);
+      } catch (error) {
+        final reason = environmentErrorReason(error);
+        warnings.add('${source.shortLabel}: $reason');
+        stats.add(
+          RasterSourceStats(
+            source: source,
+            coverage: 0,
+            shares: const {},
+            wetlandShare: 0,
+            waterShare: 0,
+            noDataShare: 0,
+            warning: reason,
+            failed: true,
+          ),
+        );
+      }
+    }
+
+    // Второй источник для сравнения — выбранный пользователем, если он
+    // попал в список; иначе первый ответивший. Copernicus поэтому не
+    // участвует, пока его не выбрали явно.
+    final worldCoverSource = SurfaceRasterSource.worldCover2021;
+    SurfaceRasterSource? secondary;
+    for (final source in sources) {
+      if (source == worldCoverSource || results[source] == null) continue;
+      secondary = source;
+      if (source == settings.surfaceRaster) break;
+    }
+    final worldCover = results[worldCoverSource];
+    final secondaryResult = secondary == null ? null : results[secondary];
+    if (worldCover != null && secondaryResult != null) {
+      final index = stats.indexWhere((item) => item.source == worldCoverSource);
+      if (index >= 0) {
+        stats[index] = computeRasterStats(
+          source: worldCoverSource,
+          points: points,
+          result: worldCover,
+          reference: secondaryResult,
+        );
+      }
+    }
+
+    final disagreements =
+        worldCover != null && secondary != null && secondaryResult != null
+        ? findDisagreements(
+            points: points,
+            leftSource: worldCoverSource,
+            left: worldCover,
+            rightSource: secondary,
+            right: secondaryResult,
+          )
+        : const <SurfaceDisagreement>[];
+
+    WaterStats? water;
+    if (includeWater && _water != null) {
+      try {
+        final waterResult = await _water.sample(points: points);
+        water = computeWaterStats(points: points, result: waterResult);
+        if (waterResult.warning != null) warnings.add(waterResult.warning!);
+      } catch (error) {
+        warnings.add('JRC вода: ${environmentErrorReason(error)}');
+      }
+    }
+
+    return RasterComparison(
+      sources: stats,
+      disagreements: disagreements,
+      totalM: points.isEmpty ? 0 : points.last.distanceM,
+      water: water,
+      osm: osmBaseline,
+      warning: warnings.isEmpty ? null : warnings.toSet().join('; '),
+    );
+  }
+
+  /// Помещает результат в кэш, вытесняя самый старый вариант. Порядок
+  /// вставки в Dart-карте стабилен, поэтому `keys.first` — самый старый.
+  void _remember<T>(Map<String, T> cache, String key, T value) {
+    cache.remove(key);
+    cache[key] = value;
+    while (cache.length > _maxCachedVariants) {
+      cache.remove(cache.keys.first);
+    }
+  }
+
+  /// Сигнатура погодного запроса. Сюда не входят кроссовки, покрытие и
+  /// другие множители: они меняют только итог, но не сами сэмплы погоды.
+  static String _weatherKey(List<WeatherQuery> queries, FactorProfile profile) {
+    final buffer = StringBuffer();
+    for (final query in queries) {
+      buffer
+        ..write(query.timeUtc.millisecondsSinceEpoch)
+        ..write(':')
+        ..write(query.point.lat.toStringAsFixed(4))
+        ..write(',')
+        ..write(query.point.lon.toStringAsFixed(4))
+        ..write(',')
+        ..write(query.point.elevationM.toStringAsFixed(0))
+        ..write(';');
+    }
+    return '$buffer|${jsonEncode(profile.toJson())}';
+  }
+
+  /// Погода кэшируется по точкам и времени. Ошибки не кэшируются: кнопка
+  /// «Обновить» должна иметь возможность повторить запрос.
+  Future<WeatherFetchResult> _fetchWeather({
+    required List<WeatherQuery> queries,
+    required FactorProfile profile,
+    required List<String> warning,
+  }) async {
+    final key = _weatherKey(queries, profile);
+    final cached = _weatherCache[key];
+    if (cached != null) return cached;
+
+    try {
+      final result = await _weather.fetch(queries: queries, profile: profile);
+      if (result.warning == null) {
+        _remember(_weatherCache, key, result);
+      } else {
+        warning.add(result.warning!);
+      }
+      return result;
+    } catch (error) {
+      final text = _weatherWarning(environmentErrorReason(error));
+      warning.add(text);
+      return WeatherFetchResult(
+        samples: const [],
+        mode: WeatherMode.historical,
+        hasWeatherBand: false,
+        warning: text,
+      );
+    }
+  }
+
+  Future<_OsmFetchResult> _fetchOsm({
+    required List<TrackSamplePoint> points,
+    required String pointsKey,
+    required List<String> warning,
+    required bool retryFailed,
+  }) async {
+    final cached = _osmCache[pointsKey];
+    if (cached != null) {
+      if (cached.warning != null) warning.add(cached.warning!);
+      return _OsmFetchResult(cached, true);
+    }
+    final failed = _osmFailed[pointsKey];
+    if (!retryFailed && failed != null) {
+      warning.add(_osmWarning(failed));
+      return const _OsmFetchResult(OsmData(), false);
+    }
+    try {
+      final data = await _osm.fetch(points: points);
+      _remember(_osmCache, pointsKey, data);
+      _osmFailed.remove(pointsKey);
+      if (data.warning != null) warning.add(data.warning!);
+      return _OsmFetchResult(data, true);
+    } catch (error) {
+      final reason = environmentErrorReason(error);
+      _osmFailed[pointsKey] = reason;
+      warning.add(_osmWarning(reason));
+      return const _OsmFetchResult(OsmData(), false);
+    }
+  }
+
   /// Ключ кэша OSM: трек и его координаты, без времени и погоды.
   static String _pointsKey(List<TrackSamplePoint> points) {
     if (points.isEmpty) return 'empty';
@@ -350,9 +592,12 @@ class EnvironmentService {
       ? 'OSM недоступен: покрытие считается грунтом'
       : 'OSM недоступен ($reason): покрытие считается грунтом';
 
-  static String _rasterWarning(String? reason) => reason == null
-      ? 'Растр покрытия недоступен: уточнение только по OSM'
-      : 'Растр покрытия недоступен ($reason): уточнение только по OSM';
+  static String _rasterWarning(String? reason, [String? label]) {
+    final name = label == null ? 'Растр' : 'Растр $label';
+    return reason == null
+        ? '$name недоступен: уточнение только по OSM'
+        : '$name недоступен ($reason): уточнение только по OSM';
+  }
 
   static String _weatherWarning(String? reason) => reason == null
       ? 'Погода недоступна: множитель 1.00'
@@ -428,4 +673,11 @@ class EnvironmentService {
       probabilities: probabilities,
     );
   }
+}
+
+class _OsmFetchResult {
+  const _OsmFetchResult(this.data, this.ok);
+
+  final OsmData data;
+  final bool ok;
 }

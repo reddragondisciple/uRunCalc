@@ -111,6 +111,9 @@ class WorldCoverProvider implements RasterCoverageProvider {
   /// `null` кэшируется намеренно: в воде/за пределами тайла растра нет.
   final Map<String, RasterCandidate?> _cache = {};
 
+  /// Исходные коды классов для экрана сравнения.
+  final Map<String, int?> _codeCache = {};
+
   @override
   Future<RasterCoverageResult> sample({
     required List<TrackSamplePoint> points,
@@ -120,11 +123,13 @@ class WorldCoverProvider implements RasterCoverageProvider {
     }
 
     final candidates = List<RasterCandidate?>.filled(points.length, null);
+    final rawCodes = List<int?>.filled(points.length, null);
     final pending = <String, List<int>>{};
     for (var i = 0; i < points.length; i++) {
       final key = _pointKey(points[i]);
       if (_cache.containsKey(key)) {
         candidates[i] = _cache[key];
+        rawCodes[i] = _codeCache[key];
         continue;
       }
       final tile = worldCoverTileName(points[i].lat, points[i].lon);
@@ -141,18 +146,19 @@ class WorldCoverProvider implements RasterCoverageProvider {
       }
       final indices = entry.value;
       try {
-        final codes = await _reader
+        final tileCodes = await _reader
             .readTile(
               tile: entry.key,
               points: [for (final i in indices) points[i]],
             )
             .timeout(remaining);
         for (var j = 0; j < indices.length; j++) {
-          final candidate = WorldCoverClass.fromCode(
-            j < codes.length ? codes[j] : null,
-          )?.toCandidate();
+          final code = j < tileCodes.length ? tileCodes[j] : null;
+          final candidate = WorldCoverClass.fromCode(code)?.toCandidate();
           candidates[indices[j]] = candidate;
+          rawCodes[indices[j]] = code;
           _cache[_pointKey(points[indices[j]])] = candidate;
+          _codeCache[_pointKey(points[indices[j]])] = code;
         }
       } on TimeoutException {
         warning ??= 'WorldCover: лимит времени, часть точек без растра';
@@ -162,7 +168,11 @@ class WorldCoverProvider implements RasterCoverageProvider {
       }
     }
 
-    return RasterCoverageResult(candidates: candidates, warning: warning);
+    return RasterCoverageResult(
+      candidates: candidates,
+      codes: rawCodes,
+      warning: warning,
+    );
   }
 
   static String _pointKey(TrackSamplePoint point) =>
