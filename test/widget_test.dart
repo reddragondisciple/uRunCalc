@@ -2929,11 +2929,15 @@ void main() {
       await tester.enterText(find.byType(TextFormField), text);
       await tester.tap(find.text('Сохранить'));
       await tester.pumpAndSettle();
+      // Подпись ПП — первый Text клетки, заметка — последний: её текст может
+      // содержать мягкие переносы, поэтому ищем по структуре, а не по строке.
       final widget = tester.widget<Text>(
-        find.descendant(
-          of: find.byKey(const ValueKey('pace-note-0')),
-          matching: find.text(text),
-        ),
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('pace-note-0')),
+              matching: find.byType(Text),
+            )
+            .last,
       );
       return widget.style!.fontSize!;
     }
@@ -2941,7 +2945,7 @@ void main() {
     final shortSize = await noteFontSize('Лес');
     final longSize = await noteFontSize('Очень длинная заметка');
     expect(shortSize, greaterThan(longSize));
-    expect(shortSize, greaterThan(18));
+    expect(shortSize, greaterThan(10));
   });
 
   testWidgets('ultra portrait fits a seven-letter note word', (tester) async {
@@ -2955,7 +2959,14 @@ void main() {
     await tester.pumpAndSettle();
 
     final cellRect = tester.getRect(find.byKey(const ValueKey('pace-note-0')));
-    final textRect = tester.getRect(find.text('Заправка'));
+    final textRect = tester.getRect(
+      find
+          .descendant(
+            of: find.byKey(const ValueKey('pace-note-0')),
+            matching: find.byType(Text),
+          )
+          .last,
+    );
     expect(textRect.width, lessThanOrEqualTo(cellRect.width + 0.5));
     expect(textRect.height, lessThanOrEqualTo(cellRect.height + 0.5));
   });

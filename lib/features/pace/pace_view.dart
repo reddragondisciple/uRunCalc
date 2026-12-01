@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
 
 import '../../core/app_strings.dart';
+import '../../core/note_fit.dart';
 import '../../core/persisted_json_store.dart';
 import '../../core/time_math.dart';
 import '../../print_table.dart';

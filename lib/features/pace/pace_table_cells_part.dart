@@ -128,10 +128,12 @@ extension _PaceTableCellsPart on _PaceViewState {
                   flex: 3,
                   child: LayoutBuilder(
                     builder: (context, constraints) {
-                      // Reduce note font size by one step and decrease text color brightness using .withValues() instead of deprecated .withOpacity()
-                      final fontSize =
-                          (_noteFontSize(note, constraints.maxWidth) - 1.0)
-                              .clamp(8.0, 19.0);
+                      final fitted = _fitNote(
+                        context,
+                        note,
+                        constraints.maxWidth,
+                      );
+                      // Цвет заметки чуть теплее основного текста строки ПП.
                       final adjustedTextColor =
                           textColor?.withValues(
                             red: 255,
@@ -139,21 +141,35 @@ extension _PaceTableCellsPart on _PaceViewState {
                             blue: 214,
                           ) ??
                           Colors.white;
+                      // Строк должно хватить на мягкие переносы: FittedBox
+                      // уменьшает только по высоте, а maxLines обрезает текст.
+                      final lineHeight = fitted.fontSize * 1.05;
+                      final maxLines = fitted.singleLine
+                          ? 1
+                          : math.max(
+                              1,
+                              ((constraints.maxHeight - 0.5) / lineHeight)
+                                  .floor(),
+                            );
+                      final text = Text(
+                        fitted.text,
+                        maxLines: maxLines,
+                        softWrap: !fitted.singleLine,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: adjustedTextColor,
+                          fontSize: fitted.fontSize,
+                          height: 1.05,
+                        ),
+                      );
                       return FittedBox(
                         fit: BoxFit.scaleDown,
-                        child: SizedBox(
-                          width: constraints.maxWidth,
-                          child: Text(
-                            note,
-                            maxLines: 3,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: adjustedTextColor,
-                              fontSize: fontSize,
-                              height: 1.05,
-                            ),
-                          ),
-                        ),
+                        child: fitted.singleLine
+                            ? text
+                            : SizedBox(
+                                width: constraints.maxWidth,
+                                child: text,
+                              ),
                       );
                     },
                   ),
@@ -185,15 +201,128 @@ extension _PaceTableCellsPart on _PaceViewState {
     );
   }
 
-  /// Подбирает размер заметки так, чтобы самое длинное слово помещалось в
-  /// клетку целиком. Короткие заметки остаются крупными, длинные — мельче.
-  double _noteFontSize(String note, double width) {
-    var longest = 1;
-    for (final word in note.split(RegExp(r'\s+'))) {
-      if (word.length > longest) longest = word.length;
+  /// Минимальный размер шрифта заметки: ниже включается мягкий перенос.
+  static const double _minNoteFontSize = 6.0;
+
+  /// Максимальный размер шрифта заметки.
+  static const double _maxNoteFontSize = 19.0;
+
+  /// Подбирает текст и размер шрифта заметки под ширину клетки.
+  ///
+  /// Ширина измеряется реальным `TextPainter` с тем же `TextScaler`, что и у
+  /// `Text`. Прежняя оценка «символ ≈ 0.58 em» не учитывала ни метрики
+  /// шрифта, ни системный масштаб текста, поэтому слова вроде «Вода» рвались
+  /// посередине. Здесь самое широкое неделимое слово («Вода», «Гель ·»)
+  /// уменьшается, пока не влезет целиком. Если не помогает даже минимальный
+  /// размер, слово дробится мягкими переносами по правилам слогоделения.
+  ///
+  /// `singleLine` включается только в крайнем случае, когда слово нельзя
+  /// разбить без куска из одной буквы: тогда `FittedBox` уменьшит его целиком,
+  /// но не посередине.
+  ({String text, double fontSize, bool singleLine}) _fitNote(
+    BuildContext context,
+    String note,
+    double width,
+  ) {
+    final display = bindNoteSeparator(note);
+    final scaler = MediaQuery.textScalerOf(context);
+    final baseStyle = DefaultTextStyle.of(context).style;
+    final available = math.max(width - 1.0, 1.0);
+    final units = noteUnits(display);
+    if (units.isEmpty) {
+      return (text: display, fontSize: _maxNoteFontSize, singleLine: false);
     }
-    final byWidth = width / (longest * 0.58);
-    return byWidth.clamp(9.0, 20.0);
+
+    double widthOf(String text, double fontSize) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: baseStyle.copyWith(fontSize: fontSize, height: 1.05),
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final measured = painter.width;
+      painter.dispose();
+      return measured;
+    }
+
+    double widestAt(double fontSize) {
+      var widest = 0.0;
+      for (final unit in units) {
+        widest = math.max(widest, widthOf(unit, fontSize));
+      }
+      return widest;
+    }
+
+    // Ширина глифов не масштабируется линейно: при мелком кегле хинтинг
+    // делает слово относительно шире. Поэтому ищем размер бинарным поиском
+    // по реальным замерам, а не пересчитываем из одного замера на 19 px.
+    if (widestAt(_minNoteFontSize) <= available) {
+      if (widestAt(_maxNoteFontSize) <= available) {
+        return (text: display, fontSize: _maxNoteFontSize, singleLine: false);
+      }
+      var low = _minNoteFontSize;
+      var high = _maxNoteFontSize;
+      for (var step = 0; step < 12; step++) {
+        final mid = (low + high) / 2;
+        if (widestAt(mid) <= available) {
+          low = mid;
+        } else {
+          high = mid;
+        }
+      }
+      return (text: display, fontSize: low, singleLine: false);
+    }
+
+    // Даже минимальным шрифтом слово шире клетки — дробим его мягкими
+    // переносами по правилам слогоделения, чтобы не оставалось хвостов из
+    // одной буквы.
+    final sized = <String>[];
+    for (final unit in units) {
+      final fitted = _fitUnit(unit, available, widthOf);
+      if (fitted == null) {
+        // Разбить без куска из одной буквы нельзя: покажем слово целиком и
+        // дадим `FittedBox` уменьшить его, но не рвать посередине.
+        return (text: display, fontSize: _minNoteFontSize, singleLine: true);
+      }
+      sized.add(fitted);
+    }
+    return (
+      text: sized.join(' '),
+      fontSize: _minNoteFontSize,
+      singleLine: false,
+    );
+  }
+
+  /// Дробит неделимый кусок заметки, если он не влезает в [available].
+  ///
+  /// Количество символов в строке подбирается по фактической ширине кусков
+  /// на минимальном кегле: из-за хинтинга оценка «средняя ширина символа»
+  /// может ошибаться на один символ. Возвращает `null`, если кусок нельзя
+  /// разбить без фрагмента из одной буквы.
+  String? _fitUnit(
+    String unit,
+    double available,
+    double Function(String text, double fontSize) widthOf,
+  ) {
+    final unitWidth = widthOf(unit, _minNoteFontSize);
+    if (unitWidth <= available) return unit;
+    var maxChars = math.max(2, (available * unit.length / unitWidth).floor());
+    while (maxChars >= 2) {
+      final candidate = addSoftBreaks(unit, maxChars);
+      if (candidate != unit) {
+        final parts = candidate.split(softHyphen);
+        if (parts.every(
+          (part) => widthOf(part, _minNoteFontSize) <= available,
+        )) {
+          return candidate;
+        }
+      }
+      maxChars--;
+    }
+    return null;
   }
 
   void _toggleBoldColumn(int index) {
