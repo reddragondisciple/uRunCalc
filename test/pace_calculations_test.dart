@@ -309,6 +309,70 @@ void main() {
       expect(statuses[2], PlanTimeStatus.normal);
     });
 
+    test('does not flag a later start when checkpoints meet the limit', () {
+      // Старт на 5 минут позже, но КП и финиш приходят ровно в лимитное
+      // время: сам старт не проверяется, красного нет.
+      final statuses = PaceTableCalculator.planStatuses(
+        planTimes: ['0505', '0700', '0800'],
+        limitTimes: limit,
+      );
+
+      expect(statuses, everyElement(PlanTimeStatus.normal));
+    });
+
+    test('marks checkpoints red when arrivals are later than the limit', () {
+      // Темпы и длительности совпадают, но старт плана на 5 минут позже:
+      // фактические прибытия на чекпойнты и финиш тоже позже лимита.
+      final statuses = PaceTableCalculator.planStatuses(
+        planTimes: ['0505', '0705', '0805'],
+        limitTimes: limit,
+      );
+
+      expect(statuses[0], PlanTimeStatus.normal);
+      expect(statuses[1], PlanTimeStatus.behindLimit);
+      expect(statuses[2], PlanTimeStatus.behindLimit);
+    });
+
+    test('warns when the plan starts before the limit with equal pace', () {
+      final statuses = PaceTableCalculator.planStatuses(
+        planTimes: ['0455', '0655', '0755'],
+        limitTimes: limit,
+      );
+
+      expect(statuses[1], PlanTimeStatus.closeToLimit);
+      expect(statuses[2], PlanTimeStatus.closeToLimit);
+    });
+
+    test('compares each checkpoint after the plan catches up', () {
+      // Старт на 5 минут позже, но финиш на 5 минут раньше лимита.
+      final statuses = PaceTableCalculator.planStatuses(
+        planTimes: ['0505', '0705', '0755'],
+        limitTimes: limit,
+      );
+
+      expect(statuses[1], PlanTimeStatus.behindLimit);
+      expect(statuses[2], PlanTimeStatus.closeToLimit);
+    });
+
+    test('handles a plan start right after midnight', () {
+      final statuses = PaceTableCalculator.planStatuses(
+        planTimes: ['0000', '0100', '0200'],
+        limitTimes: ['2355', '0055', '0155'],
+      );
+
+      expect(statuses[1], PlanTimeStatus.behindLimit);
+      expect(statuses[2], PlanTimeStatus.behindLimit);
+    });
+
+    test('handles a plan start right before midnight', () {
+      final statuses = PaceTableCalculator.planStatuses(
+        planTimes: ['2355', '0055'],
+        limitTimes: ['0005', '0105'],
+      );
+
+      expect(statuses[1], PlanTimeStatus.closeToLimit);
+    });
+
     test('marks a plan close to the limit as a warning', () {
       final statuses = PaceTableCalculator.planStatuses(
         planTimes: ['0500', '0650'],

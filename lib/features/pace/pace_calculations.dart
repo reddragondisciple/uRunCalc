@@ -371,6 +371,11 @@ class PaceTableCalculator {
 
   /// Статус плана для всех колонок. Считается один раз за построение таблицы,
   /// чтобы не разбирать время заново для каждой клетки.
+  ///
+  /// Стартовая колонка не проверяется: позже начать — нормально. Сравнивается
+  /// фактическое время прибытия на каждый чекпойнт и финиш (колонки > 0) с
+  /// лимитным. Сдвиг старта нужен только как точка отсчёта, чтобы не потерять
+  /// смещение плана относительно лимита.
   static List<PlanTimeStatus> planStatuses({
     required List<String> planTimes,
     required List<String> limitTimes,
@@ -384,6 +389,18 @@ class PaceTableCalculator {
             : limitTimes.length);
     final plan = elapsedByColumn(planTimes, columns: count);
     final limit = elapsedByColumn(limitTimes, columns: count);
+
+    final planStart = planTimes.isEmpty ? null : parseTime(planTimes[0]);
+    final limitStart = limitTimes.isEmpty ? null : parseTime(limitTimes[0]);
+    // Сдвиг старта плана относительно лимита. Разницу берём кратчайшим
+    // путём через полночь: старт в 00:00 позже лимитного 23:55 — это +5 минут.
+    var startShift = 0;
+    if (planStart != null && limitStart != null) {
+      startShift = planStart - limitStart;
+      if (startShift > minutesPerDay ~/ 2) startShift -= minutesPerDay;
+      if (startShift < -(minutesPerDay ~/ 2)) startShift += minutesPerDay;
+    }
+
     // Красный по §7.4: стоянка на ПП выводит план за лимит.
     bool stopOverLimit(int column) {
       if (stopsMin == null || column >= stopsMin.length) return false;
@@ -391,7 +408,8 @@ class PaceTableCalculator {
       final limitValue = limit[column];
       final planValue = plan[column];
       if (stop <= 0 || limitValue == null || planValue == null) return false;
-      return planValue + stop > limitValue;
+      final delta = startShift + (planValue - limitValue);
+      return delta + stop > 0;
     }
 
     return List<PlanTimeStatus>.generate(count, (column) {
@@ -402,7 +420,7 @@ class PaceTableCalculator {
         return PlanTimeStatus.normal;
       }
 
-      final delta = planValue - limitValue;
+      final delta = startShift + (planValue - limitValue);
       if (delta > 0 || stopOverLimit(column)) {
         return PlanTimeStatus.behindLimit;
       }
