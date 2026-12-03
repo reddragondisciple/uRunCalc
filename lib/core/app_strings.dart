@@ -807,4 +807,121 @@ class AppStrings {
 
   static String printElevationSummary(String ascent, String descent) =>
       'Набор: $ascent м    Сброс: $descent м';
+
+  // Обучающий тур Ultra.
+  static const String ultraTourMenu = 'Обучение';
+  static const String ultraTourEvent = 'Обучение';
+  static const String ultraTourDistance = 'GRUT T100';
+  static const String ultraTourSkip = 'Пропустить';
+  static const String ultraTourNext = 'Далее';
+  static const String ultraTourBack = 'Назад';
+  static const String ultraTourIntroLabel = 'Знакомство';
+  static const String ultraTourIntro =
+      'Это калькулятор для планирования ультра-забега. '
+      'Сейчас пройдёмся по основному функционалу.';
+  static const String ultraTourDone = 'Готово';
+  static const String ultraTourSkipped = 'Тур пропущен';
+  static const String ultraTourPreparing =
+      'Готовим демонстрационную дистанцию…';
+  static const String ultraTourAborted = 'Не удалось запустить обучение';
+  static const String ultraTourTrackMissing =
+      'Не удалось подготовить трек для обучения';
+  static const String ultraTourMapGear =
+      'Покажем трек на карте. Открываем настройки.';
+
+  static const String ultraTourCheckpoints =
+      'Количество чекпойнтов на дистанции: 6 промежуточных пунктов. '
+      'Колонки Start, 1…6 и Finish.';
+
+  static const String ultraTourLimits =
+      'Заполняем лимитное время для каждого чекпойнта — от старта до финиша.';
+
+  static const String ultraTourDistances =
+      'Заполняем, на каком километре находится каждый чекпойнт.';
+
+  static const String ultraTourPaces =
+      'Посчитались промежуточные темпы, если идти в лимит на каждом '
+      'чекпойнте. Красный — самый быстрый темп, жёлтый — второй по скорости.';
+
+  static const String ultraTourGear =
+      'Дальше понадобится трек. Открываем настройки таблицы.';
+
+  static const String ultraTourGpxItem =
+      'Загружаем трек GPX — из него подтянутся километраж и высоты.';
+
+  static const String ultraTourGpxBusy =
+      'Читаем трек и подставляем расстояния до чекпойнтов…';
+
+  static const String ultraTourElevation =
+      'Появились данные по набору и спуску: трек разобран, высоты '
+      'разложены по сегментам.';
+
+  static const String ultraTourProfileToggle =
+      'Нажмём на ↑↓, чтобы раскрыть профиль трассы прямо в таблице.';
+
+  static const String ultraTourProfileStrip =
+      'Профиль трассы. Можно нажать на него и посмотреть подробнее.';
+
+  static const String ultraTourPlanGear =
+      'Рассчитаем план по своему темпу. Открываем настройки.';
+
+  static const String ultraTourPlanItem = 'Открываем расчёт плана.';
+
+  static const String ultraTourPlanDialog =
+      'Вводим свой темп 6:00 — как если бы бежали эту дистанцию по асфальту '
+      'без препятствий.';
+
+  static const String ultraTourPlanRows =
+      'План посчитан с поправкой на рельеф. Время можно править вручную — '
+      'следующие сегменты пересчитаются автоматически.';
+
+  static const String ultraTourPlanStart =
+      'Исправляем плановое время старта на 05:05 — все сегменты сдвигаются.';
+
+  static const String ultraTourNutrition =
+      'Сверху записаны автоматически рассчитанные нормы воды и еды. '
+      'В клетках можно писать своё.';
+
+  static const String ultraTourSurfaceGear =
+      'Подтянем покрытие трассы. Открываем настройки.';
+
+  static const String ultraTourSurfaceItem = 'Открываем покрытие.';
+
+  static const String ultraTourSurfaceDialog =
+      'Выбираем IO LULC 2021 и применяем.';
+
+  static const String ultraTourSurfaceApplied =
+      'Подтягивается покрытие трассы — план будет скорректирован под эти '
+      'условия.';
+
+  static const String ultraTourWeatherGear =
+      'Теперь учтём погоду на дату забега. Открываем настройки.';
+
+  static const String ultraTourWeatherItem = 'Открываем погоду.';
+
+  static const String ultraTourWeatherDialog =
+      'Дата 26.07.2026, время старта 05:00.';
+
+  static const String ultraTourPlanAdjusted =
+      'Теперь план скорректирован на покрытие и погоду.';
+
+  static const String ultraTourProfileOpen =
+      'Посмотрим подробный профиль высот.';
+
+  static const String ultraTourProfileLegend =
+      'Показаны типы покрытия на трассе и доля дистанции. В скобках — на '
+      'сколько покрытие ухудшило время.';
+
+  static const String ultraTourMapItem = 'Переходим на карту трека.';
+
+  static const String ultraTourMapSave =
+      'Сохраним район карты, чтобы он работал без сети.';
+
+  static const String ultraTourMapSaved =
+      'Район сохранён — карта доступна офлайн.';
+
+  static const String ultraTourFinish =
+      'Тур завершён. Пройти снова можно через шестерёнку → «Обучение».';
+
+  static String ultraTourStep(int step, int total) => 'Шаг $step из $total';
 }

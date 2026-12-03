@@ -567,6 +567,43 @@ extension _PaceTablePart on _PaceViewState {
           );
         }
 
+        // Якоря для обучающего тура. Порядок совпадает с порядком добавления
+        // рядов выше; `null` — ряд без подсветки.
+        final rowAnchorIds = compact
+            ? <String?>[
+                'row-checkpoints',
+                'row-limit',
+                'row-distance',
+                'row-segment-pace',
+                if (elevationOn) 'row-elevation',
+                if (stripOn) 'elevation-strip-row',
+                'row-plan-time',
+                'row-plan-pace',
+                if (stopsOn == 1) null,
+                'row-water',
+                'row-food',
+              ]
+            : <String?>[
+                'row-checkpoints',
+                'row-limit',
+                'row-distance',
+                'row-segment-pace',
+                if (elevationOn) ...['row-elevation', 'row-elevation-total'],
+                if (stripOn) 'elevation-strip-row',
+                null,
+                'row-plan-time',
+                'row-plan-pace',
+                if (stopsOn == 1) null,
+                'row-plan-summary',
+                'row-water',
+                'row-food',
+              ];
+        for (var index = 0; index < rows.length; index++) {
+          if (index >= rowAnchorIds.length) break;
+          final id = rowAnchorIds[index];
+          if (id != null) rows[index] = TourAnchor(id: id, child: rows[index]);
+        }
+
         if (compact) {
           final table = SizedBox(
             width: compactTableWidth,

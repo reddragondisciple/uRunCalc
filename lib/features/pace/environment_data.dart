@@ -221,6 +221,34 @@ class WeatherSample {
 
   /// Сколько из последних 7 дней имели среднюю температуру ≤ −10 °C.
   final int frozenDays;
+
+  /// Копия с другим временем. Нужна обучающему туру: он показывает погоду на
+  /// дату забега, не выполняя новый сетевой запрос.
+  WeatherSample copyWith({DateTime? timeUtc}) {
+    return WeatherSample(
+      distanceM: distanceM,
+      timeUtc: timeUtc ?? this.timeUtc,
+      lat: lat,
+      lon: lon,
+      elevationM: elevationM,
+      tempC: tempC,
+      apparentC: apparentC,
+      humidityPct: humidityPct,
+      precipMm: precipMm,
+      rainMm: rainMm,
+      et0Mm: et0Mm,
+      windKmh: windKmh,
+      snowfallCm: snowfallCm,
+      snowDepthM: snowDepthM,
+      soilMoistureTop: soilMoistureTop,
+      soilMoistureDeep: soilMoistureDeep,
+      soilMoistureEff: soilMoistureEff,
+      freezingLevelM: freezingLevelM,
+      mode: mode,
+      avgTemp5C: avgTemp5C,
+      frozenDays: frozenDays,
+    );
+  }
 }
 
 /// Однородный участок покрытия.
@@ -360,6 +388,35 @@ class EnvironmentData {
   /// Когда данные были посчитаны (UTC). Используется строкой «обновлено …».
   final DateTime? updatedAt;
   final String? warning;
+
+  /// Копия с новыми настройками и/или погодой. Остальные слои (покрытие,
+  /// снег, броды) переиспользуются: для обучающего тура этого достаточно,
+  /// сеть при демонстрации не нужна.
+  EnvironmentData copyWith({
+    EnvironmentSettings? settings,
+    List<WeatherSample>? weather,
+    List<SurfaceRun>? surface,
+    double? surfaceCoverage,
+    double? rasterCoverage,
+    bool? hasForecast,
+    DateTime? updatedAt,
+    String? warning,
+    bool clearWarning = false,
+  }) {
+    return EnvironmentData(
+      settings: settings ?? this.settings,
+      weather: weather ?? this.weather,
+      surface: surface ?? this.surface,
+      settlements: settlements,
+      snow: snow,
+      fords: fords,
+      surfaceCoverage: surfaceCoverage ?? this.surfaceCoverage,
+      rasterCoverage: rasterCoverage ?? this.rasterCoverage,
+      hasForecast: hasForecast ?? this.hasForecast,
+      updatedAt: updatedAt ?? this.updatedAt,
+      warning: clearWarning ? null : (warning ?? this.warning),
+    );
+  }
 
   /// Участок покрытия, содержащий [distanceM], или ближайший.
   SurfaceRun? runAt(double distanceM) {

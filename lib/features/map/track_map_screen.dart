@@ -11,6 +11,8 @@ import '../../core/app_strings.dart';
 import '../../theme/app_colors.dart';
 import '../gpx/gpx_import.dart' show formatWaypointLabel;
 import '../gpx/gpx_parser.dart' show haversineMeters;
+import '../tour/tour_anchor.dart';
+import '../tour/tour_controller.dart';
 import 'live_checkpoint.dart';
 import 'live_location_panel.dart';
 import 'live_location_store.dart';
@@ -21,6 +23,13 @@ import 'map_basemap.dart';
 import 'map_tile_cache.dart';
 import 'track_color_scale.dart';
 import 'track_map_data.dart';
+
+/// Подмена файлового кэша карты в тестах.
+///
+/// В виджетных тестах `path_provider` недоступен, и создание настоящего
+/// кэша зависает до конца виртуального времени. Тест подставляет пустой
+/// менеджер, чтобы экран карты успел построиться.
+MapTileCacheManager? debugMapTileCacheOverride;
 
 /// Полноэкранная карта трека.
 ///
@@ -44,6 +53,8 @@ class TrackMapScreen extends StatefulWidget {
     this.raceStart,
     this.positionSource,
     this.now,
+    this.tourMode = false,
+    this.onTourSaved,
   });
 
   final TrackMapData data;
@@ -88,6 +99,13 @@ class TrackMapScreen extends StatefulWidget {
 
   /// Тестовые часы: позволяют проверять пейсы и просроченные лимиты.
   final DateTime Function()? now;
+
+  /// Обучающий тур: сохранение района не спрашивает подтверждение, а экран
+  /// сам подписывает «Далее» на кнопку сохранения.
+  final bool tourMode;
+
+  /// Тур: район сохранён (или попытка завершилась сообщением).
+  final VoidCallback? onTourSaved;
 
   @override
   State<TrackMapScreen> createState() => _TrackMapScreenState();
@@ -203,6 +221,10 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.tourMode) {
+      // «Далее» на шаге карты сохраняет район.
+      UltraTourController.instance.bindAdvance(_saveRegion);
+    }
     _basemap = widget.initialBasemap ?? MapBasemap.cyclOsm;
     _manualMarks = List<ManualCoverageMark>.of(widget.manualMarks);
     unawaited(_init());
@@ -214,7 +236,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       _basemap = await _basemapStore.load();
     }
 
-    var cache = widget.cacheManager;
+    var cache = widget.cacheManager ?? debugMapTileCacheOverride;
     if (cache == null) {
       if (kIsWeb) {
         // На web файловый кэш не нужен: работает кэш браузера.
@@ -858,13 +880,18 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
 
   Future<void> _saveRegion() async {
     final cache = _cache;
-    if (cache == null || !cache.isSupported) {
-      _showMessage(AppStrings.trackMapCacheUnavailable);
-      return;
-    }
-    if (!_basemap.hasTiles) {
-      _showMessage(AppStrings.trackMapSaveNeedsBasemap);
-      return;
+    final tour = widget.tourMode;
+    // В туре сохранение — демонстрация шага. Даже если кэш или тайлы ещё не
+    // готовы, сценарий не должен застрять: показываем результат и идём дальше.
+    if (!tour) {
+      if (cache == null || !cache.isSupported) {
+        _showMessage(AppStrings.trackMapCacheUnavailable);
+        return;
+      }
+      if (!_basemap.hasTiles) {
+        _showMessage(AppStrings.trackMapSaveNeedsBasemap);
+        return;
+      }
     }
 
     final visible = _mapController.camera.visibleBounds;
@@ -902,9 +929,9 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       savedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
 
-    final previous = await cache.loadPinnedRegion();
+    final previous = await cache?.loadPinnedRegion();
     if (!mounted) return;
-    if (previous != null) {
+    if (previous != null && !tour) {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialogContext) {
@@ -928,17 +955,22 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       if (confirmed != true || !mounted) return;
     }
 
-    await cache.savePinnedRegion(region);
-    await cache.prune();
+    await cache?.savePinnedRegion(region);
+    await cache?.prune();
     if (!mounted) return;
-    _showMessage(AppStrings.trackMapSaved);
+    _showMessage(AppStrings.trackMapSaved, highlight: tour);
+    if (tour) widget.onTourSaved?.call();
   }
 
-  void _showMessage(String message) {
+  void _showMessage(String message, {bool highlight = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: highlight
+            ? TourAnchor(id: 'track-map-saved', child: Text(message))
+            : Text(message),
+      ),
+    );
   }
 
   void _notifyMarksChanged() {
@@ -2840,11 +2872,14 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   }
 
   Widget _saveButton() {
-    return IconButton(
-      key: const ValueKey('track-map-save'),
-      tooltip: AppStrings.trackMapSave,
-      icon: const Icon(Icons.download_for_offline_outlined),
-      onPressed: _saveRegion,
+    return TourAnchor(
+      id: 'track-map-save',
+      child: IconButton(
+        key: const ValueKey('track-map-save'),
+        tooltip: AppStrings.trackMapSave,
+        icon: const Icon(Icons.download_for_offline_outlined),
+        onPressed: _saveRegion,
+      ),
     );
   }
 
@@ -3001,6 +3036,8 @@ Future<void> showTrackMap(
   DateTime? raceStart,
   LivePositionSource? positionSource,
   DateTime Function()? now,
+  bool tourMode = false,
+  VoidCallback? onTourSaved,
 }) {
   return Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
@@ -3016,6 +3053,8 @@ Future<void> showTrackMap(
         raceStart: raceStart,
         positionSource: positionSource,
         now: now,
+        tourMode: tourMode,
+        onTourSaved: onTourSaved,
       ),
     ),
   );

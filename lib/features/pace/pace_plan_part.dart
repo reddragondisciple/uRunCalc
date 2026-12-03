@@ -89,7 +89,7 @@ extension _PacePlanPart on _PaceViewState {
 
   /// Пункт шестерёнки «Рассчитать план»: тот же диалог, что и при вводе
   /// итогового времени или темпа.
-  Future<void> _showPlanCalculationDialog() async {
+  Future<void> _showPlanCalculationDialog({bool tourMode = false}) async {
     final targetKm = _totalTableDistance;
     if (targetKm == null || targetKm <= 0) {
       _showMessage(AppStrings.paceFillDistance);
@@ -102,21 +102,27 @@ extension _PacePlanPart on _PaceViewState {
     _hideKeyboard();
     final prediction = await _predictAsphaltPace(targetKm);
     if (!mounted) return;
+    if (tourMode && _tourPhase != _TourPhase.menuPlan) return;
     final currentPace =
         _planAnchor?.flatPaceSec ?? _overallPlannedPaceSeconds?.toDouble();
-    final choice = await showPlanInputDialog(
+    final tour = UltraTourController.instance;
+    final future = showPlanInputDialog(
       context,
       routeKm: targetKm,
       prediction: prediction,
+      tour: tourMode ? tour : null,
       draft: PlanInputDraft(
         mode: PlanInputMode.flatData,
         distanceKm: targetKm,
-        paceSecPerKm: currentPace,
+        // Тур показывает ввод своего темпа «как по асфальту».
+        paceSecPerKm: tourMode ? 360 : currentPace,
         stopsMin: _totalStopsMinutes,
       ),
       previewFor: (choice) =>
           _previewPlanInput(choice) ?? AppStrings.paceInputPreviewUnavailable,
     );
+    if (tourMode) _enterTourPhase(_TourPhase.planDialog);
+    final choice = await future;
     if (choice == null || !mounted) return;
     _update(() {
       if (_parseTimeBuffer(_planTimes[0]) == null) {
@@ -124,6 +130,7 @@ extension _PacePlanPart on _PaceViewState {
       }
     });
     _applyPlanChoice(choice);
+    if (tourMode) _enterTourPhase(_TourPhase.planRows);
   }
 
   /// Прогноз плоского темпа по личным асфальтовым трекам.

@@ -6,6 +6,8 @@ import '../../core/app_strings.dart';
 import '../gpx/elevation_format.dart';
 import '../gpx/elevation_profile.dart';
 import '../map/manual_coverage_mark.dart';
+import '../tour/tour_anchor.dart';
+import '../tour/tour_controller.dart';
 import 'environment_data.dart';
 import 'weather_summary.dart';
 
@@ -762,6 +764,7 @@ Future<void> showElevationChart(
   ElevationChartData data, {
   double? initialFromKm,
   double? initialToKm,
+  UltraTourController? tour,
 }) {
   final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
   if (landscape) {
@@ -775,6 +778,7 @@ Future<void> showElevationChart(
           landscape: true,
           initialFromKm: initialFromKm,
           initialToKm: initialToKm,
+          tour: tour,
         ),
       ),
     );
@@ -791,6 +795,7 @@ Future<void> showElevationChart(
         landscape: false,
         initialFromKm: initialFromKm,
         initialToKm: initialToKm,
+        tour: tour,
       ),
     ),
   );
@@ -802,6 +807,7 @@ class _ElevationChartScaffold extends StatefulWidget {
     required this.landscape,
     this.initialFromKm,
     this.initialToKm,
+    this.tour,
   });
 
   final ElevationChartData data;
@@ -810,6 +816,9 @@ class _ElevationChartScaffold extends StatefulWidget {
   /// Начальный фокус: сегмент, по клетке которого открыли окно.
   final double? initialFromKm;
   final double? initialToKm;
+
+  /// Обучающий тур: «Далее» закрывает окно профиля.
+  final UltraTourController? tour;
 
   @override
   State<_ElevationChartScaffold> createState() =>
@@ -837,6 +846,13 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
   @override
   void initState() {
     super.initState();
+    final tour = widget.tour;
+    if (tour != null) {
+      // «Далее» на шаге профиля закрывает окно.
+      tour.bindAdvance(() {
+        if (mounted) Navigator.of(context).pop();
+      });
+    }
     final wholeFrom = _wholeFrom;
     final wholeTo = _wholeTo;
     final from = widget.initialFromKm;
@@ -1023,33 +1039,36 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: Wrap(
-                key: const ValueKey('elevation-chart-surface-legend'),
-                spacing: 12,
-                runSpacing: 2,
-                children: [
-                  for (final share in shares)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: surfaceOverlayColor(share.type),
-                            borderRadius: BorderRadius.circular(2),
+              child: TourAnchor(
+                id: 'elevation-chart-surface-legend',
+                child: Wrap(
+                  key: const ValueKey('elevation-chart-surface-legend'),
+                  spacing: 12,
+                  runSpacing: 2,
+                  children: [
+                    for (final share in shares)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: surfaceOverlayColor(share.type),
+                              borderRadius: BorderRadius.circular(2),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${surfaceTypeLabel(share.type)} '
-                          '${formatSurfacePercent(share.percent)}'
-                          '${_addedSuffix(share.addedPercent)}',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
-                ],
+                          const SizedBox(width: 4),
+                          Text(
+                            '${surfaceTypeLabel(share.type)} '
+                            '${formatSurfacePercent(share.percent)}'
+                            '${_addedSuffix(share.addedPercent)}',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
               ),
             ),
           ),

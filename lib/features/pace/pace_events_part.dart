@@ -413,8 +413,12 @@ extension _PaceEventsPart on _PaceViewState {
 
   /// Меню-шестерёнка: колонки, горный режим, треки, стоянки, окружение.
   Future<void> _showSettingsMenu() async {
+    final tour = UltraTourController.instance;
+    final tourActive = tour.active;
     await PaceSettingsMenu.show(
       context,
+      tour: tourActive ? tour : null,
+      tourChoice: tourActive ? _tourSettingsChoice : null,
       state: PaceSettingsState(
         mountainMode: _mountainEnabled,
         activeSlotLabel: _activeTrackSlotLabel,
@@ -425,19 +429,21 @@ extension _PaceEventsPart on _PaceViewState {
       ),
       actions: PaceSettingsActions(
         onColumns: _showColumnsDialog,
-        onRecalculatePlan: _showPlanCalculationDialog,
+        onRecalculatePlan: () =>
+            _showPlanCalculationDialog(tourMode: tourActive),
         onMountainChanged: _setMountainMode,
-        onImportGpx: _importGpxFlow,
+        onImportGpx: tourActive ? _tourImportGpx : _importGpxFlow,
         onLoadCheckpoints: _loadCheckpointsFlow,
         onLoadPlaces: _loadPlaceLayersFlow,
         onTrackSlot: _chooseTrackSlot,
-        onMap: _openTrackMap,
-        onSurface: _showSurfaceDialog,
-        onWeather: _showWeatherDialog,
+        onMap: () => _openTrackMap(tourMode: tourActive),
+        onSurface: () => _showSurfaceDialog(tourMode: tourActive),
+        onWeather: () => _showWeatherDialog(tourMode: tourActive),
         onShoes: _showShoesDialog,
         onFactors: _showFactorProfileEditor,
         onCalibration: _showCalibration,
         onNutrition: _showNutritionSettings,
+        onTour: _startUltraTour,
       ),
     );
   }
@@ -507,13 +513,23 @@ extension _PaceEventsPart on _PaceViewState {
   /// Здесь же выбирается растровый источник: он хранится в настройках
   /// дистанции, а не глобально. Кнопка сравнения открывает отдельный экран
   /// и не меняет выбранный источник.
-  Future<void> _showSurfaceDialog() async {
+  Future<void> _showSurfaceDialog({bool tourMode = false}) async {
     if (!_requireTrackForEnvironment()) return;
 
-    var selected = _environment.surfaceRaster;
-    final result = await showDialog<_SurfaceDialogResult>(
+    var selected = tourMode
+        ? SurfaceRasterSource.ioLulc2021
+        : _environment.surfaceRaster;
+    final future = showDialog<_SurfaceDialogResult>(
       context: context,
       builder: (dialogContext) {
+        if (tourMode) {
+          UltraTourController.instance.bindAdvance(
+            () => Navigator.pop(
+              dialogContext,
+              _SurfaceDialogResult(apply: true, source: selected),
+            ),
+          );
+        }
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
@@ -536,20 +552,23 @@ extension _PaceEventsPart on _PaceViewState {
                     ),
                     const SizedBox(height: 4),
                     for (final source in SurfaceRasterSource.values)
-                      RadioListTile<SurfaceRasterSource>(
-                        key: ValueKey(
-                          'environment-surface-source-${source.id}',
+                      TourAnchor(
+                        id: 'environment-surface-source-${source.id}',
+                        child: RadioListTile<SurfaceRasterSource>(
+                          key: ValueKey(
+                            'environment-surface-source-${source.id}',
+                          ),
+                          value: source,
+                          groupValue: selected,
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          onChanged: (value) {
+                            if (value == null) return;
+                            setDialogState(() => selected = value);
+                          },
+                          title: Text(source.label),
+                          subtitle: Text(source.classesHint),
                         ),
-                        value: source,
-                        groupValue: selected,
-                        contentPadding: EdgeInsets.zero,
-                        dense: true,
-                        onChanged: (value) {
-                          if (value == null) return;
-                          setDialogState(() => selected = value);
-                        },
-                        title: Text(source.label),
-                        subtitle: Text(source.classesHint),
                       ),
                     const SizedBox(height: 8),
                     TextButton.icon(
@@ -600,10 +619,22 @@ extension _PaceEventsPart on _PaceViewState {
         );
       },
     );
+    if (tourMode) _enterTourPhase(_TourPhase.surfaceDialog);
+    final result = await future;
 
     if (!mounted || result == null) return;
     if (result.compare) {
       await _openRasterComparison();
+      return;
+    }
+    if (tourMode) {
+      _applyTourEnvironment(
+        _environment.copyWith(
+          surfaceEnabled: result.apply,
+          surfaceRaster: result.source,
+        ),
+      );
+      _enterTourPhase(_TourPhase.surfaceApplied);
       return;
     }
     _update(() {
@@ -636,17 +667,29 @@ extension _PaceEventsPart on _PaceViewState {
   }
 
   /// Погода: дата и время старта плюс переключатель укатанного снега.
-  Future<void> _showWeatherDialog() async {
+  Future<void> _showWeatherDialog({bool tourMode = false}) async {
     if (!_requireTrackForEnvironment()) return;
 
     final initial = _environmentStartLocal();
-    var date = DateTime(initial.year, initial.month, initial.day);
-    var time = TimeOfDay(hour: initial.hour, minute: initial.minute);
+    var date = tourMode
+        ? DateTime(2026, 7, 26)
+        : DateTime(initial.year, initial.month, initial.day);
+    var time = tourMode
+        ? const TimeOfDay(hour: 5, minute: 0)
+        : TimeOfDay(hour: initial.hour, minute: initial.minute);
     var groomed = _environment.groomedSnow;
 
-    final result = await showDialog<_WeatherDialogResult>(
+    final future = showDialog<_WeatherDialogResult>(
       context: context,
       builder: (dialogContext) {
+        if (tourMode) {
+          UltraTourController.instance.bindAdvance(
+            () => Navigator.pop(
+              dialogContext,
+              _WeatherDialogResult(date: date, time: time, groomed: groomed),
+            ),
+          );
+        }
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
@@ -658,23 +701,26 @@ extension _PaceEventsPart on _PaceViewState {
                   children: [
                     const Text(AppStrings.environmentWeatherHint),
                     const SizedBox(height: 12),
-                    ListTile(
-                      key: const ValueKey('environment-weather-date'),
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.event_outlined),
-                      title: const Text(AppStrings.environmentStartDate),
-                      subtitle: Text(_formatDate(date)),
-                      onTap: () async {
-                        final picked = await showDatePicker(
-                          context: dialogContext,
-                          initialDate: date,
-                          firstDate: DateTime(2000),
-                          lastDate: DateTime(2100),
-                        );
-                        if (picked != null) {
-                          setDialogState(() => date = picked);
-                        }
-                      },
+                    TourAnchor(
+                      id: 'environment-weather-date',
+                      child: ListTile(
+                        key: const ValueKey('environment-weather-date'),
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.event_outlined),
+                        title: const Text(AppStrings.environmentStartDate),
+                        subtitle: Text(_formatDate(date)),
+                        onTap: () async {
+                          final picked = await showDatePicker(
+                            context: dialogContext,
+                            initialDate: date,
+                            firstDate: DateTime(2000),
+                            lastDate: DateTime(2100),
+                          );
+                          if (picked != null) {
+                            setDialogState(() => date = picked);
+                          }
+                        },
+                      ),
                     ),
                     if (_beyondForecast(date))
                       const Padding(
@@ -684,21 +730,24 @@ extension _PaceEventsPart on _PaceViewState {
                           style: TextStyle(fontSize: 12, color: Colors.orange),
                         ),
                       ),
-                    ListTile(
-                      key: const ValueKey('environment-weather-time'),
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.schedule_outlined),
-                      title: const Text(AppStrings.environmentStartTime),
-                      subtitle: Text(_formatTime(time)),
-                      onTap: () async {
-                        final picked = await showTimePicker(
-                          context: dialogContext,
-                          initialTime: time,
-                        );
-                        if (picked != null) {
-                          setDialogState(() => time = picked);
-                        }
-                      },
+                    TourAnchor(
+                      id: 'environment-weather-time',
+                      child: ListTile(
+                        key: const ValueKey('environment-weather-time'),
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.schedule_outlined),
+                        title: const Text(AppStrings.environmentStartTime),
+                        subtitle: Text(_formatTime(time)),
+                        onTap: () async {
+                          final picked = await showTimePicker(
+                            context: dialogContext,
+                            initialTime: time,
+                          );
+                          if (picked != null) {
+                            setDialogState(() => time = picked);
+                          }
+                        },
+                      ),
                     ),
                     SwitchListTile(
                       key: const ValueKey('environment-weather-groomed'),
@@ -747,6 +796,9 @@ extension _PaceEventsPart on _PaceViewState {
       },
     );
 
+    if (tourMode) _enterTourPhase(_TourPhase.weatherDialog);
+    final result = await future;
+
     if (!mounted || result == null) return;
     if (result.disabled) {
       _update(() {
@@ -762,6 +814,18 @@ extension _PaceEventsPart on _PaceViewState {
       result.time!.hour,
       result.time!.minute,
     );
+    if (tourMode) {
+      _applyTourEnvironment(
+        _environment.copyWith(
+          weatherEnabled: true,
+          groomedSnow: result.groomed,
+          startUtc: startLocal.toUtc(),
+        ),
+        shiftWeatherToUtc: startLocal.toUtc(),
+      );
+      _enterTourPhase(_TourPhase.planAdjusted);
+      return;
+    }
     _update(() {
       _environment = _environment.copyWith(
         weatherEnabled: true,
@@ -1262,16 +1326,19 @@ extension _PaceEventsPart on _PaceViewState {
         const SizedBox(width: 4),
         Expanded(
           flex: 2,
-          child: _toolbarButton(
-            key: 'pace-settings-button',
-            semanticLabel: AppStrings.paceSettingsSemantic,
-            icon: Icons.settings_outlined,
-            onTap: _locked
-                ? null
-                : () {
-                    _hideKeyboard();
-                    _showSettingsMenu();
-                  },
+          child: TourAnchor(
+            id: 'gear',
+            child: _toolbarButton(
+              key: 'pace-settings-button',
+              semanticLabel: AppStrings.paceSettingsSemantic,
+              icon: Icons.settings_outlined,
+              onTap: _locked
+                  ? null
+                  : () {
+                      _hideKeyboard();
+                      _showSettingsMenu();
+                    },
+            ),
           ),
         ),
         const SizedBox(width: 4),

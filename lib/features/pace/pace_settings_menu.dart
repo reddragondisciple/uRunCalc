@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../core/app_strings.dart';
+import '../tour/tour_anchor.dart';
+import '../tour/tour_controller.dart';
 
 /// Меню-шестерёнка над таблицей Pace/Ultra (docs/gpx-mountain-mode.md §8.1).
 ///
@@ -10,14 +12,24 @@ class PaceSettingsMenu {
   PaceSettingsMenu._();
 
   /// Показывает диалог и вызывает действие выбранного пункта.
+  ///
+  /// [tour] и [tourChoice] нужны обучающему туру: пока меню открыто, кнопка
+  /// «Далее» в оверлее закрывает его нужным пунктом. Выбор вычисляется в
+  /// момент построения меню, чтобы фаза сценария уже была актуальной.
   static Future<void> show(
     BuildContext context, {
     required PaceSettingsState state,
     required PaceSettingsActions actions,
+    UltraTourController? tour,
+    PaceSettingsChoice Function()? tourChoice,
   }) async {
     final choice = await showDialog<PaceSettingsChoice>(
       context: context,
       builder: (dialogContext) {
+        final tourSelect = tourChoice?.call();
+        if (tour != null && tourSelect != null) {
+          tour.bindAdvance(() => Navigator.pop(dialogContext, tourSelect));
+        }
         return SimpleDialog(
           title: const Text(AppStrings.paceSettingsTitle),
           children: [
@@ -27,44 +39,50 @@ class PaceSettingsMenu {
                   Navigator.pop(dialogContext, PaceSettingsChoice.columns),
               child: const Text(AppStrings.paceSettingsColumns),
             ),
-            SimpleDialogOption(
-              key: const ValueKey('pace-settings-recalculate-plan'),
-              onPressed: () => Navigator.pop(
-                dialogContext,
-                PaceSettingsChoice.recalculatePlan,
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.calculate_outlined),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(AppStrings.paceSettingsRecalculatePlan),
-                  ),
-                ],
+            TourAnchor(
+              id: 'settings-recalculate-plan',
+              child: SimpleDialogOption(
+                key: const ValueKey('pace-settings-recalculate-plan'),
+                onPressed: () => Navigator.pop(
+                  dialogContext,
+                  PaceSettingsChoice.recalculatePlan,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.calculate_outlined),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(AppStrings.paceSettingsRecalculatePlan),
+                    ),
+                  ],
+                ),
               ),
             ),
             const Divider(),
-            SimpleDialogOption(
-              key: const ValueKey('pace-settings-map'),
-              onPressed: state.hasTrack
-                  ? () => Navigator.pop(dialogContext, PaceSettingsChoice.map)
-                  : null,
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.map_outlined,
-                    color: state.hasTrack ? null : Colors.grey,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      AppStrings.paceSettingsMap,
-                      style: state.hasTrack
-                          ? null
-                          : const TextStyle(color: Colors.grey),
+            TourAnchor(
+              id: 'settings-map',
+              child: SimpleDialogOption(
+                key: const ValueKey('pace-settings-map'),
+                onPressed: state.hasTrack
+                    ? () => Navigator.pop(dialogContext, PaceSettingsChoice.map)
+                    : null,
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.map_outlined,
+                      color: state.hasTrack ? null : Colors.grey,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        AppStrings.paceSettingsMap,
+                        style: state.hasTrack
+                            ? null
+                            : const TextStyle(color: Colors.grey),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             SimpleDialogOption(
@@ -87,19 +105,25 @@ class PaceSettingsMenu {
                 ],
               ),
             ),
-            _environmentOption(
-              dialogContext,
-              key: const ValueKey('pace-settings-surface'),
-              label: AppStrings.paceSettingsSurface,
-              checked: state.surfaceEnabled,
-              choice: PaceSettingsChoice.surface,
+            TourAnchor(
+              id: 'settings-surface',
+              child: _environmentOption(
+                dialogContext,
+                key: const ValueKey('pace-settings-surface'),
+                label: AppStrings.paceSettingsSurface,
+                checked: state.surfaceEnabled,
+                choice: PaceSettingsChoice.surface,
+              ),
             ),
-            _environmentOption(
-              dialogContext,
-              key: const ValueKey('pace-settings-weather'),
-              label: AppStrings.paceSettingsWeather,
-              checked: state.weatherEnabled,
-              choice: PaceSettingsChoice.weather,
+            TourAnchor(
+              id: 'settings-weather',
+              child: _environmentOption(
+                dialogContext,
+                key: const ValueKey('pace-settings-weather'),
+                label: AppStrings.paceSettingsWeather,
+                checked: state.weatherEnabled,
+                choice: PaceSettingsChoice.weather,
+              ),
             ),
             _environmentOption(
               dialogContext,
@@ -133,11 +157,14 @@ class PaceSettingsMenu {
               ),
             ),
             const Divider(),
-            SimpleDialogOption(
-              key: const ValueKey('pace-settings-import-gpx'),
-              onPressed: () =>
-                  Navigator.pop(dialogContext, PaceSettingsChoice.importGpx),
-              child: const Text(AppStrings.paceSettingsImportGpx),
+            TourAnchor(
+              id: 'settings-import-gpx',
+              child: SimpleDialogOption(
+                key: const ValueKey('pace-settings-import-gpx'),
+                onPressed: () =>
+                    Navigator.pop(dialogContext, PaceSettingsChoice.importGpx),
+                child: const Text(AppStrings.paceSettingsImportGpx),
+              ),
             ),
             SimpleDialogOption(
               key: const ValueKey('pace-settings-load-checkpoints'),
@@ -160,6 +187,22 @@ class PaceSettingsMenu {
               child: Text(
                 '${AppStrings.paceSettingsTrackSlot}: '
                 '${state.activeSlotLabel}',
+              ),
+            ),
+            const Divider(),
+            TourAnchor(
+              id: 'settings-tour',
+              child: SimpleDialogOption(
+                key: const ValueKey('pace-settings-tour'),
+                onPressed: () =>
+                    Navigator.pop(dialogContext, PaceSettingsChoice.tour),
+                child: const Row(
+                  children: [
+                    Icon(Icons.school_outlined),
+                    SizedBox(width: 8),
+                    Expanded(child: Text(AppStrings.ultraTourMenu)),
+                  ],
+                ),
               ),
             ),
           ],
@@ -199,6 +242,8 @@ class PaceSettingsMenu {
         await actions.onCalibration();
       case PaceSettingsChoice.nutrition:
         await actions.onNutrition();
+      case PaceSettingsChoice.tour:
+        await actions.onTour?.call();
     }
   }
 
@@ -241,6 +286,7 @@ enum PaceSettingsChoice {
   factors,
   calibration,
   nutrition,
+  tour,
 }
 
 /// Состояние, которое меню показывает.
@@ -281,6 +327,7 @@ class PaceSettingsActions {
     required this.onNutrition,
     this.onLoadCheckpoints,
     this.onLoadPlaces,
+    this.onTour,
   });
 
   final Future<void> Function() onColumns;
@@ -300,4 +347,7 @@ class PaceSettingsActions {
   /// меню (и тесты) продолжали работать без правок.
   final Future<void> Function()? onLoadCheckpoints;
   final Future<void> Function()? onLoadPlaces;
+
+  /// Запуск обучающего тура. Необязателен: меню используют и без него.
+  final Future<void> Function()? onTour;
 }

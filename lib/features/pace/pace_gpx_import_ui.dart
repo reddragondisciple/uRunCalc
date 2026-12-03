@@ -8,6 +8,8 @@ import '../gpx/gpx_import.dart';
 import '../gpx/gpx_parser.dart';
 import '../gpx/plan_math.dart';
 import '../gpx/track_parse.dart';
+import '../tour/tour_anchor.dart';
+import '../tour/tour_controller.dart';
 import 'pace_calculations.dart';
 import 'pace_prediction.dart';
 
@@ -503,6 +505,7 @@ Future<PlanInputChoice?> showPlanInputDialog(
   required PlanPreviewBuilder previewFor,
   PacePrediction? prediction,
   PlanInputDraft draft = const PlanInputDraft(),
+  UltraTourController? tour,
 }) {
   return showDialog<PlanInputChoice>(
     context: context,
@@ -512,6 +515,7 @@ Future<PlanInputChoice?> showPlanInputDialog(
         previewFor: previewFor,
         prediction: prediction,
         draft: draft,
+        tour: tour,
       );
     },
   );
@@ -523,12 +527,16 @@ class _PlanInputDialog extends StatefulWidget {
     required this.previewFor,
     required this.prediction,
     required this.draft,
+    this.tour,
   });
 
   final double routeKm;
   final PlanPreviewBuilder previewFor;
   final PacePrediction? prediction;
   final PlanInputDraft draft;
+
+  /// Обучающий тур: кнопка «Далее» применяет диалог.
+  final UltraTourController? tour;
 
   @override
   State<_PlanInputDialog> createState() => _PlanInputDialogState();
@@ -735,6 +743,10 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
   Widget build(BuildContext context) {
     final choice = _buildChoice();
     final prediction = widget.prediction;
+    final tour = widget.tour;
+    if (tour != null) {
+      tour.bindAdvance(() => Navigator.pop(context, choice));
+    }
     return AlertDialog(
       title: const Text(AppStrings.paceInputModeTitle),
       content: SingleChildScrollView(
@@ -825,6 +837,7 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
           child: const Text(AppStrings.cancel),
         ),
         FilledButton(
+          key: const ValueKey('plan-input-apply'),
           onPressed: !_canConfirm
               ? null
               : () => Navigator.pop(context, _buildChoice()),
@@ -866,15 +879,18 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
           ],
         ),
         const SizedBox(height: 8),
-        TextField(
-          key: const ValueKey('plan-input-flat-pace'),
-          controller: _flatPace,
-          keyboardType: TextInputType.datetime,
-          decoration: const InputDecoration(
-            labelText: AppStrings.paceInputPace,
-            isDense: true,
+        TourAnchor(
+          id: 'plan-input-flat-pace',
+          child: TextField(
+            key: const ValueKey('plan-input-flat-pace'),
+            controller: _flatPace,
+            keyboardType: TextInputType.datetime,
+            decoration: const InputDecoration(
+              labelText: AppStrings.paceInputPace,
+              isDense: true,
+            ),
+            onChanged: _onFlatPaceChanged,
           ),
-          onChanged: _onFlatPaceChanged,
         ),
         const SizedBox(height: 8),
         TextField(

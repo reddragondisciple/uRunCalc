@@ -34,6 +34,10 @@ import '../map/live_checkpoint.dart';
 import '../map/manual_coverage_overlay.dart';
 import '../map/track_map_data.dart';
 import '../map/track_map_screen.dart';
+import '../tour/tour_anchor.dart';
+import '../tour/tour_config.dart';
+import '../tour/tour_controller.dart';
+import '../tour/tour_store.dart';
 import 'elevation_cell_text.dart';
 import 'raster_sources.dart';
 import 'elevation_chart_view.dart';
@@ -68,7 +72,6 @@ import 'pace_table_data.dart';
 import 'plan_source.dart';
 import 'raster_comparison_screen.dart';
 import 'weather_provider.dart';
-import 'weather_summary.dart';
 
 part 'pace_calculator_part.dart';
 part 'pace_events_part.dart';
@@ -80,7 +83,12 @@ part 'pace_plan_part.dart';
 part 'pace_table_state_part.dart';
 part 'pace_table_cells_part.dart';
 part 'pace_table_part.dart';
+part 'pace_tour_part.dart';
 part 'pace_values_part.dart';
+
+/// Тестовая подмена автозапуска тура: `true` — запустить сразу,
+/// `false` — не запускать. `null` — обычное поведение приложения.
+bool? debugUltraTourAutostart;
 
 enum _PaceCalc { pace, distance, time }
 
@@ -332,6 +340,24 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   /// Номер запроса окружения: старый ответ не должен перезаписать новый.
   int _environmentRequest = 0;
 
+  /// Данные реальной дистанции, снятые перед стартом тура: GPX и уже
+  /// посчитанное окружение. По ним тур собирает демонстрационную копию.
+  _TourSource? _tourSource;
+
+  /// Текущая фаза сценария. `null` — обучающий тур не идёт.
+  _TourPhase? _tourPhase;
+
+  /// Защита от повторного запуска, пока создаётся копия.
+  bool _tourStarting = false;
+
+  /// Номер запуска тура: старые асинхронные шаги не должны продолжить тур
+  /// после пропуска или перезапуска.
+  int _tourGeneration = 0;
+
+  /// Снимки состояния по номерам шагов: «Назад» восстанавливает таблицу и
+  /// окружение на начало выбранного шага.
+  final Map<int, _TourCheckpoint> _tourCheckpoints = <int, _TourCheckpoint>{};
+
   /// Сервис живёт вместе с экраном: OSM кэшируется на трек, поэтому
   /// итерации погоды не дёргают Overpass повторно.
   final EnvironmentService _ownedEnvironmentService =
@@ -505,7 +531,10 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
         _focus = const _PaceFocus.none();
       }
     }
-    if (widget.active) _scheduleEnvironmentStatusSync();
+    if (widget.active) {
+      _scheduleEnvironmentStatusSync();
+      unawaited(_maybeStartUltraTour());
+    }
   }
 
   @override
@@ -581,6 +610,7 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
       }
       _controller.stateLoaded = true;
     });
+    unawaited(_maybeStartUltraTour());
   }
 
   void _applyState(Map<String, dynamic> data) {

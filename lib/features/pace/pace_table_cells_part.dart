@@ -424,7 +424,7 @@ extension _PaceTableCellsPart on _PaceViewState {
       };
       final editable = !_locked;
 
-      return _interactiveCell(
+      final cell = _interactiveCell(
         key: 'pace-plan-time-$index',
         text: _planTimeText(index),
         placeholder: _planTimes[index].isEmpty,
@@ -438,6 +438,8 @@ extension _PaceTableCellsPart on _PaceViewState {
         semanticHint: statusHint,
         onTap: editable ? () => _focusPlanTime(index) : null,
       );
+      // Первая клетка ряда «План» — время старта: её подсвечивает тур.
+      return index == 0 ? TourAnchor(id: 'plan-start', child: cell) : cell;
     });
   }
 

@@ -1219,7 +1219,7 @@ extension _PaceMountainPart on _PaceViewState {
   }
 
   /// Открывает полноэкранную карту по активному треку.
-  Future<void> _openTrackMap() async {
+  Future<void> _openTrackMap({bool tourMode = false}) async {
     _hideKeyboard();
     final selected = _mapTrackSlot;
     if (selected == null) {
@@ -1272,6 +1272,7 @@ extension _PaceMountainPart on _PaceViewState {
       if (progressOpen && mounted) navigator.pop();
     }
     if (!mounted) return;
+    if (tourMode && _tourPhase != _TourPhase.menuMap) return;
     if (parsed == null || parsed.track.length == 0) {
       _showMessage(AppStrings.trackMapNoPoints);
       return;
@@ -1311,6 +1312,7 @@ extension _PaceMountainPart on _PaceViewState {
       ],
     );
 
+    if (tourMode) _enterTourPhase(_TourPhase.mapSave);
     await showTrackMap(
       context,
       data: data,
@@ -1323,7 +1325,12 @@ extension _PaceMountainPart on _PaceViewState {
       snapResolver: _mapSnapResolver(parsed),
       pointInfoResolver: _mapPointInfo,
       raceStart: _raceStartForMap(),
+      tourMode: tourMode,
+      onTourSaved: tourMode ? _onTourMapSaved : null,
     );
+    if (tourMode && mounted && _tourPhase == _TourPhase.mapSaved) {
+      unawaited(_completeUltraTour());
+    }
   }
 
   /// Маркер ПП на карте. Пустое расстояние — маркера нет.
@@ -1509,11 +1516,14 @@ extension _PaceMountainPart on _PaceViewState {
           behavior: HitTestBehavior.opaque,
           onTap: _toggleElevationRow,
           onLongPress: () => _openElevationChart(),
-          child: _interactiveCell(
-            key: 'pace-elevation-label',
-            text: '↑↓',
-            result: true,
-            color: Colors.grey,
+          child: TourAnchor(
+            id: 'elevation-toggle',
+            child: _interactiveCell(
+              key: 'pace-elevation-label',
+              text: '↑↓',
+              result: true,
+              color: Colors.grey,
+            ),
           ),
         );
       }
