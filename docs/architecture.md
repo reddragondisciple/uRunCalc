@@ -17,7 +17,9 @@
 ## Точка входа и калькулятор
 
 - `lib/main.dart` — точка входа и `CalculatorApp`; реэкспорт debug-хуков для
-  тестов.
+  тестов. `MaterialApp` зафиксирован на русской локали
+  (`flutter_localizations`), поэтому встроенные виджеты, включая календарь,
+  русские и неделя начинается с понедельника.
 - `lib/features/calculator/calculator_page.dart` — переключение режимов,
   экран Simple и общая клавиатура.
 - `lib/features/calculator/calculator_input_part.dart` — логика выражения.

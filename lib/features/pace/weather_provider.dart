@@ -88,7 +88,7 @@ class OpenMeteoProvider implements WeatherProvider {
   /// возвращаем её с предупреждением, а не теряем весь прогноз.
   final Duration totalBudget;
 
-  static final String _hourlyVariables = [
+  static const List<String> _commonHourlyVariables = [
     'temperature_2m',
     'apparent_temperature',
     'relative_humidity_2m',
@@ -97,10 +97,25 @@ class OpenMeteoProvider implements WeatherProvider {
     'snowfall',
     'wind_speed_10m',
     'snow_depth',
-    'soil_moisture_0_to_7cm',
-    'soil_moisture_7_to_28cm',
     'et0_fao_evapotranspiration',
     'freezing_level_height',
+  ];
+
+  /// Слои влажности почвы в прогнозе — 0–10 и 10–40 см.
+  ///
+  /// Имена `soil_moisture_0_to_7cm`/`7_to_28cm` относятся к ERA5-Land и
+  /// работают только в архиве: прогнозный endpoint отвечает на них 400.
+  static final String _forecastHourlyVariables = [
+    ..._commonHourlyVariables,
+    'soil_moisture_0_to_10cm',
+    'soil_moisture_10_to_40cm',
+  ].join(',');
+
+  /// Слои влажности почвы в архиве (ERA5-Land) — 0–7 и 7–28 см.
+  static final String _archiveHourlyVariables = [
+    ..._commonHourlyVariables,
+    'soil_moisture_0_to_7cm',
+    'soil_moisture_7_to_28cm',
   ].join(',');
 
   @override
@@ -192,13 +207,29 @@ class OpenMeteoProvider implements WeatherProvider {
   }) async {
     // Для норм сдвигаем даты на год назад: архив не знает будущее.
     final shiftYears = mode == WeatherMode.normals ? 1 : 0;
-    final from = _shiftYears(
-      earliest.subtract(const Duration(days: 4)),
-      shiftYears,
-    );
-    final to = _shiftYears(latest.add(const Duration(days: 1)), shiftYears);
+    var from = earliest.subtract(const Duration(days: 4));
+    var to = latest.add(const Duration(days: 1));
+
+    // Прогнозный endpoint отдаёт сегодня и ещё 15 суток. Забег может
+    // начинаться внутри окна, а заканчиваться уже за ним: обрезаем конец,
+    // иначе Open-Meteo вернёт 400 и пропадёт весь прогноз.
+    if (mode == WeatherMode.forecast) {
+      final now = _now().toUtc();
+      final lastForecastDay = DateTime.utc(
+        now.year,
+        now.month,
+        now.day,
+      ).add(const Duration(days: forecastHorizonDays - 1));
+      if (to.isAfter(lastForecastDay)) to = lastForecastDay;
+    }
+    from = _shiftYears(from, shiftYears);
+    to = _shiftYears(to, shiftYears);
+    if (to.isBefore(from)) to = from;
 
     final url = mode == WeatherMode.forecast ? forecastUrl : archiveUrl;
+    final hourly = mode == WeatherMode.forecast
+        ? _forecastHourlyVariables
+        : _archiveHourlyVariables;
     final uri = Uri.parse(url).replace(
       queryParameters: {
         'latitude': chunk.map((q) => q.point.lat.toStringAsFixed(5)).join(','),
@@ -208,20 +239,62 @@ class OpenMeteoProvider implements WeatherProvider {
             .join(','),
         'start_date': _date(from),
         'end_date': _date(to),
-        'hourly': _hourlyVariables,
+        'hourly': hourly,
         'timezone': 'UTC',
         'wind_speed_unit': 'kmh',
       },
     );
 
-    final response = await _client.get(uri).timeout(timeout);
-    if (response.statusCode != 200) {
-      throw WeatherException(
-        'Open-Meteo вернул ${response.statusCode}: ${response.body}',
+    final response = await _get(uri);
+    if (response.statusCode == 200) {
+      return _parseChunk(
+        responseBody: response.body,
+        chunk: chunk,
+        mode: mode,
+        profile: profile,
       );
     }
 
-    final decoded = jsonDecode(response.body);
+    // Некоторые прогнозные модели не знают конкретный слой влажности почвы.
+    // Повторяем без слоёв: влажность посчитается по осадкам, а остальная
+    // погода не пропадёт.
+    if (response.statusCode == 400 && mode == WeatherMode.forecast) {
+      final retryUri = uri.replace(
+        queryParameters: {
+          ...uri.queryParameters,
+          'hourly': _commonHourlyVariables.join(','),
+        },
+      );
+      final retry = await _get(retryUri);
+      if (retry.statusCode == 200) {
+        return _parseChunk(
+          responseBody: retry.body,
+          chunk: chunk,
+          mode: mode,
+          profile: profile,
+        );
+      }
+      throw WeatherException(
+        'Open-Meteo вернул ${retry.statusCode}: '
+        '${_errorReason(retry.body)}',
+      );
+    }
+
+    throw WeatherException(
+      'Open-Meteo вернул ${response.statusCode}: '
+      '${_errorReason(response.body)}',
+    );
+  }
+
+  Future<http.Response> _get(Uri uri) => _client.get(uri).timeout(timeout);
+
+  List<WeatherSample> _parseChunk({
+    required String responseBody,
+    required List<WeatherQuery> chunk,
+    required WeatherMode mode,
+    required FactorProfile profile,
+  }) {
+    final decoded = jsonDecode(responseBody);
     final items = decoded is List ? decoded : [decoded];
     if (items.length < chunk.length) {
       throw const WeatherException('Open-Meteo вернул меньше точек, чем нужно');
@@ -277,11 +350,22 @@ class OpenMeteoProvider implements WeatherProvider {
     final net72 = rain72 - 0.6 * et072;
     final meltwater72 = _meltwater(hourly, index, temp);
 
-    final smTop = value('soil_moisture_0_to_7cm');
-    final smDeep = value('soil_moisture_7_to_28cm');
+    final smTopRaw = _soilSeries(
+      hourly,
+      archiveKey: 'soil_moisture_0_to_7cm',
+      forecastKey: 'soil_moisture_0_to_10cm',
+    );
+    final smDeepRaw = _soilSeries(
+      hourly,
+      archiveKey: 'soil_moisture_7_to_28cm',
+      forecastKey: 'soil_moisture_10_to_40cm',
+    );
+    final smTopList = _list(smTopRaw);
+    final smDeepList = _list(smDeepRaw);
+    final smTop = _valueAt(smTopRaw, index);
+    final smDeep = _valueAt(smDeepRaw, index);
     final soilMissing =
-        _isMissing(_list(hourly['soil_moisture_0_to_7cm']), index) ||
-        _isMissing(_list(hourly['soil_moisture_7_to_28cm']), index);
+        _isMissing(smTopList, index) || _isMissing(smDeepList, index);
     final fallbackSoil = _fallbackSoilFromRain(rain72);
     final smEff = soilMissing
         ? fallbackSoil
@@ -418,6 +502,30 @@ class OpenMeteoProvider implements WeatherProvider {
   }
 
   static List<dynamic> _list(dynamic raw) => raw is List ? raw : const [];
+
+  /// Ряд влажности почвы: архив отдаёт слои 0–7/7–28 см, прогноз — 0–10/10–40.
+  static dynamic _soilSeries(
+    HourlyMap hourly, {
+    required String archiveKey,
+    required String forecastKey,
+  }) {
+    final archived = hourly[archiveKey];
+    if (archived is List && archived.isNotEmpty) return archived;
+    return hourly[forecastKey];
+  }
+
+  /// Причина ошибки из JSON Open-Meteo: поле `reason` короче и понятнее тела.
+  static String _errorReason(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map && decoded['reason'] is String) {
+        return decoded['reason'] as String;
+      }
+    } on FormatException {
+      // Не JSON — покажем тело как есть.
+    }
+    return body;
+  }
 
   static DateTime _shiftYears(DateTime time, int years) {
     if (years == 0) return time;

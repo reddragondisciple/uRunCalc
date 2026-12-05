@@ -673,7 +673,7 @@ extension _PaceEventsPart on _PaceViewState {
     final initial = _environmentStartLocal();
     var date = tourMode
         ? DateTime(2026, 7, 26)
-        : DateTime(initial.year, initial.month, initial.day);
+        : _weatherDefaultDate(_environment.startUtc?.toLocal());
     var time = tourMode
         ? const TimeOfDay(hour: 5, minute: 0)
         : TimeOfDay(hour: initial.hour, minute: initial.minute);
@@ -1158,6 +1158,22 @@ extension _PaceEventsPart on _PaceViewState {
       (first * 1000).round(),
       isUtc: true,
     ).toLocal();
+  }
+
+  /// Дата по умолчанию в диалоге погоды.
+  ///
+  /// Сохранённый старт сегодня или в будущем — это дата забега, её оставляем.
+  /// Прошедшую дату (а также её отсутствие) заменяем на завтрашнюю: время в
+  /// GPX часто осталось от старого забега, и листать календарь до актуального
+  /// диапазона неудобно.
+  DateTime _weatherDefaultDate(DateTime? saved) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (saved != null) {
+      final day = DateTime(saved.year, saved.month, saved.day);
+      if (!day.isBefore(today)) return day;
+    }
+    return DateTime(now.year, now.month, now.day + 1);
   }
 
   String _formatDate(DateTime date) {

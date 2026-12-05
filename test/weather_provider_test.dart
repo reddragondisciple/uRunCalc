@@ -24,6 +24,8 @@ WeatherQuery _query(DateTime time) => WeatherQuery(
 http.Client _mockClient(
   void Function(Uri uri)? onRequest, {
   String time = '2026-07-24T04:00',
+  String soilTop = 'soil_moisture_0_to_7cm',
+  String soilDeep = 'soil_moisture_7_to_28cm',
 }) {
   return MockClient((request) async {
     onRequest?.call(request.url);
@@ -38,8 +40,8 @@ http.Client _mockClient(
         'snowfall': [0.0],
         'wind_speed_10m': [5.0],
         'snow_depth': [0.0],
-        'soil_moisture_0_to_7cm': [0.3],
-        'soil_moisture_7_to_28cm': [0.3],
+        soilTop: [0.3],
+        soilDeep: [0.3],
         'et0_fao_evapotranspiration': [0.0],
         'freezing_level_height': [3000.0],
       },
@@ -94,6 +96,46 @@ void main() {
       expect(requested!.path, '/v1/forecast');
       expect(requested!.queryParameters['start_date'], '2026-07-20');
       expect(requested!.queryParameters['end_date'], '2026-07-25');
+      // Прогноз понимает слои 0–10/10–40 см; имена ERA5-Land — только архив.
+      final hourly = requested!.queryParameters['hourly']!;
+      expect(hourly, contains('soil_moisture_0_to_10cm'));
+      expect(hourly, contains('soil_moisture_10_to_40cm'));
+      expect(hourly, isNot(contains('soil_moisture_0_to_7cm')));
+    });
+
+    test('the parse falls back to the forecast soil layers', () async {
+      final provider = OpenMeteoProvider(
+        client: _mockClient(
+          null,
+          soilTop: 'soil_moisture_0_to_10cm',
+          soilDeep: 'soil_moisture_10_to_40cm',
+        ),
+        now: () => DateTime.utc(2026, 7, 20, 12),
+      );
+
+      final result = await provider.fetch(
+        queries: [_query(DateTime.utc(2026, 7, 24, 4, 7))],
+        profile: profile,
+      );
+
+      expect(result.samples.single.soilMoistureTop, 0.3);
+      expect(result.samples.single.soilMoistureDeep, 0.3);
+    });
+
+    test('the end date is clamped to the forecast horizon', () async {
+      Uri? requested;
+      final provider = OpenMeteoProvider(
+        client: _mockClient((uri) => requested = uri),
+        now: () => DateTime.utc(2026, 7, 20, 12),
+      );
+
+      await provider.fetch(
+        queries: [_query(DateTime.utc(2026, 8, 5, 23))],
+        profile: profile,
+      );
+
+      // «Сегодня + 1» после последнего сэмпла вышло бы за окно прогноза.
+      expect(requested!.queryParameters['end_date'], '2026-08-04');
     });
 
     test('the 16th day still uses the forecast host', () async {
@@ -130,6 +172,10 @@ void main() {
       expect(requested!.path, '/v1/archive');
       expect(requested!.queryParameters['start_date'], '2025-08-16');
       expect(requested!.queryParameters['end_date'], '2025-08-21');
+      final hourly = requested!.queryParameters['hourly']!;
+      expect(hourly, contains('soil_moisture_0_to_7cm'));
+      expect(hourly, contains('soil_moisture_7_to_28cm'));
+      expect(hourly, isNot(contains('soil_moisture_0_to_10cm')));
       // Нормы относятся к запрошенной дате, а не к прошлогодней.
       expect(result.samples.first.timeUtc, DateTime.utc(2026, 8, 20, 4));
     });
@@ -172,6 +218,55 @@ void main() {
       },
     );
 
+    test('a 400 on the soil layers retries without them', () async {
+      final requested = <Uri>[];
+      final provider = OpenMeteoProvider(
+        client: MockClient((request) async {
+          requested.add(request.url);
+          if (requested.length == 1) {
+            return http.Response(
+              jsonEncode({
+                'error': true,
+                'reason': 'Cannot initialize WeatherVariable soil_moisture',
+              }),
+              400,
+            );
+          }
+          final item = {
+            'hourly': {
+              'time': ['2026-07-24T04:00'],
+              'temperature_2m': [12.0],
+              'apparent_temperature': [11.0],
+              'relative_humidity_2m': [80.0],
+              'precipitation': [0.0],
+              'rain': [0.0],
+              'snowfall': [0.0],
+              'wind_speed_10m': [5.0],
+              'snow_depth': [0.0],
+              'et0_fao_evapotranspiration': [0.0],
+              'freezing_level_height': [3000.0],
+            },
+          };
+          return http.Response(jsonEncode([item]), 200);
+        }),
+        now: () => DateTime.utc(2026, 7, 20, 12),
+      );
+
+      final result = await provider.fetch(
+        queries: [_query(DateTime.utc(2026, 7, 24, 4, 7))],
+        profile: profile,
+      );
+
+      expect(result.samples, hasLength(1));
+      expect(requested, hasLength(2));
+      expect(
+        requested.last.queryParameters['hourly'],
+        isNot(contains('soil_moisture')),
+      );
+      // Без слоёв почвы влажность считается по осадкам.
+      expect(result.samples.single.soilMoistureEff, isNotNull);
+    });
+
     test('a non-200 response throws WeatherException', () async {
       final provider = OpenMeteoProvider(
         client: MockClient((_) async => http.Response('nope', 500)),
@@ -184,6 +279,33 @@ void main() {
           profile: profile,
         ),
         throwsA(isA<WeatherException>()),
+      );
+    });
+
+    test('the JSON reason is included in the error', () async {
+      const reason =
+          'Cannot initialize WeatherVariable from invalid String value '
+          'soil_moisture_0_to_7cm for key hourly';
+      final provider = OpenMeteoProvider(
+        client: MockClient(
+          (_) async =>
+              http.Response(jsonEncode({'error': true, 'reason': reason}), 400),
+        ),
+        now: () => DateTime.utc(2026, 7, 20, 12),
+      );
+
+      await expectLater(
+        provider.fetch(
+          queries: [_query(DateTime.utc(2026, 7, 24, 4))],
+          profile: profile,
+        ),
+        throwsA(
+          isA<WeatherException>().having(
+            (error) => error.toString(),
+            'message',
+            contains(reason),
+          ),
+        ),
       );
     });
   });

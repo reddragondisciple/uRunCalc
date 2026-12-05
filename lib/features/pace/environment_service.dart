@@ -30,9 +30,10 @@ import 'worldcover_provider.dart';
 /// Короткое описание сетевой ошибки для предупреждения и logcat.
 ///
 /// Полный стек в SnackBar не нужен: важны тип ошибки и начало сообщения.
+/// Лимит достаточен, чтобы показать `reason` от Open-Meteo целиком.
 String environmentErrorReason(Object error) {
   final text = error.toString().replaceAll('\n', ' ');
-  final reason = text.length > 80 ? '${text.substring(0, 80)}…' : text;
+  final reason = text.length > 160 ? '${text.substring(0, 160)}…' : text;
   debugPrint('uRunCalc environment: $reason');
   return reason;
 }

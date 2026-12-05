@@ -125,6 +125,12 @@ DateTime _localNoonAfter(int days) {
   return DateTime(now.year, now.month, now.day + days, 12);
 }
 
+String _ddmmyyyy(DateTime date) {
+  final day = date.day.toString().padLeft(2, '0');
+  final month = date.month.toString().padLeft(2, '0');
+  return '$day.$month.${date.year}';
+}
+
 void main() {
   setUp(() {
     debugParseTrackSynchronously = true;
@@ -172,6 +178,35 @@ void main() {
       findsOneWidget,
     );
     expect(find.text(AppStrings.environmentNoForecastHint), findsNothing);
+  });
+
+  testWidgets('сохранённая будущая дата остаётся датой забега', (tester) async {
+    usePhoneSize(tester);
+    debugTrackFileStoreOverride = _MemoryTrackStore({
+      _key('GRUT', 'T100'): File('test/fixtures/hill.gpx').readAsStringSync(),
+    });
+    final start = _localNoonAfter(2);
+
+    await _pumpApp(tester, _state(startLocal: start));
+    await _switchMode(tester, 'Ultra');
+    await _openWeatherDialog(tester);
+
+    expect(find.text(_ddmmyyyy(start)), findsOneWidget);
+  });
+
+  testWidgets('прошедшая дата заменяется на завтрашнюю', (tester) async {
+    usePhoneSize(tester);
+    debugTrackFileStoreOverride = _MemoryTrackStore({
+      _key('GRUT', 'T100'): File('test/fixtures/hill.gpx').readAsStringSync(),
+    });
+    final tomorrow = _localNoonAfter(1);
+
+    await _pumpApp(tester, _state(startLocal: DateTime(2023, 12, 18, 5)));
+    await _switchMode(tester, 'Ultra');
+    await _openWeatherDialog(tester);
+
+    expect(find.text(_ddmmyyyy(tomorrow)), findsOneWidget);
+    expect(find.text('18.12.2023'), findsNothing);
   });
 
   testWidgets('кроссовки по умолчанию трейловые и применяются без модели', (

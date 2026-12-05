@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'features/calculator/calculator_page.dart';
@@ -44,6 +45,11 @@ class CalculatorApp extends StatelessWidget {
     return MaterialApp(
       title: 'uRunCalc',
       debugShowCheckedModeBanner: false,
+      // Приложение одноязычное. Локаль важна и для встроенных виджетов:
+      // в русском календаре неделя начинается с понедельника.
+      locale: const Locale('ru'),
+      supportedLocales: const [Locale('ru')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: ThemeData(
         brightness: Brightness.dark,
         scaffoldBackgroundColor: AppColors.background,
