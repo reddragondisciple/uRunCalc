@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'features/calculator/calculator_page.dart';
+import 'features/pace/environment_disk_cache.dart';
 import 'features/tour/tour_config.dart';
 import 'features/tour/tour_overlay.dart';
 import 'theme/app_colors.dart';
@@ -15,8 +18,21 @@ export 'features/pace/pace_view.dart'
         debugTrackFileStoreOverride,
         debugUltraTourAutostart;
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
   ultraTourAutostartEnabled = true;
+  // Каталог кэша окружения задаём до первого расчёта: `path_provider` не
+  // должен вызываться из сетевого сервиса, иначе старт зависит от плагина.
+  if (!kIsWeb) {
+    try {
+      final support = await getApplicationSupportDirectory();
+      configureEnvironmentDiskCacheRoot(
+        '${support.path}/environment_network_cache',
+      );
+    } catch (error) {
+      debugPrint('uRunCalc: диск-кэш окружения выключен: $error');
+    }
+  }
   runApp(const CalculatorApp());
 }
 

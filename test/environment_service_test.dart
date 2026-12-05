@@ -103,6 +103,24 @@ class _FakeWeather implements WeatherProvider {
   }
 }
 
+/// Считает сетевые запросы погоды: ключ округляется до часа.
+class _CountingWeather implements WeatherProvider {
+  int calls = 0;
+
+  @override
+  Future<WeatherFetchResult> fetch({
+    required List<WeatherQuery> queries,
+    required FactorProfile profile,
+  }) async {
+    calls++;
+    return WeatherFetchResult(
+      samples: [_sample()],
+      mode: WeatherMode.historical,
+      hasWeatherBand: true,
+    );
+  }
+}
+
 class _FailingWeather implements WeatherProvider {
   const _FailingWeather();
 
@@ -426,6 +444,31 @@ void main() {
         ),
       );
     }
+  });
+
+  test('weather key rounds arrival time to the hour', () async {
+    final weather = _CountingWeather();
+    final service = EnvironmentService(
+      osm: const _TrackOsm(),
+      weather: weather,
+    );
+    final parsed = _track();
+
+    Future<void> computeAt(DateTime start) => service.compute(
+      parsed: parsed,
+      settings: EnvironmentSettings(weatherEnabled: true, startUtc: start),
+      profile: profile,
+      flatPaceSecPerKm: 360,
+    );
+
+    await computeAt(DateTime.utc(2026, 7, 24, 5, 0));
+    // План уточняется и сдвигает время прибытия на минуты: кэш должен
+    // переиспользовать те же почасовые данные.
+    await computeAt(DateTime.utc(2026, 7, 24, 5, 20));
+    expect(weather.calls, 1);
+
+    await computeAt(DateTime.utc(2026, 7, 24, 6, 5));
+    expect(weather.calls, 2);
   });
 
   test('OSM is fetched once and reused for the same track', () async {

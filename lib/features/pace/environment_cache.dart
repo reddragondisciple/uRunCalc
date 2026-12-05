@@ -14,13 +14,27 @@ import 'environment_data.dart';
 class EnvironmentCacheStore {
   EnvironmentCacheStore({
     this.storageKey = defaultStorageKey,
+    this.legacyStorageKey,
     this.maxEntries = 24,
   });
 
+  /// Общий ключ кэша прошлых версий. Оставлен для миграции: вкладки Ultra и
+  /// Pace теперь пишут в свои ключи и больше не затирают записи друг друга.
   static const String defaultStorageKey = 'environment_cache_v4';
+
+  /// Ключи двух вкладок. Один общий ключ приводил к гонке: каждая вкладка
+  /// загружала весь словарь и при записи заменяла его своим, теряя записи
+  /// соседней вкладки.
+  static const String ultraStorageKey = 'environment_cache_v4_ultra';
+  static const String paceStorageKey = 'environment_cache_v4_pace';
+
   static const int _schemaVersion = 2;
 
   final String storageKey;
+
+  /// Ключ, откуда прочитать записи, если основной ещё пуст. Используется для
+  /// перехода с общей `environment_cache_v4` на раздельные ключи.
+  final String? legacyStorageKey;
 
   /// Сколько треков хранить. Старые записи вытесняются по времени записи.
   final int maxEntries;
@@ -100,7 +114,12 @@ class EnvironmentCacheStore {
     final loaded = <String, _CachedEnvironment>{};
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(storageKey);
+      var raw = prefs.getString(storageKey);
+      // Первый запуск после разделения ключей: читаем старый общий кэш.
+      // Записи уедут в новый ключ при ближайшей записи.
+      if ((raw == null || raw.isEmpty) && legacyStorageKey != null) {
+        raw = prefs.getString(legacyStorageKey!);
+      }
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
         if (decoded is Map) {

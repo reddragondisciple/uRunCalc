@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 import '../gpx/parsed_track.dart';
 import 'copernicus_lc100_provider.dart';
 import 'environment_data.dart';
+import 'environment_disk_cache.dart';
 import 'environment_factors.dart';
 import 'environment_sampling.dart';
 import 'factor_profile.dart';
@@ -44,6 +45,7 @@ class EnvironmentService {
     RasterCoverageProvider? raster,
     Map<SurfaceRasterSource, RasterCoverageProvider>? rasterProviders,
     JrcWaterProvider? water,
+    EnvironmentDiskCache? diskCache,
   }) : _osm =
            osm ??
            FallbackOsmProvider(
@@ -58,7 +60,8 @@ class EnvironmentService {
            ),
        _raster = raster ?? const NoopRasterCoverageProvider(),
        _rasterProviders = rasterProviders ?? const {},
-       _water = water;
+       _water = water,
+       _diskCache = diskCache ?? const NoopEnvironmentDiskCache();
 
   /// Сервис с реальными сетевыми источниками для приложения.
   factory EnvironmentService.withDefaultRasters() {
@@ -69,6 +72,7 @@ class EnvironmentService {
         SurfaceRasterSource.copernicusLc1002019: CopernicusLc100Provider(),
       },
       water: JrcWaterProvider(),
+      diskCache: createEnvironmentDiskCache(),
     );
   }
 
@@ -80,6 +84,9 @@ class EnvironmentService {
   final RasterCoverageProvider _raster;
   final Map<SurfaceRasterSource, RasterCoverageProvider> _rasterProviders;
   final JrcWaterProvider? _water;
+
+  /// Сырые ответы OSM и растров переживают перезапуск и смену времени старта.
+  final EnvironmentDiskCache _diskCache;
 
   RasterCoverageProvider _rasterFor(SurfaceRasterSource source) =>
       _rasterProviders[source] ?? _raster;
@@ -153,9 +160,16 @@ class EnvironmentService {
 
       var rasterSamples = const <RasterCandidate?>[];
       var rasterOk = true;
-      final rasterFailedKey = '$pointsKey|$rasterKey';
+      final rasterCacheKey = '$pointsKey|$rasterKey';
       if (needsRaster) {
-        if (!retryFailed && _rasterFailedKey == rasterFailedKey) {
+        // Растровые коды статичны: после перезапуска и смены времени старта
+        // берём их с диска, не перечитывая COG по HTTP Range.
+        final cachedRaster = await _diskCache.readRaster(rasterCacheKey);
+        if (cachedRaster != null) {
+          rasterSamples = cachedRaster.candidates;
+          _rasterFailedKey = null;
+          _rasterFailedReason = null;
+        } else if (!retryFailed && _rasterFailedKey == rasterCacheKey) {
           warning.add(_rasterWarning(_rasterFailedReason, source.shortLabel));
           rasterOk = false;
         } else {
@@ -166,15 +180,16 @@ class EnvironmentService {
             rasterSamples = rasterResult.candidates;
             if (rasterResult.warning != null) {
               warning.add(rasterResult.warning!);
-              _rasterFailedKey = rasterFailedKey;
+              _rasterFailedKey = rasterCacheKey;
               _rasterFailedReason = rasterResult.warning;
               rasterOk = false;
             } else {
               _rasterFailedKey = null;
               _rasterFailedReason = null;
+              await _diskCache.writeRaster(rasterCacheKey, rasterResult);
             }
           } catch (error) {
-            _rasterFailedKey = rasterFailedKey;
+            _rasterFailedKey = rasterCacheKey;
             _rasterFailedReason = environmentErrorReason(error);
             warning.add(_rasterWarning(_rasterFailedReason, source.shortLabel));
             rasterOk = false;
@@ -400,7 +415,14 @@ class EnvironmentService {
     for (final source in sources) {
       onSourceStart?.call(source);
       try {
-        final result = await _rasterFor(source).sample(points: points);
+        final cacheKey = '$pointsKey|${source.id}@${source.version}';
+        var result = await _diskCache.readRaster(cacheKey);
+        if (result == null) {
+          result = await _rasterFor(source).sample(points: points);
+          if (result.warning == null) {
+            await _diskCache.writeRaster(cacheKey, result);
+          }
+        }
         results[source] = result;
         final reference = source == SurfaceRasterSource.worldCover2021
             ? null
@@ -500,11 +522,16 @@ class EnvironmentService {
 
   /// Сигнатура погодного запроса. Сюда не входят кроссовки, покрытие и
   /// другие множители: они меняют только итог, но не сами сэмплы погоды.
+  ///
+  /// Время округляется до часа: Open-Meteo отдаёт почасовые значения, а
+  /// уточнение плана сдвигает время прибытия на минуты. Без округления
+  /// каждый проход считал бы ключ новым и повторял сетевой запрос.
   static String _weatherKey(List<WeatherQuery> queries, FactorProfile profile) {
+    const hourMs = Duration.millisecondsPerHour;
     final buffer = StringBuffer();
     for (final query in queries) {
       buffer
-        ..write(query.timeUtc.millisecondsSinceEpoch)
+        ..write(query.timeUtc.millisecondsSinceEpoch ~/ hourMs)
         ..write(':')
         ..write(query.point.lat.toStringAsFixed(4))
         ..write(',')
@@ -563,10 +590,25 @@ class EnvironmentService {
       warning.add(_osmWarning(failed));
       return const _OsmFetchResult(OsmData(), false);
     }
+
+    // Диск переживает перезапуск: смена времени старта не должна заново
+    // тянуть тот же OSM-район.
+    final fromDisk = await _diskCache.readOsm(pointsKey);
+    if (fromDisk != null &&
+        (fromDisk.features.isNotEmpty || fromDisk.places.isNotEmpty)) {
+      _remember(_osmCache, pointsKey, fromDisk);
+      _osmFailed.remove(pointsKey);
+      if (fromDisk.warning != null) warning.add(fromDisk.warning!);
+      return _OsmFetchResult(fromDisk, true);
+    }
+
     try {
       final data = await _osm.fetch(points: points);
       _remember(_osmCache, pointsKey, data);
       _osmFailed.remove(pointsKey);
+      if (data.features.isNotEmpty || data.places.isNotEmpty) {
+        await _diskCache.writeOsm(pointsKey, data);
+      }
       if (data.warning != null) warning.add(data.warning!);
       return _OsmFetchResult(data, true);
     } catch (error) {

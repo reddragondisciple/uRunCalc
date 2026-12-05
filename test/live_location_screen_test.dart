@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -315,6 +316,87 @@ void main() {
 
     expect(find.text(AppStrings.trackMapLiveDenied), findsOneWidget);
     expect(find.text('Цель: ПП 1'), findsNothing);
+  });
+
+  testWidgets('частые измерения не обновляют панель чаще двух секунд', (
+    tester,
+  ) async {
+    final source = _FakePositionSource();
+    addTearDown(source.controller.close);
+    await _pump(tester, source: source, now: DateTime(2026, 1, 1, 8));
+    await _enable(tester);
+
+    await _emit(tester, source, now: DateTime(2026, 1, 1, 8), accuracy: 8);
+    expect(find.text('±8 м'), findsOneWidget);
+
+    // То же время и та же точка: обновление подавлено, история не важна.
+    await _emit(tester, source, now: DateTime(2026, 1, 1, 8), accuracy: 3);
+    expect(find.text('±8 м'), findsOneWidget);
+    expect(find.text('±3 м'), findsNothing);
+
+    // Прошло больше двух секунд — точка обновляется.
+    await _emit(
+      tester,
+      source,
+      now: DateTime(2026, 1, 1, 8, 0, 3),
+      accuracy: 3,
+    );
+    expect(find.text('±3 м'), findsOneWidget);
+  });
+
+  testWidgets('новое измерение не пересобирает статические линии трека', (
+    tester,
+  ) async {
+    final source = _FakePositionSource();
+    addTearDown(source.controller.close);
+    await _pump(tester, source: source, now: DateTime(2026, 1, 1, 8));
+    await _enable(tester);
+    await _emit(tester, source, now: DateTime(2026, 1, 1, 8));
+
+    final polylines = tester
+        .widget<PolylineLayer>(find.byType(PolylineLayer).first)
+        .polylines;
+    expect(polylines, isNotEmpty);
+
+    await _emit(
+      tester,
+      source,
+      now: DateTime(2026, 1, 1, 8, 0, 10),
+      accuracy: 4,
+    );
+
+    final after = tester
+        .widget<PolylineLayer>(find.byType(PolylineLayer).first)
+        .polylines;
+    expect(identical(polylines, after), isTrue);
+    expect(find.text('±4 м'), findsOneWidget);
+  });
+
+  testWidgets('сворачивание останавливает GPS, возврат поднимает поток', (
+    tester,
+  ) async {
+    final source = _FakePositionSource();
+    addTearDown(source.controller.close);
+    await _pump(tester, source: source, now: DateTime(2026, 1, 1, 8));
+    await _enable(tester);
+    expect(source.controller.hasListener, isTrue);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pumpAndSettle();
+    expect(source.controller.hasListener, isFalse);
+
+    // Новые измерения в свёрнутом приложении не принимаются.
+    await _emit(tester, source, now: DateTime(2026, 1, 1, 8), accuracy: 8);
+    expect(find.text(AppStrings.trackMapLiveWaiting), findsOneWidget);
+    expect(find.text('±8 м'), findsNothing);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(source.controller.hasListener, isTrue);
+
+    // После возврата история и панель продолжаются с новой точки.
+    await _emit(tester, source, now: DateTime(2026, 1, 1, 8, 2), accuracy: 5);
+    expect(find.text('±5 м'), findsOneWidget);
   });
 
   testWidgets('в горизонтальном режиме панель расширяется вправо', (

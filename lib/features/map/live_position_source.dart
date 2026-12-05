@@ -40,10 +40,36 @@ abstract class LivePositionSource {
 class GeolocatorPositionSource implements LivePositionSource {
   const GeolocatorPositionSource();
 
-  static const LocationSettings _settings = LocationSettings(
-    accuracy: LocationAccuracy.high,
-    distanceFilter: 10,
-  );
+  /// Настройки потока.
+  ///
+  /// На Android интервал по умолчанию — 5 с, а `distanceFilter` только
+  /// отсекает выдачу: приёмник всё равно работает на высокой точности.
+  /// Поэтому интервал задан явно: 8 с при беге — это точка раз в ~24 м,
+  /// чего хватает для окна темпа в 10 минут, но заметно меньше пробуждений
+  /// чипа. На iOS выставлен профиль тренировки и запрет фоновых обновлений:
+  /// экран карты сам останавливает поток при сворачивании.
+  static LocationSettings get _settings {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 8,
+        intervalDuration: const Duration(seconds: 8),
+      );
+    }
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      return AppleSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 8,
+        activityType: ActivityType.fitness,
+        pauseLocationUpdatesAutomatically: false,
+        allowBackgroundLocationUpdates: false,
+      );
+    }
+    return const LocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 8,
+    );
+  }
 
   @override
   bool get isSupported =>

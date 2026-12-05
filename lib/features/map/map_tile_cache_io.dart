@@ -170,7 +170,10 @@ class FileMapCachingProvider implements MapCachingProvider {
         return;
       }
       final temp = File('${file.path}.part');
-      await temp.writeAsBytes(bytes, flush: true);
+      // `flush: true` заставлял ОС сбрасывать каждый тайл на диск: при
+      // панорамировании это десятки синхронных записей. Кэш не критичен —
+      // при сбое питания потеряется один незавершённый `.part`.
+      await temp.writeAsBytes(bytes);
       await temp.rename(file.path);
     } catch (_) {
       // Кэш не должен ронять карту: при ошибке тайл загрузится из сети.

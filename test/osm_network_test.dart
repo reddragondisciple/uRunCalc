@@ -40,6 +40,58 @@ void main() {
     expect(data.warning, contains('не вернул объектов'));
   });
 
+  test('изогнутый трек запрашивается коридором из нескольких рамок', () async {
+    String? query;
+    final provider = OverpassOsmProvider(
+      client: MockClient((request) async {
+        query = Uri.splitQueryString(request.body)['data'];
+        return http.Response('{"elements":[]}', 200);
+      }),
+    );
+    final points = <TrackSamplePoint>[];
+    for (var i = 0; i < 21; i++) {
+      points.add(
+        TrackSamplePoint(
+          index: i,
+          distanceM: i * 3000.0,
+          lat: i <= 10 ? 56 + i * 0.03 : 56.3,
+          lon: i <= 10 ? 40 : 40 + (i - 10) * 0.03,
+          elevationM: 150,
+        ),
+      );
+    }
+
+    await provider.fetch(points: points);
+
+    expect(query, isNotNull);
+    expect('way["highway"]'.allMatches(query!).length, greaterThan(1));
+  });
+
+  test('прямой трек остаётся одним bbox без лишних веток', () async {
+    String? query;
+    final provider = OverpassOsmProvider(
+      client: MockClient((request) async {
+        query = Uri.splitQueryString(request.body)['data'];
+        return http.Response('{"elements":[]}', 200);
+      }),
+    );
+    final points = [
+      for (var i = 0; i < 21; i++)
+        TrackSamplePoint(
+          index: i,
+          distanceM: i * 3000.0,
+          lat: 56 + i * 0.03,
+          lon: 40,
+          elevationM: 150,
+        ),
+    ];
+
+    await provider.fetch(points: points);
+
+    expect(query, isNotNull);
+    expect('way["highway"]'.allMatches(query!).length, 1);
+  });
+
   test('Overpass respects the total budget instead of hanging', () async {
     final provider = OverpassOsmProvider(
       client: MockClient((_) => Completer<http.Response>().future),

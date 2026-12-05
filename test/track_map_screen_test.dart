@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ultra_run_calc/core/app_strings.dart';
 import 'package:ultra_run_calc/features/map/map_basemap.dart';
 import 'package:ultra_run_calc/features/map/map_tile_cache_base.dart';
@@ -102,6 +103,11 @@ Future<void> _pumpScreen(
 }
 
 void main() {
+  setUp(() {
+    // `prune()` при открытии карты запускается по отметке в prefs.
+    SharedPreferences.setMockInitialValues({});
+  });
+
   testWidgets('карта показывает заголовок и элементы управления', (
     tester,
   ) async {
@@ -113,6 +119,18 @@ void main() {
     expect(find.byKey(const ValueKey('track-map-basemap')), findsOneWidget);
     expect(find.byKey(const ValueKey('track-map-save')), findsOneWidget);
     expect(cache.pruneCalls, 1);
+  });
+
+  testWidgets('повторное открытие карты не запускает полный prune', (
+    tester,
+  ) async {
+    final first = _FakeCache();
+    await _pumpScreen(tester, basemap: MapBasemap.none, cache: first);
+    expect(first.pruneCalls, 1);
+
+    final second = _FakeCache();
+    await _pumpScreen(tester, basemap: MapBasemap.none, cache: second);
+    expect(second.pruneCalls, 0);
   });
 
   testWidgets('без подложки сохранение просит выбрать источник', (

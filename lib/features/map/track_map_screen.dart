@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/app_strings.dart';
 import '../../theme/app_colors.dart';
@@ -14,6 +15,7 @@ import '../gpx/gpx_parser.dart' show haversineMeters;
 import '../tour/tour_anchor.dart';
 import '../tour/tour_controller.dart';
 import 'live_checkpoint.dart';
+import 'live_history_store.dart';
 import 'live_location_panel.dart';
 import 'live_location_store.dart';
 import 'live_position_source.dart';
@@ -111,9 +113,38 @@ class TrackMapScreen extends StatefulWidget {
   State<TrackMapScreen> createState() => _TrackMapScreenState();
 }
 
-class _TrackMapScreenState extends State<TrackMapScreen> {
+class _TrackMapScreenState extends State<TrackMapScreen>
+    with WidgetsBindingObserver {
   static const String _userAgent =
       'uRunCalc/2.0 (com.reddragondisciple.uruncalc)';
+
+  /// Не чаще какого интервала GPS обновляет интерфейс.
+  static const Duration _liveUiInterval = Duration(seconds: 2);
+
+  /// Сдвиг, при котором точка обновляется раньше интервала.
+  static const double _liveUiMinMeters = 2;
+
+  /// Окно истории для фактического темпа.
+  static const Duration _liveHistoryWindow = Duration(minutes: 20);
+
+  /// Разрыв, после которого история темпа начинается заново.
+  static const Duration _liveHistoryGap = Duration(minutes: 3);
+
+  /// Как часто история сбрасывается на диск во время работы.
+  static const Duration _liveHistorySaveInterval = Duration(seconds: 60);
+
+  static const int _liveHistoryLimit = 500;
+
+  /// Через сколько секунд без измерений статус становится «GPS старый».
+  static const int _liveStaleSeconds = 60;
+
+  /// Ключ последней полной очистки кэша тайлов.
+  static const String _lastTilePruneKey = 'map_cache_last_prune_v1';
+
+  /// Полный `prune()` обходит все тайлы на диске. При открытии карты это
+  /// лишние десятки тысяч `stat` на каждое открытие, поэтому запускаем его
+  /// не чаще раза в неделю; сохранение района по-прежнему чистит сразу.
+  static const Duration _tilePruneInterval = Duration(days: 7);
 
   /// Заголовки сетевых тайлов.
   ///
@@ -151,19 +182,33 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   late final LivePositionSource _positionSource =
       widget.positionSource ?? const GeolocatorPositionSource();
   late final LiveLocationStore _liveStore = LiveLocationStore();
+  late final LiveHistoryStore _liveHistoryStore = LiveHistoryStore();
 
   StreamSubscription<LivePosition>? _liveSubscription;
   Timer? _liveStaleTimer;
 
-  /// Последняя точка GPS и её производные: километраж по треку и расстояние
-  /// до линии трека. Считаются один раз на измерение, а не при каждой
-  /// перерисовке.
+  /// Живое состояние карты. Отдельный нотификатор нужен, чтобы измерения
+  /// перерисовывали только live-слой и панель, а не всю карту с подписями.
+  final _LiveLocationModel _liveModel = _LiveLocationModel();
+
+  /// Последняя показанная точка GPS и её производные: километраж по треку и
+  /// расстояние до линии трека. Считаются один раз на измерение.
   LivePosition? _livePosition;
   double? _liveDistanceM;
   double? _liveOffTrackM;
 
+  /// Время показа последней точки: по нему ограничивается частота обновлений.
+  DateTime? _liveShownAt;
+
   /// История для фактического темпа по окну последних минут.
   final List<LivePosition> _liveHistory = <LivePosition>[];
+  DateTime? _liveHistorySavedAt;
+
+  /// Камера следует за точкой, пока та не вышла из «мёртвой зоны» кадра.
+  bool _liveFollow = true;
+
+  /// Поток остановлен из-за сворачивания приложения, но сервис включён.
+  bool _livePaused = false;
 
   bool _liveEnabled = false;
   bool _liveStarting = false;
@@ -172,6 +217,11 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   /// Раскрыта ли панель локации. Сворачивание не выключает сам сервис.
   bool _liveExpanded = true;
   int? _liveTargetIndex;
+
+  /// Кэш статических слоёв: пока трек, слои и подписи не менялись, GPS его
+  /// не пересобирает.
+  List<Polyline>? _polylinesCache;
+  List<Marker>? _markersCache;
 
   /// Ручной выбор чекпойнта. `null` — авто-режим.
   String? _manualLiveMarkerKey;
@@ -221,6 +271,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.tourMode) {
       // «Далее» на шаге карты сохраняет район.
       UltraTourController.instance.bindAdvance(_saveRegion);
@@ -260,18 +311,47 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       _tileProvider = provider;
       _ready = true;
     });
-    if (cache != null) unawaited(cache.prune());
+    if (cache != null) unawaited(_pruneTileCacheIfDue(cache));
     unawaited(_loadOtherTracks());
+  }
+
+  /// Очищает кэш тайлов, если с прошлой очистки прошла неделя. Ошибки
+  /// хранилища не должны мешать карте: тайлы продолжат работать без очистки.
+  Future<void> _pruneTileCacheIfDue(MapTileCacheManager cache) async {
+    if (!cache.isSupported) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final last = prefs.getInt(_lastTilePruneKey) ?? 0;
+      if (now - last < _tilePruneInterval.inMilliseconds) return;
+      await cache.prune();
+      await prefs.setInt(_lastTilePruneKey, now);
+    } catch (error) {
+      debugPrint('uRunCalc: кэш тайлов не очищен: $error');
+    }
+  }
+
+  Future<void> _recordTilePrune() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(
+        _lastTilePruneKey,
+        DateTime.now().millisecondsSinceEpoch,
+      );
+    } catch (error) {
+      debugPrint('uRunCalc: отметка очистки кэша не сохранена: $error');
+    }
   }
 
   // Сервис локации.
 
   Future<void> _initLiveState() async {
-    await _liveStore.load();
+    await Future.wait([_liveStore.load(), _liveHistoryStore.load()]);
     if (!mounted) return;
     _liveStateLoaded = true;
     final state = _liveStore.stateFor(_liveTrackId);
     _manualLiveMarkerKey = state.manualMarkerKey;
+    _restoreLiveHistory();
     if (!state.enabled || !_positionSource.isSupported) {
       _refreshLiveTarget();
       return;
@@ -285,6 +365,14 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       return;
     }
     await _startLive(requestPermission: false);
+  }
+
+  /// Поднимает сохранённую историю темпа и обрезает её по окну.
+  void _restoreLiveHistory() {
+    _liveHistory
+      ..clear()
+      ..addAll(_liveHistoryStore.historyFor(_liveTrackId));
+    _pruneLiveHistory();
   }
 
   Future<void> _toggleLive() async {
@@ -322,29 +410,21 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     await _liveStore.load();
     if (!mounted) return;
     _liveStateLoaded = true;
+    if (_liveHistory.isEmpty) _restoreLiveHistory();
     setState(() {
       _liveEnabled = true;
       _liveStarting = false;
+      _liveFollow = true;
+      _livePaused = false;
     });
+    _invalidateLayers();
     _persistLiveState();
-
-    _liveStaleTimer?.cancel();
-    _liveStaleTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (mounted) setState(() {});
-    });
 
     final last = await source.lastKnownPosition();
     if (!mounted) return;
     if (last != null) _handleLivePosition(last);
 
-    await _liveSubscription?.cancel();
-    _liveSubscription = source.positions.listen(
-      _handleLivePosition,
-      onError: (Object error) {
-        debugPrint('uRunCalc: поток GPS прерван: $error');
-        if (mounted) _showMessage(AppStrings.trackMapLiveNoSignal);
-      },
-    );
+    await _subscribePositions();
     _refreshLiveTarget(fit: true);
   }
 
@@ -354,6 +434,9 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     final subscription = _liveSubscription;
     _liveSubscription = null;
     await subscription?.cancel();
+    _liveHistory.clear();
+    _liveHistorySavedAt = null;
+    _liveHistoryStore.clear(_liveTrackId);
     if (!mounted) return;
     setState(() {
       _liveEnabled = false;
@@ -361,10 +444,71 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       _livePosition = null;
       _liveDistanceM = null;
       _liveOffTrackM = null;
-      _liveHistory.clear();
+      _liveShownAt = null;
       _liveTargetIndex = null;
+      _liveFollow = true;
+      _livePaused = false;
     });
+    _invalidateLayers();
+    _liveModel.notify();
     _persistLiveState();
+  }
+
+  /// Подписка на поток измерений. Отдельный метод, чтобы запуск и возврат из
+  /// фона не дублировали обработку ошибок.
+  Future<void> _subscribePositions() async {
+    await _liveSubscription?.cancel();
+    if (!mounted) return;
+    _liveSubscription = _positionSource.positions.listen(
+      _handleLivePosition,
+      onError: (Object error) {
+        debugPrint('uRunCalc: поток GPS прерван: $error');
+        if (mounted) _showMessage(AppStrings.trackMapLiveNoSignal);
+      },
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        unawaited(_pauseLive());
+      case AppLifecycleState.resumed:
+        unawaited(_resumeLive());
+      case AppLifecycleState.inactive:
+        break;
+    }
+  }
+
+  /// Сворачивание: GPS выключается, история темпа сохраняется.
+  Future<void> _pauseLive() async {
+    if (!_liveEnabled || _livePaused) return;
+    _livePaused = true;
+    _liveStaleTimer?.cancel();
+    _liveStaleTimer = null;
+    final subscription = _liveSubscription;
+    _liveSubscription = null;
+    await subscription?.cancel();
+    _persistLiveHistory(force: true);
+    await _liveHistoryStore.flush();
+  }
+
+  /// Возврат на экран: поток поднимается заново, история остаётся.
+  Future<void> _resumeLive() async {
+    if (!_liveEnabled || !_livePaused) return;
+    _livePaused = false;
+    final permission = await _positionSource.ensurePermission(request: false);
+    if (!mounted || !_liveEnabled || _livePaused) return;
+    if (permission != LiveLocationPermission.granted) {
+      await _stopLive();
+      return;
+    }
+    final last = await _positionSource.lastKnownPosition();
+    if (!mounted || !_liveEnabled) return;
+    if (last != null) _handleLivePosition(last);
+    await _subscribePositions();
   }
 
   void _persistLiveState() {
@@ -391,7 +535,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       };
 
   void _handleLivePosition(LivePosition position) {
-    if (!mounted) return;
+    if (!mounted || !_liveEnabled || _livePaused) return;
 
     final distance = widget.distanceResolver?.call(position.point);
     final snap = widget.snapResolver;
@@ -407,21 +551,105 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     }
 
     final accurate = position.accuracyM == null || position.accuracyM! <= 100;
-    setState(() {
+    if (accurate) {
+      if (_liveHistory.isNotEmpty &&
+          position.time.difference(_liveHistory.last.time) > _liveHistoryGap) {
+        // Долгий разрыв (свёрнутое приложение, отдых): старые точки не
+        // должны разбавлять текущий темп.
+        _liveHistory.clear();
+      }
+      _liveHistory.add(position);
+      if (_liveHistory.length > 1 &&
+          position.time.isBefore(_liveHistory[_liveHistory.length - 2].time)) {
+        _liveHistory.sort((a, b) => a.time.compareTo(b.time));
+      }
+      _pruneLiveHistory();
+    }
+
+    final show = _shouldShowLive(position);
+    final first = _livePosition == null;
+    if (show) {
       _livePosition = position;
       _liveDistanceM = distance;
       _liveOffTrackM = offTrack;
-      if (accurate) {
-        _liveHistory.add(position);
-        _liveHistory.sort((a, b) => a.time.compareTo(b.time));
-        final cutoff = position.time.subtract(const Duration(minutes: 20));
-        _liveHistory.removeWhere((sample) => sample.time.isBefore(cutoff));
-        if (_liveHistory.length > 120) {
-          _liveHistory.removeRange(0, _liveHistory.length - 120);
-        }
-      }
+      _liveShownAt = position.time;
+    }
+    _refreshLiveTarget(distanceM: distance);
+    _scheduleLiveStaleTimer(position);
+    _persistLiveHistory();
+    if (!show) return;
+    _liveModel.notify();
+    if (first) {
+      // Первая точка: показываем её вместе с целью, как при включении сервиса.
+      _fitLiveToTarget();
+    } else {
+      _maybeFollowLive(position);
+    }
+  }
+
+  /// Ограничивает частоту обновлений интерфейса, не трогая историю темпа.
+  bool _shouldShowLive(LivePosition position) {
+    final shown = _livePosition;
+    final shownAt = _liveShownAt;
+    if (shown == null || shownAt == null) return true;
+    if (position.time.difference(shownAt) >= _liveUiInterval) return true;
+    return haversineMeters(
+          position.point.latitude,
+          position.point.longitude,
+          shown.point.latitude,
+          shown.point.longitude,
+        ) >=
+        _liveUiMinMeters;
+  }
+
+  /// Одноразовый таймер: в простое не пересобирает карту, а только сообщает
+  /// панели, что данные устарели.
+  void _scheduleLiveStaleTimer(LivePosition position) {
+    _liveStaleTimer?.cancel();
+    final deadline = position.time.add(
+      const Duration(seconds: _liveStaleSeconds + 1),
+    );
+    final delay = deadline.difference(_now());
+    _liveStaleTimer = Timer(delay.isNegative ? Duration.zero : delay, () {
+      if (mounted) _liveModel.notify();
     });
-    _refreshLiveTarget(fit: _liveTargetIndex == null);
+  }
+
+  void _pruneLiveHistory() {
+    if (_liveHistory.isEmpty) return;
+    final end = _liveHistory.last.time;
+    final cutoff = end.subtract(_liveHistoryWindow);
+    _liveHistory.removeWhere((sample) => sample.time.isBefore(cutoff));
+    if (_liveHistory.length > _liveHistoryLimit) {
+      _liveHistory.removeRange(0, _liveHistory.length - _liveHistoryLimit);
+    }
+  }
+
+  void _persistLiveHistory({bool force = false}) {
+    if (!_liveStateLoaded || _liveHistory.isEmpty) return;
+    final now = _now();
+    final savedAt = _liveHistorySavedAt;
+    if (!force &&
+        savedAt != null &&
+        now.difference(savedAt) < _liveHistorySaveInterval) {
+      return;
+    }
+    _liveHistorySavedAt = now;
+    _liveHistoryStore.save(_liveTrackId, List<LivePosition>.of(_liveHistory));
+  }
+
+  /// Ведёт камеру за точкой, только когда та вышла из «мёртвой зоны».
+  void _maybeFollowLive(LivePosition position) {
+    if (!_liveFollow || !_liveEnabled) return;
+    final camera = _tryCamera();
+    if (camera == null) return;
+    final size = camera.nonRotatedSize;
+    if (size.width <= 0 || size.height <= 0) return;
+    final offset = camera.latLngToScreenOffset(position.point);
+    final dx = (offset.dx - size.width / 2).abs();
+    final dy = (offset.dy - size.height / 2).abs();
+    if (dx <= size.width * 0.35 && dy <= size.height * 0.35) return;
+    _mapController.move(position.point, camera.zoom);
   }
 
   List<LiveCheckpoint> _liveCheckpoints() {
@@ -449,9 +677,10 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     return null;
   }
 
-  void _refreshLiveTarget({bool fit = false}) {
+  void _refreshLiveTarget({bool fit = false, double? distanceM}) {
     final checkpoints = _liveCheckpoints();
     final previous = _liveTargetIndex;
+    final current = distanceM ?? _liveDistanceM;
     int? next;
     if (checkpoints.isNotEmpty) {
       final manualKey = _manualLiveMarkerKey;
@@ -466,13 +695,14 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
           _persistLiveState();
         }
       }
-      next ??= autoLiveCheckpointIndex(checkpoints, _liveDistanceM);
+      next ??= autoLiveCheckpointIndex(checkpoints, current);
     }
 
     if (previous != next) {
       setState(() => _liveTargetIndex = next);
+      _invalidateLayers(markers: true);
     }
-    if (fit || (previous != next && _livePosition != null)) {
+    if (fit || (previous != next && _liveFollow && _livePosition != null)) {
       _fitLiveToTarget();
     }
   }
@@ -492,6 +722,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       _liveTargetIndex = index;
       _manualLiveMarkerKey = liveMarkerKey(checkpoints[index].marker);
     });
+    _invalidateLayers(markers: true);
     _persistLiveState();
     _fitLiveToTarget();
   }
@@ -516,6 +747,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   }
 
   void _fitLiveToTarget() {
+    _liveFollow = true;
     final position = _livePosition;
     if (position == null) return;
     final target = _liveTargetMarker();
@@ -734,9 +966,13 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _liveStaleTimer?.cancel();
     unawaited(_liveSubscription?.cancel());
+    _persistLiveHistory(force: true);
     _liveStore.dispose();
+    _liveHistoryStore.dispose();
+    _liveModel.dispose();
     for (final provider in _providers) {
       provider.dispose();
     }
@@ -774,6 +1010,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         ]);
         _loadingTracks = false;
       });
+      _invalidateLayers();
     } catch (error) {
       debugPrint('uRunCalc: не удалось загрузить треки мероприятия: $error');
       if (!mounted) return;
@@ -957,6 +1194,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
 
     await cache?.savePinnedRegion(region);
     await cache?.prune();
+    unawaited(_recordTilePrune());
     if (!mounted) return;
     _showMessage(AppStrings.trackMapSaved, highlight: tour);
     if (tour) widget.onTourSaved?.call();
@@ -1001,6 +1239,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       _sectionStart = null;
       _sectionStartM = null;
     });
+    _invalidateLayers();
   }
 
   void _cancelPlacement() {
@@ -1025,6 +1264,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         _pointInfo = info;
         _pointInfoPoint = info == null ? null : snapped;
       });
+      _invalidateLayers(markers: true);
       return;
     }
     final snapped = widget.snapResolver?.call(point) ?? point;
@@ -1044,6 +1284,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         _pendingKind = null;
         _pendingComment = '';
       });
+      _invalidateLayers();
       _notifyMarksChanged();
       _showMessage(AppStrings.trackMapMarkAdded);
       return;
@@ -1092,6 +1333,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       _sectionStart = null;
       _sectionStartM = null;
     });
+    _invalidateLayers();
     _notifyMarksChanged();
     _showMessage(AppStrings.trackMapMarkSectionAdded);
   }
@@ -1109,6 +1351,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       _pointInfoPoint = null;
       if (_rulerActive) _pendingKind = null;
     });
+    _invalidateLayers();
   }
 
   void _clearRuler() {
@@ -1118,6 +1361,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       _rulerDistanceM = null;
       _rulerLine = const <LatLng>[];
     });
+    _invalidateLayers();
   }
 
   void _handleRulerTap(LatLng point) {
@@ -1129,6 +1373,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         _rulerDistanceM = null;
         _rulerLine = const <LatLng>[];
       });
+      _invalidateLayers();
       return;
     }
 
@@ -1174,6 +1419,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       _rulerDistanceM = distance;
       _rulerLine = line;
     });
+    _invalidateLayers();
   }
 
   Future<void> _editMarkAt(int index) async {
@@ -1197,6 +1443,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       }
       _manualMarks = next;
     });
+    _invalidateLayers();
     _notifyMarksChanged();
     _showMessage(
       result.delete
@@ -1306,6 +1553,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         return StatefulBuilder(
           builder: (context, setSheetState) {
             void refresh(VoidCallback action) {
+              _invalidateLayers();
               setSheetState(action);
               if (mounted) setState(action);
             }
@@ -1558,9 +1806,28 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
             userAgentPackageName: 'com.reddragondisciple.uruncalc',
             tileProvider: _tileProvider,
           ),
-        PolylineLayer(polylines: _buildPolylines(primary, secondary)),
-        if (_livePosition != null) _buildAccuracyCircle(),
-        MarkerLayer(markers: _buildMarkers()),
+        PolylineLayer(polylines: _staticPolylines(primary, secondary)),
+        ListenableBuilder(
+          listenable: _liveModel,
+          builder: (context, _) {
+            final line = _liveTargetPolyline();
+            return PolylineLayer(
+              polylines: line == null ? const <Polyline>[] : [line],
+            );
+          },
+        ),
+        ListenableBuilder(
+          listenable: _liveModel,
+          builder: (context, _) => _buildAccuracyCircle(),
+        ),
+        MarkerLayer(markers: _staticMarkers()),
+        ListenableBuilder(
+          listenable: _liveModel,
+          builder: (context, _) {
+            if (_livePosition == null) return const SizedBox.shrink();
+            return MarkerLayer(markers: [_livePositionMarker()]);
+          },
+        ),
         if (_basemap.hasTiles)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
@@ -1573,10 +1840,22 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     );
   }
 
-  List<Polyline> _buildPolylines(
+  /// Сбрасывает кэш статических слоёв. Вызывается только при изменениях,
+  /// которые действительно меняют линии или метки, а не на каждое измерение.
+  void _invalidateLayers({bool polylines = true, bool markers = true}) {
+    if (polylines) _polylinesCache = null;
+    if (markers) _markersCache = null;
+  }
+
+  /// Статические линии трека, меток и линейки. Пока их состав не менялся,
+  /// список не пересобирается: GPS-измерения не сбрасывают кэш проекции
+  /// `flutter_map`.
+  List<Polyline> _staticPolylines(
     TrackMapTrack? primary,
     List<TrackMapTrack> secondary,
   ) {
+    final cached = _polylinesCache;
+    if (cached != null) return cached;
     final polylines = <Polyline>[
       // Второстепенные треки — тоньше основного, но полностью непрозрачные.
       for (final track in secondary)
@@ -1602,21 +1881,21 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
           color: _rulerColor.withValues(alpha: 0.9),
         ),
     ];
+    return _polylinesCache = List<Polyline>.unmodifiable(polylines);
+  }
 
-    // Прямая от текущей позиции до целевого ПП: тонкая пунктирная линия.
+  /// Прямая от текущей позиции до целевого ПП: тонкая пунктирная линия.
+  /// Живёт отдельно от статических слоёв и обновляется на каждое измерение.
+  Polyline? _liveTargetPolyline() {
     final position = _livePosition;
     final target = _liveTargetMarker();
-    if (position != null && target != null) {
-      polylines.add(
-        Polyline(
-          points: [position.point, target.point],
-          strokeWidth: 2,
-          color: AppColors.accent.withValues(alpha: 0.9),
-          pattern: StrokePattern.dashed(segments: [8, 8]),
-        ),
-      );
-    }
-    return polylines;
+    if (position == null || target == null) return null;
+    return Polyline(
+      points: [position.point, target.point],
+      strokeWidth: 2,
+      color: AppColors.accent.withValues(alpha: 0.9),
+      pattern: StrokePattern.dashed(segments: [8, 8]),
+    );
   }
 
   /// Участки ручных меток — поверх трека, цветом типа покрытия.
@@ -1667,7 +1946,11 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     );
   }
 
-  List<Marker> _buildMarkers() {
+  /// Статические маркеры: ПП, второстепенные точки, ручные метки, линейка.
+  /// Live-точка рисуется отдельным слоем и сюда не попадает.
+  List<Marker> _staticMarkers() {
+    final cached = _markersCache;
+    if (cached != null) return cached;
     final markers = <Marker>[];
     final primary = _primaryWithColor;
     final groups = primary == null
@@ -1734,13 +2017,14 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
     if (_rulerEnd != null && _rulerDistanceM != null) {
       markers.addAll(_rulerMarkers());
     }
-    if (_livePosition != null) markers.add(_livePositionMarker());
-    return markers;
+    return _markersCache = List<Marker>.unmodifiable(markers);
   }
 
   /// Подпись линейки и крестик у её конца для сброса.
   List<Marker> _rulerMarkers() {
-    final midpoint = _rulerLine[(_rulerLine.length - 1) ~/ 2] ?? _rulerEnd!;
+    final midpoint = _rulerLine.isEmpty
+        ? _rulerEnd!
+        : _rulerLine[(_rulerLine.length - 1) ~/ 2];
     final text = formatLiveDistance(_rulerDistanceM);
     return [
       Marker(
@@ -2249,6 +2533,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   void _scheduleCaptionLayout() {
     if (_captionLayoutScheduled) return;
     _captionLayoutScheduled = true;
+    _invalidateLayers(markers: true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _captionLayoutScheduled = false;
       if (mounted) setState(() {});
@@ -2256,6 +2541,9 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   }
 
   void _onMapPositionChanged(MapCamera camera, bool hasGesture) {
+    // Жест пользователя отключает слежение: карта не должна «вырываться»
+    // из-под пальца при следующем измерении.
+    if (hasGesture) _liveFollow = false;
     final last = _captionZoom;
     if (last != null && (camera.zoom - last).abs() < 0.05) return;
     _captionZoom = camera.zoom;
@@ -2425,6 +2713,7 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
         _expandedMarkerKeys.add(key);
       }
     });
+    _invalidateLayers(markers: true);
   }
 
   /// Маркер знакового места на отдельном слое: иконка и название точки.
@@ -2696,24 +2985,38 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
   }
 
   Widget _buildLivePanel() {
-    final data = _buildLivePanelData();
-    final previous = data.hasData ? _livePreviousIndex(data.targetIndex) : null;
-    final next = data.hasData ? _liveNextIndex(data.targetIndex) : null;
-    return LiveLocationPanel(
-      data: data,
-      onSelect: _selectLiveTarget,
-      onPrevious: previous == null ? null : () => _selectLiveTarget(previous),
-      onNext: next == null ? null : () => _selectLiveTarget(next),
-      onAuto: _selectLiveAuto,
-      onRecenter: _fitLiveToTarget,
-      onMinimize: () => setState(() => _liveExpanded = false),
+    return ListenableBuilder(
+      listenable: _liveModel,
+      builder: (context, _) {
+        final data = _buildLivePanelData();
+        final previous = data.hasData
+            ? _livePreviousIndex(data.targetIndex)
+            : null;
+        final next = data.hasData ? _liveNextIndex(data.targetIndex) : null;
+        return LiveLocationPanel(
+          data: data,
+          onSelect: _selectLiveTarget,
+          onPrevious: previous == null
+              ? null
+              : () => _selectLiveTarget(previous),
+          onNext: next == null ? null : () => _selectLiveTarget(next),
+          onAuto: _selectLiveAuto,
+          onRecenter: _fitLiveToTarget,
+          onMinimize: () => setState(() => _liveExpanded = false),
+        );
+      },
     );
   }
 
   Widget _buildMinimizedPanel() {
-    return LiveLocationMinimizedPanel(
-      data: _buildLivePanelData(),
-      onExpand: () => setState(() => _liveExpanded = true),
+    return ListenableBuilder(
+      listenable: _liveModel,
+      builder: (context, _) {
+        return LiveLocationMinimizedPanel(
+          data: _buildLivePanelData(),
+          onExpand: () => setState(() => _liveExpanded = true),
+        );
+      },
     );
   }
 
@@ -2833,10 +3136,13 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
                 IconButton(
                   key: const ValueKey('track-map-point-close'),
                   icon: const Icon(Icons.close, size: 18),
-                  onPressed: () => setState(() {
-                    _pointInfo = null;
-                    _pointInfoPoint = null;
-                  }),
+                  onPressed: () {
+                    setState(() {
+                      _pointInfo = null;
+                      _pointInfoPoint = null;
+                    });
+                    _invalidateLayers(markers: true);
+                  },
                 ),
               ],
             ),
@@ -2956,6 +3262,14 @@ class _TrackMapScreenState extends State<TrackMapScreen> {
       ),
     );
   }
+}
+
+/// Живое состояние карты: точка, километраж и отметка устаревания.
+///
+/// Вынесено в отдельный [ChangeNotifier], чтобы GPS-измерения перерисовывали
+/// только live-слой и панель, а не всю карту со статическими треками.
+class _LiveLocationModel extends ChangeNotifier {
+  void notify() => notifyListeners();
 }
 
 /// Сторона метки, с которой стоит подпись.

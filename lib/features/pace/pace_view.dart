@@ -335,7 +335,14 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   /// Пока флаг сброшен, загрузка трека попробует кэш и сеть.
   bool _environmentReady = false;
 
-  final EnvironmentCacheStore _environmentCache = EnvironmentCacheStore();
+  /// У каждой вкладки свой ключ: Ultra и Pace живут одновременно в
+  /// `LazyIndexedStack`, и общий словарь они затирали при каждой записи.
+  late final EnvironmentCacheStore _environmentCache = EnvironmentCacheStore(
+    storageKey: widget.surface == PaceSurface.ultra
+        ? EnvironmentCacheStore.ultraStorageKey
+        : EnvironmentCacheStore.paceStorageKey,
+    legacyStorageKey: EnvironmentCacheStore.defaultStorageKey,
+  );
 
   /// Номер запроса окружения: старый ответ не должен перезаписать новый.
   int _environmentRequest = 0;

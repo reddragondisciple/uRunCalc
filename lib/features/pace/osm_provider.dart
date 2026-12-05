@@ -101,25 +101,37 @@ class OverpassOsmProvider implements OsmProvider {
   Future<OsmData> fetch({required List<TrackSamplePoint> points}) async {
     if (points.length < 2) return const OsmData();
 
-    final bbox = _bbox(points);
-    final query = _buildQuery(bbox);
+    final boxes = _corridorBounds(points);
+    final query = _buildQuery([for (final box in boxes) box.overpass]);
     final body = await _request(query);
     return _parse(body);
   }
 
-  String _buildQuery(String bbox) {
-    return '''
-[out:json][timeout:25];
-(
-  way["highway"]($bbox);
-  way["natural"~"wetland|bog|marsh|swamp|wood|scrub|grassland|heath|sand|bare_rock|scree|shingle"]($bbox);
-  way["surface"="peat"]($bbox);
-  way["landuse"~"peat_extraction|residential|commercial|industrial|retail|meadow|forest|farmland|orchard|vineyard|grass"]($bbox);
-  way["waterway"~"river|stream|ditch"]($bbox);
-  node["place"~"city|town|village|hamlet"]($bbox);
-);
-out tags geom;
-''';
+  /// Один запрос с набором рамок вдоль трека.
+  ///
+  /// Раньше на весь трек брался один bbox с запасом 0,02°: для Г-образной
+  /// трассы это десятки километров пустой площади. Несколько рамок вдоль
+  /// коридора дают тот же результат для точек трека и заметно меньше данных.
+  String _buildQuery(List<String> bboxes) {
+    final buffer = StringBuffer('[out:json][timeout:25];\n(\n');
+    for (final bbox in bboxes) {
+      buffer
+        ..writeln('  way["highway"]($bbox);')
+        ..writeln(
+          '  way["natural"~"wetland|bog|marsh|swamp|wood|scrub|grassland|'
+          'heath|sand|bare_rock|scree|shingle"]($bbox);',
+        )
+        ..writeln('  way["surface"="peat"]($bbox);')
+        ..writeln(
+          '  way["landuse"~"peat_extraction|residential|commercial|'
+          'industrial|retail|meadow|forest|farmland|orchard|vineyard|grass"]'
+          '($bbox);',
+        )
+        ..writeln('  way["waterway"~"river|stream|ditch"]($bbox);')
+        ..writeln('  node["place"~"city|town|village|hamlet"]($bbox);');
+    }
+    buffer.write(');\nout tags geom;\n');
+    return buffer.toString();
   }
 
   Future<String> _request(String query) async {
@@ -212,9 +224,6 @@ out tags geom;
     if (value is String) return double.tryParse(value);
     return null;
   }
-
-  static String _bbox(List<TrackSamplePoint> points) =>
-      _boundsOf(points).overpass;
 }
 
 /// OSM API (`/api/0.6/map`) — резерв, когда Overpass недоступен.
@@ -241,27 +250,56 @@ class OsmApiProvider implements OsmProvider {
   Future<OsmData> fetch({required List<TrackSamplePoint> points}) async {
     if (points.length < 2) return const OsmData();
 
-    final bounds = _boundsOf(points);
-    if (bounds.areaDeg2 > maxAreaDeg2) {
-      throw OsmException(
-        'Область трека больше ${maxAreaDeg2.toStringAsFixed(2)} кв. градуса, '
-        'OSM API её не отдаст',
-      );
+    // Коридор из нескольких рамок вместо одного большого bbox: OSM API
+    // ограничен 0,25 кв. градуса, а трек может быть длинным и изогнутым.
+    final boxes = _corridorBounds(points);
+    final features = <int, OsmFeature>{};
+    final places = <OsmPlace>[];
+    final placeKeys = <String>{};
+    String? warning;
+    var any = false;
+
+    for (final bounds in boxes) {
+      if (bounds.areaDeg2 > maxAreaDeg2) {
+        throw OsmException(
+          'Область трека больше ${maxAreaDeg2.toStringAsFixed(2)} кв. градуса, '
+          'OSM API её не отдаст',
+        );
+      }
+
+      final uri = Uri.parse(
+        endpoint,
+      ).replace(queryParameters: {'bbox': bounds.osmApi});
+      final response = await _client
+          .get(
+            uri,
+            headers: const {'User-Agent': 'uRunCalc/2.0 (non-commercial)'},
+          )
+          .timeout(timeout);
+      if (response.statusCode != 200) {
+        throw OsmException('OSM API вернул ${response.statusCode}');
+      }
+      final data = _parse(response.body);
+      if (data.warning != null) warning = data.warning;
+      for (final feature in data.features) {
+        features[feature.id] = feature;
+        any = true;
+      }
+      for (final place in data.places) {
+        final key = '${place.lat},${place.lon}';
+        if (placeKeys.add(key)) {
+          places.add(place);
+          any = true;
+        }
+      }
     }
 
-    final uri = Uri.parse(
-      endpoint,
-    ).replace(queryParameters: {'bbox': bounds.osmApi});
-    final response = await _client
-        .get(
-          uri,
-          headers: const {'User-Agent': 'uRunCalc/2.0 (non-commercial)'},
-        )
-        .timeout(timeout);
-    if (response.statusCode != 200) {
-      throw OsmException('OSM API вернул ${response.statusCode}');
+    if (!any) {
+      return OsmData(
+        warning: warning ?? 'OSM не вернул объектов в районе трека',
+      );
     }
-    return _parse(response.body);
+    return OsmData(features: features.values.toList(), places: places);
   }
 
   OsmData _parse(String body) {
@@ -420,6 +458,86 @@ _Bounds _boundsOf(List<TrackSamplePoint> points) {
     maxLon: maxLon + margin,
   );
 }
+
+/// Рамки вдоль трека с тем же запасом 0,02°, что был у общего bbox.
+///
+/// Трек режется на участки не длиннее 1/12 длины (но не короче 4 км), затем
+/// пересекающиеся рамки объединяются. Для прямой трассы объединение даёт
+/// исходный bbox — тогда возвращается одна рамка, без лишних запросов.
+/// Для Г-образной или петлявой трассы пустые углы общего bbox отбрасываются.
+List<_Bounds> _corridorBounds(List<TrackSamplePoint> points) {
+  if (points.isEmpty) {
+    return const [_Bounds(minLat: 0, maxLat: 0, minLon: 0, maxLon: 0)];
+  }
+  final overall = _boundsOf(points);
+  if (points.length < 2) return [overall];
+
+  final total = points.last.distanceM - points.first.distanceM;
+  if (!total.isFinite || total <= 0) return [overall];
+
+  final segmentM = math.max(4000.0, total / 12);
+  final raw = <_Bounds>[];
+  var start = 0;
+  for (var i = 1; i < points.length; i++) {
+    final span = points[i].distanceM - points[start].distanceM;
+    if (span >= segmentM || i == points.length - 1) {
+      raw.add(_boundsOf(points.sublist(start, i + 1)));
+      start = i;
+    }
+  }
+  if (raw.isEmpty) return [overall];
+
+  var merged = raw;
+  var changed = true;
+  while (changed) {
+    changed = false;
+    final next = <_Bounds>[];
+    for (final box in merged) {
+      var combined = false;
+      for (var i = 0; i < next.length; i++) {
+        if (_shouldMerge(next[i], box)) {
+          next[i] = _union(next[i], box);
+          combined = true;
+          changed = true;
+          break;
+        }
+      }
+      if (!combined) next.add(box);
+    }
+    merged = next;
+  }
+
+  var sum = 0.0;
+  for (final box in merged) {
+    sum += box.areaDeg2;
+  }
+  // Экономия меньше 10% не стоит усложнения запроса.
+  if (merged.length <= 1 || sum >= overall.areaDeg2 * 0.9) return [overall];
+  return merged;
+}
+
+/// Объединяем только те рамки, чей союз не добавляет пустой площади.
+///
+/// У прямого трека соседние рамки перекрываются, и союз меньше суммы — это
+/// выгодно. У поворота две полосы пересекаются, но их союз — большой пустой
+/// прямоугольник; такую пару оставляем раздельной.
+bool _shouldMerge(_Bounds a, _Bounds b) {
+  if (!(a.minLat <= b.maxLat &&
+      a.maxLat >= b.minLat &&
+      a.minLon <= b.maxLon &&
+      a.maxLon >= b.minLon)) {
+    return false;
+  }
+  final union = _union(a, b);
+  return union.areaDeg2 <= a.areaDeg2 + b.areaDeg2 + 1e-12;
+}
+
+_Bounds _union(_Bounds a, _Bounds b) => _Bounds(
+  minLat: math.min(a.minLat, b.minLat),
+  maxLat: math.max(a.maxLat, b.maxLat),
+  minLon: math.min(a.minLon, b.minLon),
+  maxLon: math.max(a.maxLon, b.maxLon),
+);
 
 /// Результат классификации OSM.
 class OsmSurfaceResult {

@@ -157,12 +157,16 @@
   для панели сведений о точке;
 - `track_map_screen.dart` — полноэкранная карта, слои, подписи ПП, ручные
   метки, панель сведений о точке трека и линейка (по треку/по прямой);
+  статические полилинии и маркеры кэшируются, live-слой и панель обновляет
+  отдельный `ChangeNotifier`, а не `setState` всего экрана;
 - `live_checkpoint.dart` — выбор целевого ПП, требуемые и фактические пейсы,
   ETA, форматирование и надпись бейджа цели (номер ПП, `С`/`Ф`);
 - `live_position_source.dart` — абстракция GPS и реализация на `geolocator`
-  (только Android/iOS);
+  (только Android/iOS, интервал 8 с, профиль тренировки на iOS);
 - `live_location_store.dart` — сохранение включённого сервиса и ручной цели
   по id трека (`track_live_location_v1`);
+- `live_history_store.dart` — последние измерения для фактического темпа
+  (`track_live_history_v1`, окно 20 минут, до 5 треков);
 - `live_location_panel.dart` — раскрытая панель и свёрнутая строка сервиса
   локации;
 - `track_color_scale.dart` — цвета треков по длине;
@@ -170,7 +174,8 @@
   перекрытий;
 - `manual_coverage_mark.dart`, `manual_coverage_overlay.dart` — ручные метки
   и оверрайды покрытия;
-- `map_tile_cache*.dart` — файловый кэш тайлов и защищённый район.
+- `map_tile_cache*.dart` — файловый кэш тайлов и защищённый район; запись
+  без `flush`, полный `prune()` — не чаще раза в неделю.
 
 ## Погода, покрытие и калибровка
 
@@ -181,9 +186,14 @@
 - `environment_sampling.dart` — отбор погодных точек и точек классификации;
 - `environment_service.dart` — сборка OSM + растра + погоды + множителей и
   сравнение источников на треке; кэши OSM, покрытия и погоды до 8 вариантов,
-  чтобы смена кроссовок/источника не повторяла запросы;
-- `environment_cache.dart` — кэш посчитанного окружения; ключ включает
-  отпечаток растра и настроек (`environment_cache_v4`);
+  чтобы смена кроссовок/источника не повторяла запросы; ключ погоды
+  округляется до часа, OSM и растр дополнительно читаются с диска;
+- `environment_disk_cache*.dart` — файловый кэш сырых ответов OSM и растров
+  по сигнатуре точек (`environment_network_cache/`, TTL и лимит файлов);
+- `environment_cache_codec.dart` — JSON-формат этих ответов;
+- `environment_cache.dart` — кэш посчитанного окружения; у Ultra и Pace
+  раздельные ключи `environment_cache_v4_ultra` / `_pace`, старый общий
+  `environment_cache_v4` читается как legacy;
 - `weather_provider.dart`, `weather_fallback_provider.dart`,
   `weather_summary.dart` — Open-Meteo, резервные данные и сводки;
 - `nasa_power_provider.dart` — резервный источник погоды;
@@ -241,7 +251,11 @@
   значений.
 - GPX-файлы лежат в каталоге приложения; в `SharedPreferences` хранятся
   только метаданные и путь. Лимит чтения — 50 МБ.
-- Кэш окружения (`environment_cache_v2`) хранит до 12 треков.
+- Кэш окружения хранится раздельно: `environment_cache_v4_ultra` и
+  `environment_cache_v4_pace`, до 24 треков в каждом.
+- Сырые ответы OSM и растров — в
+  `<каталог поддержки>/environment_network_cache/{osm,raster}/` по хешу
+  сигнатуры точек; кэш не зависит от времени старта.
 - Профиль коэффициентов — `environment_profile_v1`.
 - Выбор подложки карты — `map_basemap_v1`; защищённый район — манифест
   `pinned_region.json` в каталоге `map_cache/<sourceId>/<z>/<x>/<y>.png`.
@@ -279,7 +293,7 @@
   `environment_factors_test`, `environment_sampling_test`,
   `environment_service_test`, `environment_status_test`,
   `environment_cache_test`, `environment_cache_widget_test`,
-  `environment_cache_reuse_test`,
+  `environment_cache_reuse_test`, `environment_disk_cache_test`,
   `weather_provider_test`, `weather_fallback_test`, `weather_summary_test`,
   `nasa_power_provider_test`, `osm_provider_test`, `osm_api_provider_test`,
   `osm_network_test`, `worldcover_provider_test`, `raster_sources_test`,

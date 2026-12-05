@@ -203,6 +203,46 @@ void main() {
       expect(await store.read('second'), isNotNull);
     });
 
+    test(
+      'Ultra и Pace пишут в разные ключи и не затирают друг друга',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final ultra = EnvironmentCacheStore(
+          storageKey: EnvironmentCacheStore.ultraStorageKey,
+        );
+        final pace = EnvironmentCacheStore(
+          storageKey: EnvironmentCacheStore.paceStorageKey,
+        );
+
+        await ultra.write('ultra-track', _data());
+        await pace.write('pace-track', _data());
+
+        final reopenedUltra = EnvironmentCacheStore(
+          storageKey: EnvironmentCacheStore.ultraStorageKey,
+        );
+        final reopenedPace = EnvironmentCacheStore(
+          storageKey: EnvironmentCacheStore.paceStorageKey,
+        );
+        expect(await reopenedUltra.read('ultra-track'), isNotNull);
+        expect(await reopenedPace.read('pace-track'), isNotNull);
+        // Ключи независимы: запись Pace не попала в кэш Ultra.
+        expect(await reopenedUltra.read('pace-track'), isNull);
+      },
+    );
+
+    test('старый общий ключ читается до первой записи', () async {
+      SharedPreferences.setMockInitialValues({});
+      final legacy = EnvironmentCacheStore(storageKey: 'legacy_cache_test');
+      await legacy.write('track', _data());
+
+      final store = EnvironmentCacheStore(
+        storageKey: 'new_cache_test',
+        legacyStorageKey: 'legacy_cache_test',
+      );
+
+      expect(await store.read('track'), isNotNull);
+    });
+
     test('повреждённый JSON не роняет чтение', () async {
       SharedPreferences.setMockInitialValues({
         'test_cache': jsonEncode({'version': 1, 'entries': 'oops'}),
