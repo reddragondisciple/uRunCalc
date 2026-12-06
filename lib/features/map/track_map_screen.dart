@@ -12,6 +12,7 @@ import '../../core/app_strings.dart';
 import '../../theme/app_colors.dart';
 import '../gpx/gpx_import.dart' show formatWaypointLabel;
 import '../gpx/gpx_parser.dart' show haversineMeters;
+import '../pace/weather_wind_style.dart';
 import '../tour/tour_anchor.dart';
 import '../tour/tour_controller.dart';
 import 'live_checkpoint.dart';
@@ -2235,6 +2236,7 @@ class _TrackMapScreenState extends State<TrackMapScreen>
   Marker _primaryCaption(_CheckpointGroup group, _CaptionPlacement placement) {
     final expanded = _expandedMarkerKeys.contains(group.stateKey);
     final detail = expanded ? _markerDetail(group) : null;
+    final windKmh = _groupWindKmh(group);
     final title = expanded ? group.label : _captionTitle(group);
     final (alignment, childAlignment, padding) = switch (placement) {
       _CaptionPlacement.above => (
@@ -2263,8 +2265,8 @@ class _TrackMapScreenState extends State<TrackMapScreen>
         'track-map-caption-placement-${group.stateKey}-${placement.name}',
       ),
       point: group.anchor.point,
-      width: 260,
-      height: 160,
+      width: 340,
+      height: 190,
       alignment: alignment,
       child: Align(
         alignment: childAlignment,
@@ -2277,7 +2279,7 @@ class _TrackMapScreenState extends State<TrackMapScreen>
                 ? null
                 : () => _toggleMarker(group.stateKey),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 220),
+              constraints: const BoxConstraints(maxWidth: 300),
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: Colors.black.withValues(alpha: 0.72),
@@ -2304,18 +2306,21 @@ class _TrackMapScreenState extends State<TrackMapScreen>
                       if (detail != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 1),
-                          child: Text(
-                            detail,
+                          child: Text.rich(
+                            windHighlightSpan(
+                              detail,
+                              windKmh,
+                              const TextStyle(
+                                fontSize: 10,
+                                color: Colors.white70,
+                                height: 1.2,
+                              ),
+                            ),
                             key: ValueKey(
                               'track-map-marker-detail-${group.stateKey}',
                             ),
-                            maxLines: group.merged ? 6 : 2,
+                            maxLines: group.merged ? 8 : 5,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 10,
-                              color: Colors.white70,
-                              height: 1.2,
-                            ),
                           ),
                         ),
                     ],
@@ -2480,9 +2485,9 @@ class _TrackMapScreenState extends State<TrackMapScreen>
     final detailWidth = detail == null ? 0.0 : detail.length * 5.3 + 16;
     final width = math.max(
       56.0,
-      math.min(220.0, math.max(titleWidth, detailWidth)),
+      math.min(300.0, math.max(titleWidth, detailWidth)),
     );
-    final height = detail == null ? 22.0 : 40.0;
+    final height = detail == null ? 22.0 : 80.0;
     return (width: width, height: height);
   }
 
@@ -2550,6 +2555,17 @@ class _TrackMapScreenState extends State<TrackMapScreen>
     _scheduleCaptionLayout();
   }
 
+  /// Максимальная скорость ветра среди совмещённых маркеров группы.
+  double? _groupWindKmh(_CheckpointGroup group) {
+    double? result;
+    for (final marker in group.markers) {
+      final wind = marker.weatherWindKmh;
+      if (wind == null) continue;
+      result = result == null ? wind : math.max(result, wind);
+    }
+    return result;
+  }
+
   /// Подсказка метки. Для старта и финиша работают те же данные ПП, что и для
   /// обычного чекпойнта. Если старт и финиш совпадают, подсказка одна: сверху
   /// данные старта, ниже — финиша.
@@ -2597,6 +2613,10 @@ class _TrackMapScreenState extends State<TrackMapScreen>
       );
     } else if (marker.planMinutes != null) {
       parts.add('$planLabel ${_formatElapsed(marker.planMinutes!)}');
+    }
+    if (marker.weather != null) {
+      final base = parts.join(', ');
+      return base.isEmpty ? marker.weather : '$base\n${marker.weather}';
     }
     return parts.isEmpty ? null : parts.join(', ');
   }
@@ -3157,8 +3177,13 @@ class _TrackMapScreenState extends State<TrackMapScreen>
             for (final row in info.rows)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
-                child: Text(
-                  '${row.label}: ${row.value}',
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(text: '${row.label}: '),
+                      windHighlightSpan(row.value, row.windKmh, null),
+                    ],
+                  ),
                   key: ValueKey('track-map-point-${row.label}'),
                 ),
               ),

@@ -14,6 +14,7 @@ import 'environment_data.dart';
 import 'environment_factors.dart';
 import 'environment_sampling.dart';
 import 'factor_profile.dart';
+import 'weather_summary.dart';
 
 /// Горизонт прогноза Open-Meteo в днях. Дальше отдаём климатические нормы.
 const int forecastHorizonDays = 16;
@@ -67,6 +68,7 @@ class WeatherFetchResult {
     required this.samples,
     required this.mode,
     required this.hasWeatherBand,
+    this.outlook,
     this.warning,
   });
 
@@ -75,6 +77,9 @@ class WeatherFetchResult {
 
   /// `false` — только нормы, погодную полосу не рисуем.
   final bool hasWeatherBand;
+
+  /// Подробности вокруг старта из того же ответа. `null` — данных нет.
+  final WeatherOutlook? outlook;
   final String? warning;
 }
 
@@ -91,19 +96,24 @@ class OpenMeteoProvider implements WeatherProvider {
   OpenMeteoProvider({
     http.Client? client,
     DateTime Function()? now,
+    DateTime Function(DateTime utc)? toLocal,
     this.forecastUrl = 'https://api.open-meteo.com/v1/forecast',
     this.archiveUrl = 'https://archive-api.open-meteo.com/v1/archive',
     this.chunkSize = 20,
     this.timeout = const Duration(seconds: 25),
     this.totalBudget = const Duration(seconds: 45),
   }) : _client = client ?? http.Client(),
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now,
+       _toLocal = toLocal ?? _defaultLocalTime;
 
   final http.Client _client;
   final DateTime Function() _now;
+  final DateTime Function(DateTime utc) _toLocal;
   final String forecastUrl;
   final String archiveUrl;
   final int chunkSize;
+
+  static DateTime _defaultLocalTime(DateTime utc) => utc.toLocal();
 
   /// Таймаут одного запроса: без него при «зависшей» сети экран бесконечно
   /// показывает «считаем покрытие и погоду».
@@ -124,6 +134,7 @@ class OpenMeteoProvider implements WeatherProvider {
     'snow_depth',
     'et0_fao_evapotranspiration',
     'freezing_level_height',
+    'wind_direction_10m',
   ];
 
   /// Слои влажности почвы в прогнозе — 0–10 и 10–40 см.
@@ -166,6 +177,7 @@ class OpenMeteoProvider implements WeatherProvider {
     final mode = _modeFor(earliest);
 
     final samples = <WeatherSample>[];
+    WeatherOutlook? outlook;
     String? budgetWarning;
     final deadline = DateTime.now().add(totalBudget);
     for (var from = 0; from < queries.length; from += chunkSize) {
@@ -181,14 +193,15 @@ class OpenMeteoProvider implements WeatherProvider {
         math.min(from + chunkSize, queries.length),
       );
       try {
-        final chunkSamples = await _fetchChunk(
+        final chunkResult = await _fetchChunk(
           chunk: chunk,
           mode: mode,
           earliest: earliest,
           latest: latest,
           profile: profile,
         ).timeout(remaining);
-        samples.addAll(chunkSamples);
+        samples.addAll(chunkResult.samples);
+        outlook ??= chunkResult.outlook;
       } catch (error) {
         // Первый чанк не загрузился — ошибка сети, пусть сервис поставит
         // множитель 1.00. Если что-то уже есть, отдаём частичный прогноз.
@@ -202,6 +215,7 @@ class OpenMeteoProvider implements WeatherProvider {
       samples: samples,
       mode: mode,
       hasWeatherBand: mode != WeatherMode.normals,
+      outlook: outlook,
       warning:
           budgetWarning ??
           switch (mode) {
@@ -223,7 +237,7 @@ class OpenMeteoProvider implements WeatherProvider {
     return WeatherMode.forecast;
   }
 
-  Future<List<WeatherSample>> _fetchChunk({
+  Future<_WeatherChunk> _fetchChunk({
     required List<WeatherQuery> chunk,
     required WeatherMode mode,
     required DateTime earliest,
@@ -232,8 +246,10 @@ class OpenMeteoProvider implements WeatherProvider {
   }) async {
     // Для норм сдвигаем даты на год назад: архив не знает будущее.
     final shiftYears = mode == WeatherMode.normals ? 1 : 0;
-    var from = earliest.subtract(const Duration(days: 4));
-    var to = latest.add(const Duration(days: 1));
+    // Четыре полных календарных дня до старта: запас в сутки нужен из-за
+    // локального времени и часового пояса.
+    var from = earliest.subtract(const Duration(days: 5));
+    var to = latest.add(const Duration(days: 2));
 
     // Прогнозный endpoint отдаёт сегодня и ещё 15 суток. Забег может
     // начинаться внутри окна, а заканчиваться уже за ним: обрезаем конец,
@@ -313,7 +329,7 @@ class OpenMeteoProvider implements WeatherProvider {
 
   Future<http.Response> _get(Uri uri) => _client.get(uri).timeout(timeout);
 
-  List<WeatherSample> _parseChunk({
+  _WeatherChunk _parseChunk({
     required String responseBody,
     required List<WeatherQuery> chunk,
     required WeatherMode mode,
@@ -336,7 +352,43 @@ class OpenMeteoProvider implements WeatherProvider {
         _sampleFromJson(item, query.point, query.timeUtc, mode, profile),
       );
     }
-    return result;
+
+    WeatherOutlook? outlook;
+    if (chunk.isNotEmpty && items.first is Map && mode != WeatherMode.normals) {
+      outlook = _outlookFromHourly(items.first, chunk.first);
+    }
+    return _WeatherChunk(samples: result, outlook: outlook);
+  }
+
+  /// Сводка вокруг старта из уже полученного часового ряда первой точки.
+  WeatherOutlook? _outlookFromHourly(
+    Map<dynamic, dynamic> item,
+    WeatherQuery startQuery,
+  ) {
+    final hourly = item['hourly'];
+    if (hourly is! Map) return null;
+    final times = [for (final raw in _list(hourly['time'])) _parseUtc('$raw')];
+    if (times.isEmpty) return null;
+    List<num?> numbers(String key) => [
+      for (final value in _list(hourly[key]))
+        value is num && value.isFinite ? value : null,
+    ];
+    final soil = hourly['soil_moisture_0_to_10cm'] is List
+        ? 'soil_moisture_0_to_10cm'
+        : 'soil_moisture_0_to_7cm';
+    return buildWeatherOutlook(
+      startUtc: startQuery.timeUtc,
+      timesUtc: times,
+      temperatures: numbers('temperature_2m'),
+      apparentTemperatures: numbers('apparent_temperature'),
+      humidityPct: numbers('relative_humidity_2m'),
+      precipitationMm: numbers('precipitation'),
+      windKmh: numbers('wind_speed_10m'),
+      windDirectionDeg: numbers('wind_direction_10m'),
+      soilMoistureEff: numbers(soil),
+      snowDepthM: numbers('snow_depth'),
+      toLocal: _toLocal,
+    );
   }
 
   WeatherSample _sampleFromJson(
@@ -434,6 +486,7 @@ class OpenMeteoProvider implements WeatherProvider {
       soilMoistureEff: smEff,
       freezingLevelM: freezingLevel,
       mode: mode,
+      windDirectionDeg: value('wind_direction_10m'),
       avgTemp5C: avgTemp5,
       frozenDays: frozenDays,
     );
@@ -592,6 +645,7 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
     required Future<String?> Function() apiKeyProvider,
     http.Client? client,
     DateTime Function()? now,
+    DateTime Function(DateTime utc)? toLocal,
     this.baseUrl =
         'https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services',
     this.maxPoints = 20,
@@ -601,12 +655,16 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
     this.quotaSink,
   }) : _apiKeyProvider = apiKeyProvider,
        _client = client ?? http.Client(),
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now,
+       _toLocal = toLocal ?? _defaultLocalTime;
 
   final Future<String?> Function() _apiKeyProvider;
   final http.Client _client;
   final DateTime Function() _now;
+  final DateTime Function(DateTime utc) _toLocal;
   final String baseUrl;
+
+  static DateTime _defaultLocalTime(DateTime utc) => utc.toLocal();
 
   /// Сколько точек запрашивать. Каждая точка истории — около 9 записей,
   /// поэтому 20 точек оставляют запас даже на длинные многодневные забеги.
@@ -626,10 +684,11 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
   /// влажность почвы оценивается по осадкам.
   static const String _hourlyElements =
       'datetime,datetimeEpoch,temp,feelslike,humidity,precip,snow,'
-      'snowdepth,windspeed,preciptype';
+      'snowdepth,windspeed,winddir,preciptype';
   static const String _dailyElements =
-      'datetime,datetimeEpoch,temp,feelslike,humidity,precip,snow,'
-      'snowdepth,windspeed,preciptype';
+      'datetime,datetimeEpoch,temp,tempmax,tempmin,feelslike,feelslikemax,'
+      'feelslikemin,humidity,precip,snow,snowdepth,windspeed,winddir,'
+      'preciptype';
 
   @override
   Future<WeatherFetchResult> fetch({
@@ -658,7 +717,7 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
     final fetchQueries = _thin(sortedQueries);
     final deadline = DateTime.now().add(totalBudget);
 
-    final List<WeatherSample> fetched;
+    final _WeatherChunk fetched;
     final warnings = <String>[];
     if (mode == WeatherMode.forecast) {
       fetched = await _fetchForecast(
@@ -682,14 +741,15 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
       );
     }
 
-    final samples = fetched.length == sortedQueries.length
-        ? fetched
-        : _interpolate(sortedQueries, fetched);
+    final samples = fetched.samples.length == sortedQueries.length
+        ? fetched.samples
+        : _interpolate(sortedQueries, fetched.samples);
     final warning = _warning(mode, warnings);
     return WeatherFetchResult(
       samples: samples,
       mode: mode,
       hasWeatherBand: mode != WeatherMode.normals,
+      outlook: fetched.outlook,
       warning: warning,
     );
   }
@@ -748,7 +808,7 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
     return result;
   }
 
-  Future<List<WeatherSample>> _fetchForecast({
+  Future<_WeatherChunk> _fetchForecast({
     required List<WeatherQuery> queries,
     required String key,
     required WeatherMode mode,
@@ -790,10 +850,13 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
     if (samples.isEmpty) {
       throw const WeatherException('Visual Crossing не вернул прогноз');
     }
-    return samples;
+    final outlook = mode == WeatherMode.normals || days.isEmpty
+        ? null
+        : _outlookFromDays(days.first, queries.first, mode);
+    return _WeatherChunk(samples: samples, outlook: outlook);
   }
 
-  Future<List<WeatherSample>> _fetchHistory({
+  Future<_WeatherChunk> _fetchHistory({
     required List<WeatherQuery> queries,
     required String key,
     required WeatherMode mode,
@@ -851,7 +914,10 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
     if (samples.isEmpty) {
       throw const WeatherException('Visual Crossing не вернул погоду');
     }
-    return samples;
+    final outlook = mode == WeatherMode.normals || daily.isEmpty
+        ? null
+        : _outlookFromDays(daily.first, queries.first, mode);
+    return _WeatherChunk(samples: samples, outlook: outlook);
   }
 
   /// Почасовой запрос ровно на один час прибытия. Стоит 1 запись.
@@ -1076,6 +1142,162 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
     return _parseDays(_decodeMap(response.body)['days']);
   }
 
+  WeatherOutlook? _outlookFromDays(
+    List<_VcDay> days,
+    WeatherQuery startQuery,
+    WeatherMode mode,
+  ) {
+    if (days.isEmpty || mode == WeatherMode.normals) return null;
+    final startLocal = _toLocal(startQuery.timeUtc);
+    final startDate = DateTime.utc(
+      startLocal.year,
+      startLocal.month,
+      startLocal.day,
+    );
+    final nextDate = startDate.add(const Duration(days: 1));
+
+    final previous =
+        days.where((day) => day.dateUtc.isBefore(startDate)).toList()
+          ..sort((a, b) => a.dateUtc.compareTo(b.dateUtc));
+    final previousDays = <WeatherDaySummary>[];
+    for (final day
+        in previous.length <= 4
+            ? previous
+            : previous.sublist(previous.length - 4)) {
+      final summary = _vcDailySummary(day.raw);
+      if (summary == null) continue;
+      previousDays.add(WeatherDaySummary(date: day.dateUtc, summary: summary));
+    }
+
+    WeatherPeriodSummary? startDay;
+    WeatherPeriodSummary? startNight;
+    final hourly = <Map<dynamic, dynamic>>[];
+    for (final day in days) {
+      for (final hour in day.hours.values) {
+        hourly.add(hour);
+      }
+    }
+    final dayHours = <Map<dynamic, dynamic>>[];
+    final nightHours = <Map<dynamic, dynamic>>[];
+    for (final hour in hourly) {
+      final time = _vcHourTime(hour);
+      if (time == null) continue;
+      final local = _toLocal(time);
+      final date = DateTime.utc(local.year, local.month, local.day);
+      if (date == startDate) {
+        if (local.hour >= 6 && local.hour < 18) {
+          dayHours.add(hour);
+        } else if (local.hour >= 18) {
+          nightHours.add(hour);
+        }
+      } else if (date == nextDate && local.hour < 6) {
+        nightHours.add(hour);
+      }
+    }
+    if (dayHours.length >= 6) {
+      startDay = _vcHourlySummary(dayHours);
+    }
+    if (nightHours.length >= 6) {
+      startNight = _vcHourlySummary(nightHours);
+    }
+
+    final outlook = WeatherOutlook(
+      previousDays: previousDays,
+      startDay: startDay,
+      startNight: startNight,
+    );
+    return outlook.isEmpty ? null : outlook;
+  }
+
+  static DateTime? _vcHourTime(Map<dynamic, dynamic> raw) {
+    final epoch = raw['datetimeEpoch'];
+    if (epoch is num && epoch.isFinite) {
+      return DateTime.fromMillisecondsSinceEpoch(
+        epoch.round() * 1000,
+        isUtc: true,
+      );
+    }
+    final text = raw['datetime'];
+    if (text is! String) return null;
+    return DateTime.tryParse(
+      '${text.length >= 8 ? text : '${text.padLeft(5, '0')}:00'}Z',
+    )?.toUtc();
+  }
+
+  static WeatherPeriodSummary? _vcDailySummary(Map<dynamic, dynamic> raw) {
+    final tempMax = _num(raw['tempmax']) ?? _num(raw['temp']);
+    final tempMin = _num(raw['tempmin']) ?? tempMax;
+    if (tempMax == null || tempMin == null) return null;
+    final apparentMax =
+        _num(raw['feelslikemax']) ?? _num(raw['feelslike']) ?? tempMax;
+    final apparentMin =
+        _num(raw['feelslikemin']) ?? _num(raw['feelslike']) ?? tempMin;
+    final precip = _num(raw['precip']);
+    final snowDepth = _num(raw['snowdepth']);
+    return WeatherPeriodSummary(
+      tempMinC: tempMin,
+      tempMaxC: tempMax,
+      apparentMinC: apparentMin,
+      apparentMaxC: apparentMax,
+      humidityMinPct: _num(raw['humidity']),
+      humidityMaxPct: _num(raw['humidity']),
+      precipMm: precip,
+      precipMaxMm: precip,
+      windMaxKmh: _num(raw['windspeed']),
+      windDirectionDeg: _num(raw['winddir']),
+      snowDepthM: snowDepth == null ? null : snowDepth / 100,
+    );
+  }
+
+  static WeatherPeriodSummary? _vcHourlySummary(
+    List<Map<dynamic, dynamic>> hours,
+  ) {
+    final temps = <double>[];
+    final apparent = <double>[];
+    final humidity = <double>[];
+    final precip = <double>[];
+    final winds = <double>[];
+    final snows = <double>[];
+    double? maxWind;
+    double? windDirection;
+    for (final hour in hours) {
+      final temp = _num(hour['temp']);
+      if (temp != null) temps.add(temp);
+      final feels = _num(hour['feelslike']);
+      if (feels != null) apparent.add(feels);
+      final moist = _num(hour['humidity']);
+      if (moist != null) humidity.add(moist);
+      final rain = _num(hour['precip']);
+      if (rain != null) precip.add(rain);
+      final wind = _num(hour['windspeed']);
+      if (wind != null) {
+        winds.add(wind);
+        if (maxWind == null || wind > maxWind) {
+          maxWind = wind;
+          windDirection = _num(hour['winddir']);
+        }
+      }
+      final depth = _num(hour['snowdepth']);
+      if (depth != null) snows.add(depth / 100);
+    }
+    if (temps.isEmpty) return null;
+    return WeatherPeriodSummary(
+      tempMinC: temps.reduce(math.min),
+      tempMaxC: temps.reduce(math.max),
+      apparentMinC: apparent.isEmpty ? null : apparent.reduce(math.min),
+      apparentMaxC: apparent.isEmpty ? null : apparent.reduce(math.max),
+      humidityMinPct: humidity.isEmpty ? null : humidity.reduce(math.min),
+      humidityMaxPct: humidity.isEmpty ? null : humidity.reduce(math.max),
+      precipMm: precip.isEmpty
+          ? null
+          : precip.fold<double>(0.0, (sum, value) => sum + value),
+      precipMaxMm: precip.isEmpty ? null : precip.reduce(math.max),
+      windMaxKmh: maxWind,
+      windDirectionDeg: windDirection,
+      snowDepthM: snows.isEmpty ? null : snows.reduce(math.max),
+    );
+  }
+
   WeatherSample? _sampleFor({
     required WeatherQuery query,
     required List<_VcDay> days,
@@ -1099,6 +1321,7 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
     final snowDepthCm =
         _num(selected?['snowdepth']) ?? _num(day?['snowdepth']) ?? 0;
     final wind = _num(selected?['windspeed']) ?? 0;
+    final windDirection = _num(selected?['winddir']) ?? _num(day?['winddir']);
     final apparent = _num(selected?['feelslike']) ?? temp;
     final types = _strings(
       selected?['preciptype'],
@@ -1152,6 +1375,7 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
         tempC: temp,
       ),
       mode: mode,
+      windDirectionDeg: windDirection,
       avgTemp5C: avgTemp5,
       frozenDays: frozenDays,
     );
@@ -1224,6 +1448,9 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
       soilMoistureEff: lerp(lower.soilMoistureEff, upper.soilMoistureEff),
       freezingLevelM: freezing,
       mode: lower.mode,
+      windDirectionDeg: t < 0.5
+          ? lower.windDirectionDeg
+          : upper.windDirectionDeg,
       avgTemp5C: lerp(lower.avgTemp5C, upper.avgTemp5C),
       frozenDays: lerp(
         lower.frozenDays.toDouble(),
@@ -1253,6 +1480,7 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
       soilMoistureEff: sample.soilMoistureEff,
       freezingLevelM: sample.freezingLevelM,
       mode: sample.mode,
+      windDirectionDeg: sample.windDirectionDeg,
       avgTemp5C: sample.avgTemp5C,
       frozenDays: sample.frozenDays,
     );
@@ -1509,6 +1737,13 @@ class _VcDay {
 
 /// Тип для читаемости `hourly` в разборе.
 typedef HourlyMap = Map<dynamic, dynamic>;
+
+class _WeatherChunk {
+  const _WeatherChunk({required this.samples, this.outlook});
+
+  final List<WeatherSample> samples;
+  final WeatherOutlook? outlook;
+}
 
 /// Ошибка провайдера погоды.
 class WeatherException implements Exception {

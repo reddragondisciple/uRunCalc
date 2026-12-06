@@ -36,6 +36,23 @@ class _UnusedWeather implements WeatherProvider {
   }
 }
 
+class _CountingWeather implements WeatherProvider {
+  int calls = 0;
+
+  @override
+  Future<WeatherFetchResult> fetch({
+    required List<WeatherQuery> queries,
+    required FactorProfile profile,
+  }) async {
+    calls++;
+    return const WeatherFetchResult(
+      samples: [],
+      mode: WeatherMode.historical,
+      hasWeatherBand: false,
+    );
+  }
+}
+
 /// Растр даёт покрытие даже при пустом OSM — такого результата достаточно,
 /// чтобы сохранить его в кэш.
 class _GroundRaster implements RasterCoverageProvider {
@@ -321,6 +338,108 @@ void main() {
     expect(osm.calls, 1);
 
     // Контроллер ключа освобождается с задержкой: дать таймеру сработать.
+    await tester.pump(const Duration(milliseconds: 600));
+  });
+
+  testWidgets('переключение источника погоды восстанавливает его кэш', (
+    tester,
+  ) async {
+    final osm = _CountingOsm();
+    final openMeteo = _CountingWeather();
+    final visualCrossing = _CountingWeather();
+    debugEnvironmentServiceOverride = EnvironmentService(
+      osm: osm,
+      weather: openMeteo,
+      visualCrossing: visualCrossing,
+      raster: const NoopRasterCoverageProvider(),
+    );
+    usePhoneSize(tester);
+
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day + 1, 5);
+    const openMeteoSource = WeatherSource.openMeteo;
+    final settings = EnvironmentSettings(
+      surfaceEnabled: true,
+      weatherEnabled: true,
+      weatherSource: openMeteoSource,
+      startUtc: start.toUtc(),
+    );
+    final vcSettings = settings.copyWith(
+      weatherSource: WeatherSource.visualCrossing,
+    );
+    final trackKey =
+        '${trackDistanceKey('GRUT', 'T100')}/primary/primary.gpx/1';
+    String cacheKey(EnvironmentSettings value) =>
+        '$trackKey|worldcover-2021@1|1:1:0:0:'
+        '${value.weatherSource.name}:'
+        '${value.startUtc!.millisecondsSinceEpoch}:-';
+
+    final openMeteoCached = EnvironmentData(
+      settings: settings,
+      surface: _cachedEnvironment().surface,
+      surfaceCoverage: 1,
+    );
+    final visualCrossingCached = EnvironmentData(
+      settings: vcSettings,
+      surface: _cachedEnvironment().surface,
+      surfaceCoverage: 1,
+    );
+
+    await _pumpApp(
+      tester,
+      environment: settings.toJson(),
+      extraPrefs: {
+        'environment_cache_v4': jsonEncode({
+          'version': 1,
+          'entries': {
+            cacheKey(settings): {
+              'savedAtMs': 1,
+              'data': openMeteoCached.toJson(),
+            },
+            cacheKey(vcSettings): {
+              'savedAtMs': 2,
+              'data': visualCrossingCached.toJson(),
+            },
+          },
+        }),
+      },
+    );
+
+    expect(osm.calls, 0);
+    expect(openMeteo.calls, 0);
+
+    await tester.tap(find.byKey(const ValueKey('pace-settings-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('pace-settings-weather')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('environment-weather-source-visualCrossing')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('environment-weather-apply')));
+    await tester.pumpAndSettle();
+
+    // Для второго источника уже есть скачанный результат: сеть не нужна.
+    expect(openMeteo.calls, 0);
+    expect(visualCrossing.calls, 0);
+    expect(osm.calls, 0);
+
+    // Возврат к первому источнику тоже берёт его прежний кэш.
+    await tester.tap(find.byKey(const ValueKey('pace-settings-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('pace-settings-weather')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('environment-weather-source-openMeteo')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('environment-weather-apply')));
+    await tester.pumpAndSettle();
+
+    expect(openMeteo.calls, 0);
+    expect(visualCrossing.calls, 0);
+    expect(osm.calls, 0);
+
     await tester.pump(const Duration(milliseconds: 600));
   });
 }

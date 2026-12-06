@@ -28,7 +28,7 @@ class EnvironmentCacheStore {
   static const String ultraStorageKey = 'environment_cache_v4_ultra';
   static const String paceStorageKey = 'environment_cache_v4_pace';
 
-  static const int _schemaVersion = 2;
+  static const int _schemaVersion = 3;
 
   final String storageKey;
 

@@ -137,6 +137,9 @@ void main() {
     expect(sample.soilMoistureEff, 0.28);
     expect(sample.frozenDays, 1);
     expect(costs, [1]);
+    // Подробная сводка использует тот же ответ: дни до старта.
+    expect(result.outlook, isNotNull);
+    expect(result.outlook!.previousDays, hasLength(4));
 
     expect(requested!.path, contains('/timeline/56.50000,40.20000'));
     expect(requested!.path, contains('/2026-07-20/2026-07-24'));

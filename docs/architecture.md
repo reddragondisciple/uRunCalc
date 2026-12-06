@@ -182,23 +182,30 @@
 ## Погода, покрытие и калибровка
 
 - `environment_data.dart` — настройки, сэмплы погоды, участки покрытия,
-  снег, броды и множители;
+  снег, броды, множители и подробная сводка `WeatherOutlook` (дни до старта,
+  день/ночь старта);
 - `environment_factors.dart` — влажность почвы, мокрость, грязь, покрытие,
   обувь, жара, снег и зимнее болото;
 - `environment_sampling.dart` — отбор погодных точек и точек классификации;
 - `environment_service.dart` — сборка OSM + растра + погоды + множителей и
   сравнение источников на треке; кэши OSM, покрытия и погоды до 8 вариантов,
   чтобы смена кроссовок/источника не повторяла запросы; ключ погоды
-  округляется до часа, OSM и растр дополнительно читаются с диска;
+  округляется до часа, OSM и растр дополнительно читаются с диска. Погодные
+  результаты кэшируются отдельно по источнику: переключение Open-Meteo ↔
+  Visual Crossing не сбрасывает уже скачанные данные;
 - `environment_disk_cache*.dart` — файловый кэш сырых ответов OSM и растров
   по сигнатуре точек (`environment_network_cache/`, TTL и лимит файлов);
 - `environment_cache_codec.dart` — JSON-формат этих ответов;
 - `environment_cache.dart` — кэш посчитанного окружения; у Ultra и Pace
   раздельные ключи `environment_cache_v4_ultra` / `_pace`, старый общий
-  `environment_cache_v4` читается как legacy;
+  `environment_cache_v4` читается как legacy; ключ включает источник погоды,
+  поэтому возврат к ранее использованному источнику восстанавливается без
+  сети;
 - `weather_provider.dart`, `weather_fallback_provider.dart`,
-  `weather_summary.dart` — Open-Meteo и Visual Crossing, резервные данные и
-  сводки; Visual Crossing прореживает точки и считает `queryCost`;
+  `weather_summary.dart` — Open-Meteo и Visual Crossing, резервные данные,
+  сводки, подробная сводка из уже загруженного часового ряда, направление
+  ветра и интерполяция погоды по соседним сэмплам; Visual Crossing прореживает
+  точки и считает `queryCost`;
 - `weather_settings_store.dart` — ключ Visual Crossing и дневная квота
   (`visual_crossing_api_key_v1`, `weather_quota_v1`) отдельно от таблицы;
 - `nasa_power_provider.dart` — резервный источник погоды;

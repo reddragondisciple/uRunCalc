@@ -194,6 +194,190 @@ class EnvironmentSettings {
   }
 }
 
+/// Сводка погоды за период: календарные сутки, день или ночь.
+class WeatherPeriodSummary {
+  const WeatherPeriodSummary({
+    required this.tempMinC,
+    required this.tempMaxC,
+    this.apparentMinC,
+    this.apparentMaxC,
+    this.humidityMinPct,
+    this.humidityMaxPct,
+    this.precipMm,
+    this.precipMaxMm,
+    this.windMaxKmh,
+    this.windDirectionDeg,
+    this.soilMoistureEff,
+    this.snowDepthM,
+  });
+
+  final double tempMinC;
+  final double tempMaxC;
+  final double? apparentMinC;
+  final double? apparentMaxC;
+
+  final double? humidityMinPct;
+  final double? humidityMaxPct;
+
+  /// Сумма осадков за период. `null`, если сводка собрана по отдельным
+  /// сэмплам и суммы в ней нет.
+  final double? precipMm;
+
+  /// Максимум осадков в отдельном часе/сэмпле.
+  final double? precipMaxMm;
+
+  final double? windMaxKmh;
+
+  /// Направление ветра в градусах: откуда дует.
+  final double? windDirectionDeg;
+
+  /// Эффективная влажность почвы, доля 0..1.
+  final double? soilMoistureEff;
+
+  /// Максимальная глубина снега за период, м.
+  final double? snowDepthM;
+
+  bool get hasApparent => apparentMinC != null && apparentMaxC != null;
+
+  bool get hasHumidity =>
+      humidityMinPct != null && humidityMaxPct != null && humidityMaxPct! > 0;
+
+  bool get hasPrecipitation => precipMm != null || precipMaxMm != null;
+
+  bool get hasWind => windMaxKmh != null;
+
+  bool get hasSoilMoisture => soilMoistureEff != null && soilMoistureEff! > 0;
+
+  bool get hasSnow => snowDepthM != null && snowDepthM! > 0.005;
+
+  Map<String, dynamic> toJson() => {
+    'tempMin': tempMinC,
+    'tempMax': tempMaxC,
+    if (apparentMinC != null) 'apparentMin': apparentMinC,
+    if (apparentMaxC != null) 'apparentMax': apparentMaxC,
+    if (humidityMinPct != null) 'humidityMin': humidityMinPct,
+    if (humidityMaxPct != null) 'humidityMax': humidityMaxPct,
+    if (precipMm != null) 'precip': precipMm,
+    if (precipMaxMm != null) 'precipMax': precipMaxMm,
+    if (windMaxKmh != null) 'windMax': windMaxKmh,
+    if (windDirectionDeg != null) 'windDir': windDirectionDeg,
+    if (soilMoistureEff != null) 'soil': soilMoistureEff,
+    if (snowDepthM != null) 'snow': snowDepthM,
+  };
+
+  static WeatherPeriodSummary? tryFromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final min = raw['tempMin'];
+    final max = raw['tempMax'];
+    if (min is! num || !min.isFinite || max is! num || !max.isFinite) {
+      return null;
+    }
+    return WeatherPeriodSummary(
+      tempMinC: min.toDouble(),
+      tempMaxC: max.toDouble(),
+      apparentMinC: _weatherDouble(raw['apparentMin']),
+      apparentMaxC: _weatherDouble(raw['apparentMax']),
+      humidityMinPct: _weatherDouble(raw['humidityMin']),
+      humidityMaxPct: _weatherDouble(raw['humidityMax']),
+      precipMm: _weatherDouble(raw['precip']),
+      precipMaxMm: _weatherDouble(raw['precipMax']),
+      windMaxKmh: _weatherDouble(raw['windMax']),
+      windDirectionDeg: _weatherDouble(raw['windDir']),
+      soilMoistureEff: _weatherDouble(raw['soil']),
+      snowDepthM: _weatherDouble(raw['snow']),
+    );
+  }
+}
+
+/// Суточная сводка: целые сутки и, если есть часы, день и ночь.
+class WeatherDaySummary {
+  const WeatherDaySummary({
+    required this.date,
+    required this.summary,
+    this.day,
+    this.night,
+  });
+
+  /// Календарная дата. UTC-полночь — только контейнер компонентов: дата
+  /// показывается как есть, без пересчёта в другой часовой пояс.
+  final DateTime date;
+
+  /// Целые сутки: осадки и ветер для строки «за предыдущий день».
+  final WeatherPeriodSummary summary;
+
+  /// Светлое время 06:00–18:00. `null` — часов нет.
+  final WeatherPeriodSummary? day;
+
+  /// Ночь 18:00–06:00 следующего дня. `null` — часов нет.
+  final WeatherPeriodSummary? night;
+
+  Map<String, dynamic> toJson() => {
+    'dateMs': date.millisecondsSinceEpoch,
+    'summary': summary.toJson(),
+    if (day != null) 'day': day!.toJson(),
+    if (night != null) 'night': night!.toJson(),
+  };
+
+  static WeatherDaySummary? tryFromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final dateMs = raw['dateMs'];
+    if (dateMs is! num || !dateMs.isFinite) return null;
+    final summary = WeatherPeriodSummary.tryFromJson(raw['summary']);
+    if (summary == null) return null;
+    return WeatherDaySummary(
+      date: DateTime.fromMillisecondsSinceEpoch(dateMs.round(), isUtc: true),
+      summary: summary,
+      day: WeatherPeriodSummary.tryFromJson(raw['day']),
+      night: WeatherPeriodSummary.tryFromJson(raw['night']),
+    );
+  }
+}
+
+/// Подробности погоды вокруг старта: дни до него и день/ночь старта.
+///
+/// Собирается из уже загруженного ответа провайдера: новых точек не нужно.
+class WeatherOutlook {
+  const WeatherOutlook({
+    this.previousDays = const [],
+    this.startDay,
+    this.startNight,
+  });
+
+  final List<WeatherDaySummary> previousDays;
+  final WeatherPeriodSummary? startDay;
+  final WeatherPeriodSummary? startNight;
+
+  bool get isEmpty =>
+      previousDays.isEmpty && startDay == null && startNight == null;
+
+  Map<String, dynamic> toJson() => {
+    'previousDays': [for (final day in previousDays) day.toJson()],
+    if (startDay != null) 'startDay': startDay!.toJson(),
+    if (startNight != null) 'startNight': startNight!.toJson(),
+  };
+
+  static WeatherOutlook? tryFromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final previous = <WeatherDaySummary>[];
+    final rawPrevious = raw['previousDays'];
+    if (rawPrevious is List) {
+      for (final item in rawPrevious) {
+        final day = WeatherDaySummary.tryFromJson(item);
+        if (day != null) previous.add(day);
+      }
+    }
+    final outlook = WeatherOutlook(
+      previousDays: previous,
+      startDay: WeatherPeriodSummary.tryFromJson(raw['startDay']),
+      startNight: WeatherPeriodSummary.tryFromJson(raw['startNight']),
+    );
+    return outlook.isEmpty ? null : outlook;
+  }
+}
+
+double? _weatherDouble(dynamic value) =>
+    value is num && value.isFinite ? value.toDouble() : null;
+
 /// Погодный сэмпл, привязанный к точке трека.
 class WeatherSample {
   const WeatherSample({
@@ -216,6 +400,7 @@ class WeatherSample {
     required this.soilMoistureEff,
     required this.freezingLevelM,
     required this.mode,
+    this.windDirectionDeg,
     this.avgTemp5C = 0,
     this.frozenDays = 0,
   });
@@ -239,6 +424,9 @@ class WeatherSample {
   final double soilMoistureEff;
   final double? freezingLevelM;
   final WeatherMode mode;
+
+  /// Направление ветра в градусах: откуда дует. `null` — источник не отдал.
+  final double? windDirectionDeg;
 
   /// Средняя температура за 5 дней до сэмпла, °C (для зимней логики болот).
   final double avgTemp5C;
@@ -269,6 +457,7 @@ class WeatherSample {
       soilMoistureEff: soilMoistureEff,
       freezingLevelM: freezingLevelM,
       mode: mode,
+      windDirectionDeg: windDirectionDeg,
       avgTemp5C: avgTemp5C,
       frozenDays: frozenDays,
     );
@@ -389,12 +578,20 @@ class EnvironmentData {
     this.surfaceCoverage = 0,
     this.rasterCoverage = 0,
     this.hasForecast = false,
+    this.outlook,
     this.updatedAt,
     this.warning,
   });
 
+  /// Версия JSON-кэша окружения. Старые записи не читаются: это производные
+  /// данные, их дешевле пересчитать, чем показывать без новых полей.
+  static const int jsonSchemaVersion = 3;
+
   final EnvironmentSettings settings;
   final List<WeatherSample> weather;
+
+  /// Подробности вокруг старта: дни до него и день/ночь старта.
+  final WeatherOutlook? outlook;
   final List<SurfaceRun> surface;
   final List<SettlementRun> settlements;
   final List<SnowEstimate> snow;
@@ -423,6 +620,7 @@ class EnvironmentData {
     double? surfaceCoverage,
     double? rasterCoverage,
     bool? hasForecast,
+    WeatherOutlook? outlook,
     DateTime? updatedAt,
     String? warning,
     bool clearWarning = false,
@@ -437,6 +635,7 @@ class EnvironmentData {
       surfaceCoverage: surfaceCoverage ?? this.surfaceCoverage,
       rasterCoverage: rasterCoverage ?? this.rasterCoverage,
       hasForecast: hasForecast ?? this.hasForecast,
+      outlook: outlook ?? this.outlook,
       updatedAt: updatedAt ?? this.updatedAt,
       warning: clearWarning ? null : (warning ?? this.warning),
     );
@@ -500,6 +699,7 @@ class EnvironmentData {
 
   /// JSON для кэша между переключениями дистанций и перезапусками.
   Map<String, dynamic> toJson() => {
+    'schemaVersion': jsonSchemaVersion,
     'settings': settings.toJson(),
     'weather': [for (final sample in weather) _weatherToJson(sample)],
     'surface': [for (final run in surface) _runToJson(run)],
@@ -536,6 +736,7 @@ class EnvironmentData {
     'surfaceCoverage': surfaceCoverage,
     'rasterCoverage': rasterCoverage,
     'hasForecast': hasForecast,
+    if (outlook != null) 'outlook': outlook!.toJson(),
     if (updatedAt != null) 'updatedAtMs': updatedAt!.millisecondsSinceEpoch,
     if (warning != null) 'warning': warning,
   };
@@ -544,6 +745,8 @@ class EnvironmentData {
   /// экран: возвращается `null`, и данные будут пересчитаны из сети.
   static EnvironmentData? tryFromJson(dynamic raw) {
     if (raw is! Map) return null;
+    final schema = raw['schemaVersion'];
+    if (schema is! num || schema.round() < jsonSchemaVersion) return null;
     final rawSettings = raw['settings'];
     if (rawSettings is! Map) return null;
 
@@ -602,6 +805,7 @@ class EnvironmentData {
       surfaceCoverage: _readDouble(raw['surfaceCoverage']),
       rasterCoverage: _readDouble(raw['rasterCoverage']),
       hasForecast: raw['hasForecast'] == true,
+      outlook: WeatherOutlook.tryFromJson(raw['outlook']),
       updatedAt: _readDateTime(raw['updatedAtMs']),
       warning: raw['warning'] is String ? raw['warning'] as String : null,
     );
@@ -626,6 +830,7 @@ class EnvironmentData {
     'soilMoistureDeep': sample.soilMoistureDeep,
     'soilMoistureEff': sample.soilMoistureEff,
     if (sample.freezingLevelM != null) 'freezingLevelM': sample.freezingLevelM,
+    if (sample.windDirectionDeg != null) 'windDir': sample.windDirectionDeg,
     'mode': sample.mode.name,
     'avgTemp5C': sample.avgTemp5C,
     'frozenDays': sample.frozenDays,
@@ -658,6 +863,9 @@ class EnvironmentData {
           ? _readDouble(raw['freezingLevelM'])
           : null,
       mode: mode,
+      windDirectionDeg: raw['windDir'] is num
+          ? _readDouble(raw['windDir'])
+          : null,
       avgTemp5C: _readDouble(raw['avgTemp5C']),
       frozenDays: _readInt(raw['frozenDays']),
     );

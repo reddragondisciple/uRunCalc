@@ -436,6 +436,161 @@ class AppStrings {
     required String percent,
   }) => 'Погода: $time ($percent)';
 
+  static String elevationChartSegmentWeather({
+    required String km,
+    String? time,
+    required String summary,
+  }) => time == null
+      ? 'Погода в сегменте $km: $summary'
+      : 'Погода в сегменте $km, $time: $summary';
+
+  static const String weatherBeforeStart = 'Перед стартом';
+  static const String weatherStartDay = 'День старта';
+  static const String weatherDayPart = 'днём';
+  static const String weatherNightPart = 'ночью';
+
+  static String weatherTemperatureRange(String min, String max) =>
+      '$min…$max °C';
+
+  static String weatherApparentRange(String min, String max) =>
+      'ощущается $min…$max °C';
+
+  static String weatherPrecipSum(String mm) => 'осадки $mm мм';
+
+  static String weatherPrecipMax(String mm) => 'осадки до $mm мм';
+
+  static String weatherWindMax(String kmh) => 'ветер до $kmh км/ч';
+
+  /// Направление ветра по 8 румбам. Стрелка показывает, откуда дует ветер.
+  static String weatherWindDirection(double degrees) {
+    const labels = ['⬆️', '↗️', '➡️', '↘️', '⬇️', '↙️', '⬅️', '↖️'];
+    final normalized = ((degrees % 360) + 360) % 360;
+    final index = ((normalized + 22.5) ~/ 45) % 8;
+    return labels[index];
+  }
+
+  /// Скорость ветра в м/с. В данных провайдеров она хранится в км/ч.
+  static String weatherWindSpeedFromKmh(double kmh) {
+    final ms = kmh / 3.6;
+    final text = ms.toStringAsFixed(1);
+    return text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
+  }
+
+  static String weatherWindValue({String? direction, required double kmh}) =>
+      direction == null
+      ? '${weatherWindSpeedFromKmh(kmh)} м/с'
+      : '$direction ${weatherWindSpeedFromKmh(kmh)} м/с';
+
+  /// Одна половина суток: `днём 🌡 +24 °C (+23 °C), 💧 45–70%`.
+  static String weatherPart({
+    required String label,
+    required String temp,
+    String? apparent,
+    String? humidity,
+  }) {
+    final buffer = StringBuffer('$label 🌡 $temp °C');
+    if (apparent != null) {
+      buffer.write(' ($apparent °C)');
+    }
+    if (humidity != null) buffer.write(', 💧 $humidity');
+    return buffer.toString();
+  }
+
+  /// Общие условия дня: осадки, ветер, почва и снег.
+  static String weatherConditions({
+    String? precip,
+    required String wind,
+    String? soil,
+    String? snow,
+  }) {
+    final parts = <String>[];
+    if (precip != null) parts.add('🌧 $precip мм');
+    if (wind.isNotEmpty) parts.add('💨 $wind');
+    if (soil != null) parts.add('🪴 $soil');
+    if (snow != null) parts.add('❄ $snow см');
+    return parts.join(', ');
+  }
+
+  static String weatherPreviousDayLine({
+    required String date,
+    required String dayMax,
+    required String nightMin,
+    String? precip,
+    required String wind,
+  }) {
+    final parts = <String>['$date 🌡 $dayMax °C $nightMin °C'];
+    if (precip != null) parts.add('🌧 $precip мм');
+    parts.add('💨 $wind');
+    return parts.join(', ');
+  }
+
+  static String weatherRaceDayLine({
+    required String date,
+    String? dayPart,
+    String? nightPart,
+    required String conditions,
+  }) {
+    final parts = <String>[
+      if (dayPart != null) dayPart,
+      if (nightPart != null) nightPart,
+      if (conditions.isNotEmpty) conditions,
+    ];
+    return '$date - ${parts.join(', ')}';
+  }
+
+  static String weatherSegmentLine({
+    required String km,
+    String? time,
+    required String part,
+    required String conditions,
+  }) {
+    final head = time == null
+        ? 'Погода в сегменте $km'
+        : 'Погода в сегменте $km, $time';
+    return conditions.isEmpty ? '$head - $part' : '$head - $part, $conditions';
+  }
+
+  static String weatherBeforeStartLine(String days) =>
+      '$weatherBeforeStart: $days';
+
+  static String weatherStartDayLine({String? day, String? night}) {
+    final parts = <String>[];
+    if (day != null) parts.add('$weatherDayPart $day');
+    if (night != null) parts.add('$weatherNightPart $night');
+    return '$weatherStartDay: ${parts.join('; ')}';
+  }
+
+  static String weatherPlanDayLine({
+    required String date,
+    String? day,
+    String? night,
+  }) {
+    final parts = <String>[];
+    if (day != null) parts.add('$weatherDayPart $day');
+    if (night != null) parts.add('$weatherNightPart $night');
+    return '$date: ${parts.join('; ')}';
+  }
+
+  /// Короткая дата вида `24.07`.
+  static String weatherDateShort(DateTime date) {
+    final month = date.month.toString().padLeft(2, '0');
+    return '${date.day.toString().padLeft(2, '0')}.$month';
+  }
+
+  /// Интервал планового времени: `05:20–09:10` или с датами на стыке суток.
+  static String weatherTimeRange(DateTime start, DateTime end) {
+    String clock(DateTime time) =>
+        '${time.hour.toString().padLeft(2, '0')}:'
+        '${time.minute.toString().padLeft(2, '0')}';
+    final sameDay =
+        start.year == end.year &&
+        start.month == end.month &&
+        start.day == end.day;
+    if (sameDay) return '${clock(start)}–${clock(end)}';
+    return '${weatherDateShort(start)} ${clock(start)}–'
+        '${weatherDateShort(end)} ${clock(end)}';
+  }
+
   static String elevationChartSegment({
     required String ascent,
     required String descent,
@@ -479,6 +634,7 @@ class AppStrings {
   static const String trackMapLoading = 'Загружаем трек…';
   static const String trackMapCheckpointLimit = 'Лимит';
   static const String trackMapCheckpointPlan = 'План';
+  static const String trackMapCheckpointWeather = 'Погода';
   static const String trackMapCheckpointStop = 'Стоянка';
   static const String trackMapCheckpointDistance = 'Километраж';
   static const String trackMapNoTime = '—';
@@ -490,6 +646,18 @@ class AppStrings {
   static const String trackMapPointGrade = 'Уклон';
   static const String trackMapPointCoverage = 'Покрытие';
   static const String trackMapPointWeather = 'Погода';
+  static String trackMapCheckpointWeatherText({
+    required String temp,
+    required String apparent,
+    String? precip,
+    required String wind,
+  }) {
+    final parts = <String>['$temp° ($apparent°)'];
+    if (precip != null) parts.add('🌧 $precip мм');
+    parts.add('💨 $wind');
+    return '$trackMapCheckpointWeather: ${parts.join(', ')}';
+  }
+
   static const String trackMapPointNoData = 'нет данных';
   static const String trackMapPointWetness = 'Влажность';
   static const String trackMapPointSnow = 'Снег';

@@ -1065,6 +1065,7 @@ extension _PaceEventsPart on _PaceViewState {
       _enterTourPhase(_TourPhase.planAdjusted);
       return;
     }
+    final sourceChanged = result.source != _environment.weatherSource;
     _update(() {
       _environment = _environment.copyWith(
         weatherEnabled: true,
@@ -1072,8 +1073,12 @@ extension _PaceEventsPart on _PaceViewState {
         weatherSource: result.source,
         startUtc: startLocal.toUtc(),
       );
+      if (sourceChanged) _environmentReady = false;
     });
-    unawaited(_restoreEnvironmentOrRefresh(force: true));
+    // Переключение источника сначала пробует кэш этого источника: уже
+    // скачанные данные не должны пропадать и запрашиваться заново. Повторное
+    // «Применить» с теми же настройками по-прежнему форсирует пересчёт.
+    unawaited(_restoreEnvironmentOrRefresh(force: !sourceChanged));
   }
 
   /// Кроссовки: один глобальный множитель на всю таблицу.

@@ -84,6 +84,7 @@ class FallbackWeatherProvider implements WeatherProvider, WeatherPointLimit {
         samples: result.samples,
         mode: result.mode,
         hasWeatherBand: result.hasWeatherBand,
+        outlook: result.outlook,
         warning: result.warning == null ? prefix : '$prefix: ${result.warning}',
       );
     } catch (fallbackError) {

@@ -39,6 +39,7 @@ http.Client _mockClient(
         'rain': [0.0],
         'snowfall': [0.0],
         'wind_speed_10m': [5.0],
+        'wind_direction_10m': [90.0],
         'snow_depth': [0.0],
         soilTop: [0.3],
         soilDeep: [0.3],
@@ -92,10 +93,11 @@ void main() {
       expect(result.samples, hasLength(1));
       expect(result.samples.first.distanceM, 1234);
       expect(result.samples.first.tempC, 12);
+      expect(result.samples.first.windDirectionDeg, 90);
       expect(requested!.host, 'api.open-meteo.com');
       expect(requested!.path, '/v1/forecast');
-      expect(requested!.queryParameters['start_date'], '2026-07-20');
-      expect(requested!.queryParameters['end_date'], '2026-07-25');
+      expect(requested!.queryParameters['start_date'], '2026-07-19');
+      expect(requested!.queryParameters['end_date'], '2026-07-26');
       // Прогноз понимает слои 0–10/10–40 см; имена ERA5-Land — только архив.
       final hourly = requested!.queryParameters['hourly']!;
       expect(hourly, contains('soil_moisture_0_to_10cm'));
@@ -170,8 +172,8 @@ void main() {
       expect(result.hasWeatherBand, isFalse);
       expect(result.warning, contains('нормы'));
       expect(requested!.path, '/v1/archive');
-      expect(requested!.queryParameters['start_date'], '2025-08-16');
-      expect(requested!.queryParameters['end_date'], '2025-08-21');
+      expect(requested!.queryParameters['start_date'], '2025-08-15');
+      expect(requested!.queryParameters['end_date'], '2025-08-22');
       final hourly = requested!.queryParameters['hourly']!;
       expect(hourly, contains('soil_moisture_0_to_7cm'));
       expect(hourly, contains('soil_moisture_7_to_28cm'));
@@ -195,7 +197,7 @@ void main() {
       expect(result.mode, WeatherMode.historical);
       expect(result.hasWeatherBand, isTrue);
       expect(requested!.path, '/v1/archive');
-      expect(requested!.queryParameters['start_date'], '2026-07-06');
+      expect(requested!.queryParameters['start_date'], '2026-07-05');
     });
 
     test(
@@ -307,6 +309,77 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('подробная сводка собирается из того же часового ряда', () async {
+      var requests = 0;
+      final times = <String>[];
+      final temps = <double>[];
+      final apparent = <double>[];
+      final precip = <double>[];
+      final wind = <double>[];
+      for (var day = 19; day <= 25; day++) {
+        for (var hour = 0; hour < 24; hour++) {
+          times.add(
+            '2026-07-${day.toString().padLeft(2, '0')}T'
+            '${hour.toString().padLeft(2, '0')}:00',
+          );
+          temps.add(hour.toDouble());
+          apparent.add(hour.toDouble() - 1);
+          precip.add(hour == 12 ? 2.0 : 0.0);
+          wind.add(hour.toDouble());
+        }
+      }
+      final provider = OpenMeteoProvider(
+        client: MockClient((_) async {
+          requests++;
+          return http.Response(
+            jsonEncode([
+              {
+                'hourly': {
+                  'time': times,
+                  'temperature_2m': temps,
+                  'apparent_temperature': apparent,
+                  'relative_humidity_2m': [
+                    for (var i = 0; i < times.length; i++) 80.0,
+                  ],
+                  'precipitation': precip,
+                  'rain': precip,
+                  'snowfall': [for (var i = 0; i < times.length; i++) 0.0],
+                  'wind_speed_10m': wind,
+                  'snow_depth': [for (var i = 0; i < times.length; i++) 0.0],
+                  'et0_fao_evapotranspiration': [
+                    for (var i = 0; i < times.length; i++) 0.0,
+                  ],
+                  'freezing_level_height': [
+                    for (var i = 0; i < times.length; i++) 3000.0,
+                  ],
+                },
+              },
+            ]),
+            200,
+          );
+        }),
+        now: () => DateTime.utc(2026, 7, 20, 12),
+        toLocal: (utc) => utc,
+      );
+
+      final result = await provider.fetch(
+        queries: [_query(DateTime.utc(2026, 7, 24, 4, 7))],
+        profile: profile,
+      );
+
+      expect(requests, 1);
+      expect(result.outlook, isNotNull);
+      expect(result.outlook!.previousDays, hasLength(4));
+      expect(
+        result.outlook!.previousDays.first.date,
+        DateTime.utc(2026, 7, 20),
+      );
+      expect(result.outlook!.startDay!.tempMinC, 6);
+      expect(result.outlook!.startDay!.tempMaxC, 17);
+      expect(result.outlook!.startNight!.tempMinC, 0);
+      expect(result.outlook!.startNight!.tempMaxC, 23);
     });
   });
 }

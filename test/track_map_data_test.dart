@@ -8,6 +8,7 @@ import 'package:ultra_run_calc/features/gpx/gpx_track.dart';
 import 'package:ultra_run_calc/features/gpx/parsed_track.dart';
 import 'package:ultra_run_calc/features/gpx/track_metrics.dart';
 import 'package:ultra_run_calc/features/map/track_map_data.dart';
+import 'package:ultra_run_calc/features/pace/environment_data.dart';
 
 GpxTrack _track({
   required List<double> lats,
@@ -93,6 +94,62 @@ void main() {
     // Прошедшее время остаётся относительным и считается через полночь.
     expect(markers[1].limitMinutes, 60);
     expect(markers[2].limitMinutes, 180);
+  });
+
+  test('погода маркера берётся на плановое время и соседние точки', () {
+    final track = _track(lats: const [0, 0, 0], lons: const [0, 0.0045, 0.009]);
+    final parsed = _parsed(track);
+    WeatherSample sample({
+      required double distanceM,
+      required DateTime timeUtc,
+      required double temp,
+    }) => WeatherSample(
+      distanceM: distanceM,
+      timeUtc: timeUtc,
+      lat: 0,
+      lon: 0,
+      elevationM: 0,
+      tempC: temp,
+      apparentC: temp - 1,
+      humidityPct: 60,
+      precipMm: 0.2,
+      rainMm: 0.2,
+      et0Mm: 0,
+      windKmh: 10,
+      windDirectionDeg: 90,
+      snowfallCm: 0,
+      snowDepthM: 0,
+      soilMoistureTop: 0.3,
+      soilMoistureDeep: 0.3,
+      soilMoistureEff: 0.3,
+      freezingLevelM: 3000,
+      mode: WeatherMode.forecast,
+    );
+    final environment = EnvironmentData(
+      settings: const EnvironmentSettings(weatherEnabled: true),
+      hasForecast: true,
+      weather: [
+        sample(distanceM: 0, timeUtc: DateTime.utc(2026, 7, 24, 4), temp: 10),
+        sample(
+          distanceM: 1000,
+          timeUtc: DateTime.utc(2026, 7, 24, 5),
+          temp: 20,
+        ),
+      ],
+    );
+
+    final markers = buildTrackMapMarkers(
+      parsed,
+      const ['0', '0.5', '1.0'],
+      const ['', '', ''],
+      planTimes: const ['1200', '1230', '1300'],
+      environment: environment,
+    );
+
+    expect(markers[1].weather, isNotNull);
+    expect(markers[1].weather, contains('+15°'));
+    expect(markers[1].weather, contains('🌧 0.2 мм'));
+    expect(markers[1].weather, contains('💨 ➡️ 2.8 м/с'));
   });
 
   test('wpt добавляется к отметкам таблицы', () {

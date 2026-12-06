@@ -1182,13 +1182,24 @@ extension _PaceMountainPart on _PaceViewState {
         if (soil > 0) {
           rows.add(TrackMapInfoRow(AppStrings.trackMapPointSoil, '$soil%'));
         }
+        final wind = AppStrings.weatherWindValue(
+          direction: weather.windDirectionDeg == null
+              ? null
+              : AppStrings.weatherWindDirection(weather.windDirectionDeg!),
+          kmh: weather.windKmh,
+        );
+        final parts = <String>[
+          '${weather.tempC.toStringAsFixed(0)}° '
+              '(${weather.apparentC.toStringAsFixed(0)}°)',
+          if (weather.precipMm >= 0.05)
+            '🌧 ${weather.precipMm.toStringAsFixed(1)} мм',
+          '💨 $wind',
+        ];
         rows.add(
           TrackMapInfoRow(
             AppStrings.trackMapPointWeather,
-            '${weather.tempC.toStringAsFixed(0)}° '
-            '(ощущается ${weather.apparentC.toStringAsFixed(0)}°), '
-            'осадки ${weather.precipMm.toStringAsFixed(1)} мм, '
-            'ветер ${weather.windKmh.toStringAsFixed(0)} км/ч',
+            parts.join(', '),
+            windKmh: weather.windKmh,
           ),
         );
       }
@@ -1306,6 +1317,7 @@ extension _PaceMountainPart on _PaceViewState {
           planTimes: _planTimes,
           stopsSec: _stopsSec,
           coverage: _coverageRunsWithMarks(),
+          environment: _environmentData,
           isPrimary: true,
           extraWaypoints: checkpointFile?.waypoints ?? const <GpxWaypoint>[],
         ),
@@ -1398,11 +1410,18 @@ extension _PaceMountainPart on _PaceViewState {
       totalAscentM: elevation?.totalAscentM ?? 0,
       totalDescentM: elevation?.totalDescentM ?? 0,
       boundariesKm: [for (final km in kms) ?km],
+      boundariesPlanSeconds: _boundaryPlanSeconds(kms),
       environment: _environmentData,
       surfaceRuns: _coverageRunsWithMarks(),
       manualMarks: _manualMarks,
       onMap: _mapTrackSlot == null ? null : _openTrackMap,
     );
+  }
+
+  /// Плановые времена на границах ПП. Пустой список — плана нет.
+  List<double?> _boundaryPlanSeconds(List<double?> kms) {
+    if (_plannedElapsedSec() == null) return const <double?>[];
+    return [for (final km in kms) km == null ? null : _arrivalSecAt(km * 1000)];
   }
 
   /// Открывает окно профиля. [focusColumn] — колонка ПП, по которой тапнули:

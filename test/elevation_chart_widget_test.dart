@@ -12,6 +12,7 @@ ElevationChartData _data({
   VoidCallback? onMap,
   List<ManualCoverageMark> manualMarks = const <ManualCoverageMark>[],
   List<ElevationMarker>? markers,
+  List<double?> boundariesPlanSeconds = const <double?>[],
 }) {
   final profile = <ProfilePoint>[
     for (var i = 0; i <= 40; i++)
@@ -29,6 +30,7 @@ ElevationChartData _data({
     totalAscentM: 400,
     totalDescentM: 0,
     boundariesKm: const [0, 10, 20],
+    boundariesPlanSeconds: boundariesPlanSeconds,
     environment: environment,
     manualMarks: manualMarks,
     onMap: onMap,
@@ -40,6 +42,7 @@ EnvironmentData _environment() {
     settings: const EnvironmentSettings(
       surfaceEnabled: true,
       weatherEnabled: true,
+      startUtc: null,
     ),
     weather: [
       WeatherSample(
@@ -156,6 +159,11 @@ Future<void> _pumpHost(
   );
   await tester.tap(find.byKey(const ValueKey('open')));
   await tester.pumpAndSettle();
+}
+
+String _textOf(WidgetTester tester, Key key) {
+  final text = tester.widget<Text>(find.byKey(key));
+  return text.data ?? text.textSpan?.toPlainText() ?? '';
 }
 
 void main() {
@@ -320,6 +328,52 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text(AppStrings.elevationChartTitle), findsNothing);
+    });
+
+    testWidgets('подробная погода не переполняет ландшафт', (tester) async {
+      final base = _environment();
+      final environment = base.copyWith(
+        outlook: WeatherOutlook(
+          previousDays: [
+            for (var day = 20; day <= 23; day++)
+              WeatherDaySummary(
+                date: DateTime.utc(2026, 7, day),
+                summary: WeatherPeriodSummary(
+                  tempMinC: 10,
+                  tempMaxC: 20,
+                  apparentMinC: 9,
+                  apparentMaxC: 19,
+                  precipMm: 1,
+                  windMaxKmh: 12,
+                ),
+              ),
+          ],
+          startDay: const WeatherPeriodSummary(
+            tempMinC: 14,
+            tempMaxC: 24,
+            precipMm: 0,
+          ),
+          startNight: const WeatherPeriodSummary(
+            tempMinC: 8,
+            tempMaxC: 12,
+            precipMm: 2,
+          ),
+        ),
+      );
+      await _pumpHost(
+        tester,
+        size: landscape,
+        data: _data(environment: environment),
+      );
+
+      expect(find.text(AppStrings.elevationChartTitle), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey('elevation-chart-canvas')))
+            .height,
+        greaterThan(80),
+      );
     });
   });
 
@@ -502,24 +556,192 @@ void main() {
       );
     });
 
-    testWidgets('строка погоды показывает крайние значения', (tester) async {
+    testWidgets('строка дня показывает температуру, осадки и ветер', (
+      tester,
+    ) async {
       await _pumpHost(
         tester,
         size: portrait,
         data: _data(environment: _environment()),
       );
 
-      final details = tester.widget<Text>(
-        find.byKey(const ValueKey('elevation-chart-weather-details')),
+      final line = _textOf(
+        tester,
+        const ValueKey('elevation-chart-weather-plan-0'),
       );
-      expect(details.data, startsWith('Погода:'));
-      expect(details.data, contains('температура 18…+26 °C'));
-      expect(details.data, contains('влажность 70–70%'));
-      expect(details.data, contains('влажность почвы 0.3–0.45'));
-      expect(details.data, isNot(contains('снег')));
+      expect(line, startsWith('24.07 - '));
+      expect(line, contains('💧 70%'));
+      expect(line, isNot(contains('🌧')));
+      expect(line, contains('💨 1.4 м/с'));
+      expect(line, contains('🪴'));
+      expect(line, isNot(contains('❄')));
     });
 
-    testWidgets('климатические нормы подписаны явно', (tester) async {
+    testWidgets('погода стоит выше покрытия', (tester) async {
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(environment: _environment()),
+      );
+
+      final weather = find.byKey(
+        const ValueKey('elevation-chart-weather-plan-0'),
+      );
+      final legend = find.byKey(
+        const ValueKey('elevation-chart-surface-legend'),
+      );
+      expect(weather, findsOneWidget);
+      expect(legend, findsOneWidget);
+      expect(
+        tester.getTopLeft(weather).dy,
+        lessThan(tester.getTopLeft(legend).dy),
+      );
+    });
+
+    testWidgets('подробная погода показывает дни до старта и день/ночь', (
+      tester,
+    ) async {
+      final base = _environment();
+      final environment = base.copyWith(
+        settings: base.settings.copyWith(
+          startUtc: DateTime.utc(2026, 7, 24, 4),
+        ),
+        outlook: WeatherOutlook(
+          previousDays: [
+            WeatherDaySummary(
+              date: DateTime.utc(2026, 7, 23),
+              summary: const WeatherPeriodSummary(
+                tempMinC: 12,
+                tempMaxC: 21,
+                precipMm: 1.5,
+                windMaxKmh: 9,
+                windDirectionDeg: 90,
+              ),
+              day: const WeatherPeriodSummary(tempMinC: 14, tempMaxC: 21),
+              night: const WeatherPeriodSummary(tempMinC: 9, tempMaxC: 14),
+            ),
+          ],
+          startDay: const WeatherPeriodSummary(
+            tempMinC: 14,
+            tempMaxC: 24,
+            apparentMinC: 13,
+            apparentMaxC: 23,
+            humidityMinPct: 45,
+            humidityMaxPct: 70,
+            precipMm: 0,
+            windMaxKmh: 12,
+            windDirectionDeg: 45,
+            soilMoistureEff: 0.32,
+            snowDepthM: 0.05,
+          ),
+          startNight: const WeatherPeriodSummary(
+            tempMinC: 8,
+            tempMaxC: 12,
+            apparentMinC: 7,
+            apparentMaxC: 11,
+            humidityMinPct: 70,
+            humidityMaxPct: 90,
+            precipMm: 2,
+            windMaxKmh: 8,
+            windDirectionDeg: 90,
+            soilMoistureEff: 0.36,
+            snowDepthM: 0.03,
+          ),
+        ),
+      );
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(environment: environment),
+      );
+
+      final before = _textOf(
+        tester,
+        const ValueKey('elevation-chart-weather-outlook-0'),
+      );
+      expect(before, startsWith('23.07 🌡 +21 °C +9 °C'));
+      expect(before, contains('🌧 1.5 мм'));
+      expect(before, contains('💨 ➡️ 2.5 м/с'));
+      final startDay = _textOf(
+        tester,
+        const ValueKey('elevation-chart-weather-start-day'),
+      );
+      expect(startDay, startsWith('24.07 - днём 🌡 +24 °C (+23 °C)'));
+      expect(startDay, contains('💧 45–70%'));
+      expect(startDay, contains('ночью 🌡 +8 °C (+7 °C)'));
+      expect(startDay, contains('💧 70–90%'));
+      expect(startDay, contains('🌧 2 мм'));
+      expect(startDay, contains('💨 ↗️ 3.3 м/с'));
+      expect(startDay, contains('🪴 0.34'));
+      expect(startDay, contains('❄ 5 см'));
+      final startText = tester.widget<Text>(
+        find.byKey(const ValueKey('elevation-chart-weather-start-day')),
+      );
+      expect(
+        startText.style?.fontWeight ?? startText.textSpan?.style?.fontWeight,
+        FontWeight.bold,
+      );
+    });
+
+    testWidgets('сегмент показывает погоду на плановый интервал времени', (
+      tester,
+    ) async {
+      final base = _environment();
+      final startUtc = DateTime.utc(2026, 7, 24, 4);
+      final environment = base.copyWith(
+        settings: base.settings.copyWith(startUtc: startUtc),
+        outlook: const WeatherOutlook(
+          startDay: WeatherPeriodSummary(tempMinC: 14, tempMaxC: 24),
+          startNight: WeatherPeriodSummary(tempMinC: 8, tempMaxC: 12),
+        ),
+      );
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(
+          environment: environment,
+          boundariesPlanSeconds: const [0, 3600, 7200],
+        ),
+      );
+
+      final canvas = find.byKey(const ValueKey('elevation-chart-canvas'));
+      final p =
+          tester.getTopLeft(canvas) +
+          Offset(tester.getSize(canvas).width * 0.25, 40);
+      await tester.tapAt(p);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(p);
+      await tester.pumpAndSettle();
+
+      final expectedTime = AppStrings.weatherTimeRange(
+        startUtc.toLocal(),
+        startUtc.add(const Duration(hours: 1)).toLocal(),
+      );
+      final details = _textOf(
+        tester,
+        const ValueKey('elevation-chart-weather-details'),
+      );
+      expect(details, startsWith('Погода в сегменте 0.0–10.0 км'));
+      expect(details, contains(expectedTime));
+      expect(details, isNot(contains('🌧')));
+      expect(details, contains('💨'));
+      expect(
+        find.byKey(const ValueKey('elevation-chart-weather-start-day')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('elevation-chart-weather-outlook-0')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('elevation-chart-weather-plan-0')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('климатические нормы не выдают себя за дневную погоду', (
+      tester,
+    ) async {
       final environment = _environment();
       final normals = EnvironmentData(
         settings: environment.settings,
@@ -556,10 +778,18 @@ void main() {
         data: _data(environment: normals),
       );
 
-      final details = tester.widget<Text>(
+      expect(
         find.byKey(const ValueKey('elevation-chart-weather-details')),
+        findsNothing,
       );
-      expect(details.data, startsWith('Климатические нормы:'));
+      expect(
+        find.byKey(const ValueKey('elevation-chart-weather-start-day')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('elevation-chart-weather-plan-0')),
+        findsNothing,
+      );
     });
 
     testWidgets('открытый сегмент показывает только своё покрытие и погоду', (

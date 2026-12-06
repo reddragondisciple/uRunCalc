@@ -10,6 +10,7 @@ import '../tour/tour_anchor.dart';
 import '../tour/tour_controller.dart';
 import 'environment_data.dart';
 import 'weather_summary.dart';
+import 'weather_wind_style.dart';
 
 /// Маркер на профиле: километраж и подпись.
 class ElevationMarker {
@@ -202,7 +203,10 @@ WeatherContribution? weatherContribution(
 /// Крайние значения загруженной погоды для строки под профилем.
 ///
 /// Климатические нормы подписываем явно: это не фактическая погода дня.
-String weatherSummaryText(WeatherSummary weather) {
+String weatherSummaryText(
+  WeatherSummary weather, {
+  bool totalPrecipitation = true,
+}) {
   final parts = <String>[];
   if (weather.hasTemperature) {
     parts.add(
@@ -210,13 +214,21 @@ String weatherSummaryText(WeatherSummary weather) {
       '${_weatherSigned(weather.tempMaxC!)} °C',
     );
   }
+  if (weather.hasApparent) {
+    parts.add(
+      'ощущается ${_weatherNumber(weather.apparentMinC!)}…'
+      '${_weatherSigned(weather.apparentMaxC!)} °C',
+    );
+  }
   if (weather.hasPrecipitation) {
     if (weather.hasPrecipRange) {
       parts.add(
         'осадки ${_weatherNumber(weather.precipMinMm!)}–'
-        '${_weatherNumber(weather.precipMaxMm!)} мм '
-        '(всего ${_weatherNumber(weather.precipMm!)} мм)',
+        '${_weatherNumber(weather.precipMaxMm!)} мм'
+        '${totalPrecipitation ? ' (всего ${_weatherNumber(weather.precipMm!)} мм)' : ''}',
       );
+    } else if (weather.precipMaxMm != null && !totalPrecipitation) {
+      parts.add('осадки до ${_weatherNumber(weather.precipMaxMm!, 1)} мм');
     } else {
       parts.add('осадки ${_weatherNumber(weather.precipMm!)} мм');
     }
@@ -239,10 +251,249 @@ String weatherSummaryText(WeatherSummary weather) {
       '${_weatherNumber(weather.snowDepthMaxM! * 100)} см',
     );
   }
+  if (weather.hasWind && weather.windMaxKmh! > 0) {
+    parts.add(
+      'ветер до '
+      '${AppStrings.weatherWindSpeedFromKmh(weather.windMaxKmh!)} м/с',
+    );
+  }
   if (parts.isEmpty) return '';
   final prefix = weather.isNormals ? 'Климатические нормы' : 'Погода';
   return '$prefix: ${parts.join(' · ')}';
 }
+
+String _humidityText(double? min, double? max) {
+  if (min == null || max == null) return '';
+  final low = _weatherNumber(min);
+  final high = _weatherNumber(max);
+  return (max - min).abs() < 0.5 ? '$low%' : '$low–$high%';
+}
+
+String _windText(double? speed, double? direction) {
+  if (speed == null) return '';
+  return AppStrings.weatherWindValue(
+    direction: direction == null
+        ? null
+        : AppStrings.weatherWindDirection(direction),
+    kmh: speed,
+  );
+}
+
+String? _precipText(double? value) {
+  if (value == null || value < 0.05) return null;
+  return _weatherNumber(value, 1);
+}
+
+String? _soilText(double? value) =>
+    value == null ? null : _weatherNumber(value, 2);
+
+String? _snowText(double? value) =>
+    value == null || value <= 0.005 ? null : _weatherNumber(value * 100);
+
+String _partText(WeatherPeriodSummary period, {required bool day}) {
+  final temp = day ? period.tempMaxC : period.tempMinC;
+  final apparent = day ? period.apparentMaxC : period.apparentMinC;
+  final humidity = _humidityText(period.humidityMinPct, period.humidityMaxPct);
+  return AppStrings.weatherPart(
+    label: day ? AppStrings.weatherDayPart : AppStrings.weatherNightPart,
+    temp: _weatherSigned(temp),
+    apparent: apparent == null ? null : _weatherSigned(apparent),
+    humidity: humidity.isEmpty ? null : humidity,
+  );
+}
+
+double? _maxWindKmh(WeatherPeriodSummary? first, WeatherPeriodSummary? second) {
+  final a = first?.windMaxKmh;
+  final b = second?.windMaxKmh;
+  if (a == null) return b;
+  if (b == null) return a;
+  return math.max(a, b);
+}
+
+/// Общие условия дня: суммы осадков за день и ночь, максимум ветра и снега.
+String _conditionsText(WeatherPeriodSummary? day, WeatherPeriodSummary? night) {
+  double? precip;
+  final sums = [day?.precipMm, night?.precipMm].whereType<double>().toList();
+  if (sums.isNotEmpty) {
+    precip = sums.fold<double>(0.0, (sum, value) => sum + value);
+  } else {
+    final maxes = [
+      day?.precipMaxMm,
+      night?.precipMaxMm,
+    ].whereType<double>().toList();
+    if (maxes.isNotEmpty) precip = maxes.reduce(math.max);
+  }
+
+  final windSource = day == null
+      ? night
+      : night == null
+      ? day
+      : (day.windMaxKmh ?? -1) >= (night.windMaxKmh ?? -1)
+      ? day
+      : night;
+  final soils = [
+    day?.soilMoistureEff,
+    night?.soilMoistureEff,
+  ].whereType<double>().toList();
+  final soil = soils.isEmpty
+      ? null
+      : soils.fold(0.0, (sum, value) => sum + value) / soils.length;
+  final snows = [
+    day?.snowDepthM,
+    night?.snowDepthM,
+  ].whereType<double>().toList();
+
+  return AppStrings.weatherConditions(
+    precip: _precipText(precip),
+    wind: _windText(windSource?.windMaxKmh, windSource?.windDirectionDeg),
+    soil: _soilText(soil),
+    snow: _snowText(snows.isEmpty ? null : snows.reduce(math.max)),
+  );
+}
+
+String _segmentConditions(WeatherPeriodSummary period) =>
+    AppStrings.weatherConditions(
+      precip: _precipText(period.precipMaxMm ?? period.precipMm),
+      wind: _windText(period.windMaxKmh, period.windDirectionDeg),
+      soil: _soilText(period.soilMoistureEff),
+      snow: _snowText(period.snowDepthM),
+    );
+
+bool _isDayHour(int? hour) => hour != null && hour >= 6 && hour < 18;
+
+/// Строка предыдущего дня: максимум дня, минимум ночи, осадки и ветер.
+String weatherPreviousDayLine(WeatherDaySummary day) {
+  final dayMax = day.day?.tempMaxC ?? day.summary.tempMaxC;
+  final nightMin = day.night?.tempMinC ?? day.summary.tempMinC;
+  final precip = day.summary.precipMm ?? day.summary.precipMaxMm;
+  final wind = _windText(day.summary.windMaxKmh, day.summary.windDirectionDeg);
+  return AppStrings.weatherPreviousDayLine(
+    date: AppStrings.weatherDateShort(day.date),
+    dayMax: _weatherSigned(dayMax),
+    nightMin: _weatherSigned(nightMin),
+    precip: _precipText(precip),
+    wind: wind.isEmpty ? '—' : wind,
+  );
+}
+
+/// Строка дня старта: дата, день/ночь и общие условия.
+String? weatherStartDayLine(WeatherOutlook? outlook, DateTime? startDate) {
+  if (outlook == null) return null;
+  final day = outlook.startDay;
+  final night = outlook.startNight;
+  if (day == null && night == null) return null;
+  final date = startDate == null
+      ? AppStrings.weatherStartDay
+      : AppStrings.weatherDateShort(startDate);
+  return AppStrings.weatherRaceDayLine(
+    date: date,
+    dayPart: day == null ? null : _partText(day, day: true),
+    nightPart: night == null ? null : _partText(night, day: false),
+    conditions: _conditionsText(day, night),
+  );
+}
+
+/// Совпадают ли календарные даты. Часовой пояс уже учтён в [local].
+bool sameCalendarDate(DateTime date, DateTime? local) =>
+    local != null &&
+    date.year == local.year &&
+    date.month == local.month &&
+    date.day == local.day;
+
+/// Строки погоды по дням гонки. [bold] — это день старта.
+List<({String text, bool bold, double? windKmh})> weatherPlanDayLines(
+  List<WeatherSamplePeriod> periods, {
+  DateTime? startDate,
+}) {
+  final byDate =
+      <
+        String,
+        ({
+          DateTime date,
+          WeatherPeriodSummary? day,
+          WeatherPeriodSummary? night,
+        })
+      >{};
+  for (final period in periods) {
+    final key = '${period.date.year}-${period.date.month}-${period.date.day}';
+    final current = byDate[key];
+    byDate[key] = (
+      date: period.date,
+      day: period.isDay ? period.summary : current?.day,
+      night: period.isDay ? current?.night : period.summary,
+    );
+  }
+  final dates = byDate.values.toList()
+    ..sort((a, b) => a.date.compareTo(b.date));
+  final result = <({String text, bool bold, double? windKmh})>[];
+  for (final item in dates) {
+    final dayPart = item.day == null ? null : _partText(item.day!, day: true);
+    final nightPart = item.night == null
+        ? null
+        : _partText(item.night!, day: false);
+    if (dayPart == null && nightPart == null) continue;
+    final text = AppStrings.weatherRaceDayLine(
+      date: AppStrings.weatherDateShort(item.date),
+      dayPart: dayPart,
+      nightPart: nightPart,
+      conditions: _conditionsText(item.day, item.night),
+    );
+    result.add((
+      text: text,
+      bold: sameCalendarDate(item.date, startDate),
+      windKmh: _maxWindKmh(item.day, item.night),
+    ));
+  }
+  return result;
+}
+
+/// Период сегмента из сводки по попавшим в него сэмплам.
+WeatherPeriodSummary weatherPeriodFromSummary(WeatherSummary weather) {
+  final minTemp = weather.tempMinC ?? weather.tempMaxC ?? 0;
+  final maxTemp = weather.tempMaxC ?? minTemp;
+  return WeatherPeriodSummary(
+    tempMinC: minTemp,
+    tempMaxC: maxTemp,
+    apparentMinC: weather.apparentMinC,
+    apparentMaxC: weather.apparentMaxC,
+    humidityMinPct: weather.humidityMinPct,
+    humidityMaxPct: weather.humidityMaxPct,
+    precipMaxMm: weather.precipMaxMm,
+    windMaxKmh: weather.windMaxKmh,
+    windDirectionDeg: weather.windDirectionDeg,
+    soilMoistureEff: weather.soilMoistureMax,
+    snowDepthM: weather.snowDepthMaxM,
+  );
+}
+
+/// Период сегмента по одному интерполированному показанию.
+WeatherPeriodSummary weatherPeriodFromReading(WeatherReading reading) =>
+    WeatherPeriodSummary(
+      tempMinC: reading.tempC,
+      tempMaxC: reading.tempC,
+      apparentMinC: reading.apparentC,
+      apparentMaxC: reading.apparentC,
+      humidityMinPct: reading.humidityPct,
+      humidityMaxPct: reading.humidityPct,
+      precipMaxMm: reading.precipMm,
+      windMaxKmh: reading.windKmh,
+      windDirectionDeg: reading.windDirectionDeg,
+      soilMoistureEff: reading.soilMoistureEff,
+      snowDepthM: reading.snowDepthM,
+    );
+
+/// Строка погоды открытого сегмента.
+String weatherSegmentLine({
+  required WeatherPeriodSummary period,
+  required String km,
+  String? time,
+  required bool day,
+}) => AppStrings.weatherSegmentLine(
+  km: km,
+  time: time,
+  part: _partText(period, day: day),
+  conditions: _segmentConditions(period),
+);
 
 String _weatherNumber(double value, [int decimals = 0]) {
   final text = value.toStringAsFixed(decimals);
@@ -724,6 +975,7 @@ class ElevationChartData {
     required this.totalAscentM,
     required this.totalDescentM,
     required this.boundariesKm,
+    this.boundariesPlanSeconds = const <double?>[],
     this.environment,
     this.surfaceRuns,
     this.manualMarks = const <ManualCoverageMark>[],
@@ -739,6 +991,10 @@ class ElevationChartData {
   /// Километраж колонок ПП от старта, по возрастанию. Используется для
   /// фокуса на сегменте «ПП i → ПП i+1».
   final List<double> boundariesKm;
+
+  /// Плановое время прибытия на границы, секунды от старта. Пустой список —
+  /// время по плану неизвестно.
+  final List<double?> boundariesPlanSeconds;
 
   /// Покрытие, мокрость, болота, броды и погода. `null` — слои не рисуются.
   final EnvironmentData? environment;
@@ -789,7 +1045,7 @@ Future<void> showElevationChart(
     showDragHandle: true,
     useSafeArea: true,
     builder: (_) => FractionallySizedBox(
-      heightFactor: 0.62,
+      heightFactor: 0.9,
       child: _ElevationChartScaffold(
         data: data,
         landscape: false,
@@ -960,12 +1216,124 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
       toKm: _toKm,
       flatPaceSecPerKm: data.flatPaceSecPerKm,
     );
-    final weatherSummary = WeatherSummary.fromSamples(
-      data.environment?.weather ?? const [],
-    );
-    final weatherSummaryLine = weatherSummary == null
+
+    final samples = data.environment?.weather ?? const <WeatherSample>[];
+    final fromM = _fromKm * 1000;
+    final toM = _toKm * 1000;
+    final rangeSamples = [
+      for (final sample in samples)
+        if (sample.distanceM >= fromM && sample.distanceM <= toM) sample,
+    ];
+    final rangeReading = rangeSamples.isEmpty
+        ? weatherAtDistance(samples, (fromM + toM) / 2)
+        : null;
+    final weatherSummary = WeatherSummary.fromSamples(rangeSamples);
+    final rangePeriod = weatherSummary != null
+        ? weatherPeriodFromSummary(weatherSummary)
+        : (rangeReading == null
+              ? null
+              : weatherPeriodFromReading(rangeReading));
+
+    final segmentIndex = _currentSegmentIndex();
+    DateTime? rangeStartLocal;
+    DateTime? rangeEndLocal;
+    final startUtc = data.environment?.settings.startUtc;
+    if (startUtc != null &&
+        segmentIndex != null &&
+        segmentIndex + 1 < data.boundariesPlanSeconds.length) {
+      final fromSeconds = data.boundariesPlanSeconds[segmentIndex];
+      final toSeconds = data.boundariesPlanSeconds[segmentIndex + 1];
+      if (fromSeconds != null &&
+          toSeconds != null &&
+          toSeconds >= fromSeconds) {
+        rangeStartLocal = startUtc
+            .add(Duration(milliseconds: (fromSeconds * 1000).round()))
+            .toLocal();
+        rangeEndLocal = startUtc
+            .add(Duration(milliseconds: (toSeconds * 1000).round()))
+            .toLocal();
+      }
+    }
+
+    final kmLabel =
+        '${_fromKm.toStringAsFixed(1)}–${_toKm.toStringAsFixed(1)} км';
+    final segmentTimeText = rangeStartLocal == null || rangeEndLocal == null
+        ? null
+        : AppStrings.weatherTimeRange(rangeStartLocal, rangeEndLocal);
+    final segmentHour =
+        rangeStartLocal?.hour ??
+        rangeReading?.timeUtc?.toLocal().hour ??
+        (rangeSamples.isEmpty
+            ? null
+            : rangeSamples.first.timeUtc.toLocal().hour);
+    final segmentLine = rangePeriod == null
         ? ''
-        : weatherSummaryText(weatherSummary);
+        : weatherSegmentLine(
+            period: rangePeriod,
+            km: kmLabel,
+            time: segmentTimeText,
+            day: segmentHour == null || _isDayHour(segmentHour),
+          );
+
+    final outlook = data.environment?.outlook;
+    final startDate = data.environment?.settings.startUtc?.toLocal();
+    final previousDayLines = [
+      for (final day in outlook?.previousDays ?? const <WeatherDaySummary>[])
+        (text: weatherPreviousDayLine(day), windKmh: day.summary.windMaxKmh),
+    ];
+    final startDayLine = weatherStartDayLine(outlook, startDate);
+    final startDayWindKmh = _maxWindKmh(outlook?.startDay, outlook?.startNight);
+    final rawPeriods = data.environment?.hasForecast == true
+        ? sampleWeatherPeriods(samples)
+        : const <WeatherSamplePeriod>[];
+    final samplePeriods = [
+      for (final period in rawPeriods)
+        if (!(sameCalendarDate(period.date, startDate) &&
+            ((period.isDay && outlook?.startDay != null) ||
+                (!period.isDay && outlook?.startNight != null))))
+          period,
+    ];
+    final planDayLines = weatherPlanDayLines(
+      samplePeriods,
+      startDate: startDate,
+    );
+
+    final detailStyle = theme.textTheme.bodySmall?.copyWith(fontSize: 13);
+
+    Widget weatherLine(
+      String text, {
+      Key? key,
+      bool bold = false,
+      bool singleLine = false,
+      double? fontSize,
+      double? windKmh,
+    }) {
+      final style = detailStyle?.copyWith(
+        fontSize: fontSize,
+        fontWeight: bold ? FontWeight.bold : null,
+      );
+      final textWidget = Text.rich(
+        windHighlightSpan(text, windKmh, style),
+        key: key,
+        maxLines: singleLine ? 1 : null,
+        softWrap: !singleLine,
+        overflow: singleLine ? TextOverflow.ellipsis : null,
+      );
+      final child = singleLine
+          ? SizedBox(
+              width: double.infinity,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: textWidget,
+              ),
+            )
+          : textWidget;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+        child: Align(alignment: Alignment.centerLeft, child: child),
+      );
+    }
 
     final content = Column(
       children: [
@@ -1030,10 +1398,51 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                 ascent: formatElevationValue(data.totalAscentM),
                 descent: formatElevationValue(data.totalDescentM),
               ),
-              style: theme.textTheme.bodySmall,
+              style: detailStyle,
             ),
           ),
         ),
+        if (weather != null)
+          weatherLine(
+            AppStrings.elevationChartWeather(
+              time: formatAddedDuration(weather.addedSeconds),
+              percent: formatAddedPercent(weather.percent).isEmpty
+                  ? '+0%'
+                  : formatAddedPercent(weather.percent),
+            ),
+            key: const ValueKey('elevation-chart-weather'),
+          ),
+        if (_focused) ...[
+          if (segmentLine.isNotEmpty)
+            weatherLine(
+              segmentLine,
+              key: const ValueKey('elevation-chart-weather-details'),
+              windKmh: rangePeriod?.windMaxKmh,
+            ),
+        ] else ...[
+          for (var index = 0; index < previousDayLines.length; index++)
+            weatherLine(
+              previousDayLines[index].text,
+              key: ValueKey('elevation-chart-weather-outlook-$index'),
+              singleLine: true,
+              fontSize: 12,
+              windKmh: previousDayLines[index].windKmh,
+            ),
+          if (startDayLine != null)
+            weatherLine(
+              startDayLine,
+              key: const ValueKey('elevation-chart-weather-start-day'),
+              bold: true,
+              windKmh: startDayWindKmh,
+            ),
+          for (var index = 0; index < planDayLines.length; index++)
+            weatherLine(
+              planDayLines[index].text,
+              key: ValueKey('elevation-chart-weather-plan-$index'),
+              bold: planDayLines[index].bold,
+              windKmh: planDayLines[index].windKmh,
+            ),
+        ],
         if (shares.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -1063,41 +1472,12 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                             '${surfaceTypeLabel(share.type)} '
                             '${formatSurfacePercent(share.percent)}'
                             '${_addedSuffix(share.addedPercent)}',
-                            style: theme.textTheme.bodySmall,
+                            style: detailStyle,
                           ),
                         ],
                       ),
                   ],
                 ),
-              ),
-            ),
-          ),
-        if (weather != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                AppStrings.elevationChartWeather(
-                  time: formatAddedDuration(weather.addedSeconds),
-                  percent: formatAddedPercent(weather.percent).isEmpty
-                      ? '+0%'
-                      : formatAddedPercent(weather.percent),
-                ),
-                key: const ValueKey('elevation-chart-weather'),
-                style: theme.textTheme.bodySmall,
-              ),
-            ),
-          ),
-        if (weatherSummaryLine.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                weatherSummaryLine,
-                key: const ValueKey('elevation-chart-weather-details'),
-                style: theme.textTheme.bodySmall,
               ),
             ),
           ),

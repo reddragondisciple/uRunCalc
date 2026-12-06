@@ -580,6 +580,7 @@ void main() {
                 limitClockMinutes: 7 * 60 + 30,
                 planClockMinutes: 7 * 60 + 25,
                 stopSeconds: 300,
+                weather: 'Погода: +15° (+14°), 🌧 0.2 мм, 💨 ➡️ 2.8 м/с',
               ),
             ],
           ),
@@ -602,7 +603,10 @@ void main() {
     expect(find.text('ПП 1'), findsOneWidget);
     expect(find.byKey(detailKey), findsOneWidget);
     expect(
-      find.text('12 км, лимит 07:30 (1:30), план 07:25 (1:25)'),
+      find.text(
+        '12 км, лимит 07:30 (1:30), план 07:25 (1:25)\n'
+        'Погода: +15° (+14°), 🌧 0.2 мм, 💨 ➡️ 2.8 м/с',
+      ),
       findsOneWidget,
     );
     expect(find.text(AppStrings.trackMapCheckpointStop), findsNothing);

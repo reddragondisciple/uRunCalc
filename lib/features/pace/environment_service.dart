@@ -260,6 +260,7 @@ class EnvironmentService {
 
     var weatherSamples = <WeatherSample>[];
     var hasWeatherBand = false;
+    WeatherOutlook? weatherOutlook;
     if (settings.weatherEnabled) {
       if (startUtc == null) {
         warning.add('Не задано время старта: погода не загружена');
@@ -303,6 +304,7 @@ class EnvironmentService {
         weatherSamples = [...result.samples]
           ..sort((a, b) => a.distanceM.compareTo(b.distanceM));
         hasWeatherBand = result.hasWeatherBand;
+        weatherOutlook = result.outlook;
       }
     }
 
@@ -424,6 +426,7 @@ class EnvironmentService {
       surfaceCoverage: surfaceResult.coverage,
       rasterCoverage: surfaceResult.rasterCoverage,
       hasForecast: hasWeatherBand,
+      outlook: weatherOutlook,
       updatedAt: DateTime.now().toUtc(),
       // Итерации времени прибытия могут повторить то же предупреждение.
       warning: warning.isEmpty ? null : warning.toSet().join('; '),
@@ -665,6 +668,7 @@ class EnvironmentService {
       samples: samples,
       mode: base.mode,
       hasWeatherBand: base.hasWeatherBand,
+      outlook: first.outlook ?? second.outlook,
     );
   }
 

@@ -9,6 +9,7 @@ import '../gpx/gpx_track.dart';
 import '../gpx/parsed_track.dart';
 import '../pace/environment_data.dart';
 import '../pace/pace_calculations.dart';
+import '../pace/weather_summary.dart';
 
 /// Тип точки на карте: от него зависит цвет и иконка маркера.
 enum TrackMapMarkerKind { start, finish, checkpoint, waypoint }
@@ -28,6 +29,8 @@ class TrackMapMarker {
     this.limitDay = 0,
     this.planDay = 0,
     this.stopSeconds,
+    this.weather,
+    this.weatherWindKmh,
   });
 
   final LatLng point;
@@ -60,6 +63,13 @@ class TrackMapMarker {
 
   /// Время стоянки на ПП, секунды.
   final int? stopSeconds;
+
+  /// Погода на плановое время прибытия, уже отформатированная. `null` —
+  /// погоды для этой точки нет.
+  final String? weather;
+
+  /// Скорость ветра в погоде маркера, км/ч. Нужна для цветовой индикации.
+  final double? weatherWindKmh;
 }
 
 /// Вершина упрощённой линии: координата плюс то, что нужно для раскраски по
@@ -223,10 +233,13 @@ class TrackMapTrack {
 
 /// Одна строка подсказки о точке трека.
 class TrackMapInfoRow {
-  const TrackMapInfoRow(this.label, this.value);
+  const TrackMapInfoRow(this.label, this.value, {this.windKmh});
 
   final String label;
   final String value;
+
+  /// Скорость ветра в строке, км/ч. Нужна для цветовой индикации.
+  final double? windKmh;
 }
 
 /// Сводка о точке трека, показанная в нижней панели карты.
@@ -335,6 +348,7 @@ TrackMapTrack buildTrackMapTrack({
   List<String> planTimes = const <String>[],
   List<int> stopsSec = const <int>[],
   List<SurfaceRun> coverage = const <SurfaceRun>[],
+  EnvironmentData? environment,
   bool isPrimary = false,
   int maxPoints = 8000,
   List<GpxWaypoint> extraWaypoints = const <GpxWaypoint>[],
@@ -351,6 +365,7 @@ TrackMapTrack buildTrackMapTrack({
       limitTimes: limitTimes,
       planTimes: planTimes,
       stopsSec: stopsSec,
+      environment: environment,
       extraWaypoints: extraWaypoints,
     ),
     coverage: coverage,
@@ -481,6 +496,7 @@ List<TrackMapMarker> buildTrackMapMarkers(
   List<String> limitTimes = const <String>[],
   List<String> planTimes = const <String>[],
   List<int> stopsSec = const <int>[],
+  EnvironmentData? environment,
   List<GpxWaypoint> extraWaypoints = const <GpxWaypoint>[],
 }) {
   final track = parsed.track;
@@ -554,6 +570,9 @@ List<TrackMapMarker> buildTrackMapMarkers(
         ? waypoint
         : (note.isEmpty ? AppStrings.trackMapCheckpoint(index) : note);
 
+    final markerWeather = environment == null || plan[index] == null
+        ? null
+        : _markerWeather(environment, km);
     markers.add(
       TrackMapMarker(
         point: point,
@@ -572,6 +591,8 @@ List<TrackMapMarker> buildTrackMapMarkers(
         limitDay: index < limitDays.length ? limitDays[index] : 0,
         planDay: index < planDays.length ? planDays[index] : 0,
         stopSeconds: index < stopsSec.length ? stopsSec[index] : null,
+        weather: markerWeather?.text,
+        weatherWindKmh: markerWeather?.windKmh,
       ),
     );
   }
@@ -592,6 +613,41 @@ List<TrackMapMarker> buildTrackMapMarkers(
     markers.add(waypointMarker(waypoint));
   }
   return markers;
+}
+
+/// Погода для маркера ПП: ближайшие сэмплы интерполируются по расстоянию.
+({String text, double windKmh})? _markerWeather(
+  EnvironmentData environment,
+  double km,
+) {
+  if (!environment.hasForecast) return null;
+  final reading = weatherAtDistance(environment.weather, km * 1000);
+  if (reading == null) return null;
+  String signed(double value) {
+    final rounded = value.round();
+    return rounded > 0 ? '+$rounded' : '$rounded';
+  }
+
+  String? precip(double value) {
+    if (value < 0.05) return null;
+    final text = value.toStringAsFixed(1);
+    return text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
+  }
+
+  return (
+    text: AppStrings.trackMapCheckpointWeatherText(
+      temp: signed(reading.tempC),
+      apparent: signed(reading.apparentC),
+      precip: precip(reading.precipMm),
+      wind: AppStrings.weatherWindValue(
+        direction: reading.windDirectionDeg == null
+            ? null
+            : AppStrings.weatherWindDirection(reading.windDirectionDeg!),
+        kmh: reading.windKmh,
+      ),
+    ),
+    windKmh: reading.windKmh,
+  );
 }
 
 /// Километраж произвольной точки карты от `Start` активного трека.

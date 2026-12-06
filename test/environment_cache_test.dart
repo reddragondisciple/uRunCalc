@@ -33,6 +33,7 @@ EnvironmentData _data({
         soilMoistureEff: 0.3,
         freezingLevelM: 2800,
         mode: WeatherMode.forecast,
+        windDirectionDeg: 90,
         avgTemp5C: 17.5,
         frozenDays: 0,
       ),
@@ -91,6 +92,47 @@ EnvironmentData _data({
     surfaceCoverage: 0.92,
     rasterCoverage: 0.48,
     hasForecast: true,
+    outlook: WeatherOutlook(
+      previousDays: [
+        WeatherDaySummary(
+          date: DateTime.utc(2026, 7, 23),
+          summary: const WeatherPeriodSummary(
+            tempMinC: 12,
+            tempMaxC: 21,
+            precipMm: 1.5,
+            windMaxKmh: 18,
+            windDirectionDeg: 90,
+          ),
+          day: const WeatherPeriodSummary(
+            tempMinC: 14,
+            tempMaxC: 21,
+            humidityMinPct: 40,
+            humidityMaxPct: 60,
+          ),
+          night: const WeatherPeriodSummary(
+            tempMinC: 9,
+            tempMaxC: 14,
+            humidityMinPct: 70,
+            humidityMaxPct: 90,
+          ),
+        ),
+      ],
+      startDay: const WeatherPeriodSummary(
+        tempMinC: 14,
+        tempMaxC: 24,
+        precipMm: 0,
+        windMaxKmh: 12,
+        windDirectionDeg: 45,
+        soilMoistureEff: 0.32,
+        snowDepthM: 0.05,
+      ),
+      startNight: const WeatherPeriodSummary(
+        tempMinC: 8,
+        tempMaxC: 12,
+        precipMm: 2,
+        windMaxKmh: 9,
+      ),
+    ),
     warning: 'Тестовое предупреждение',
   );
 }
@@ -113,9 +155,27 @@ void main() {
       expect(restored.rasterCoverage, closeTo(0.48, 0.0001));
       expect(restored.hasForecast, isTrue);
       expect(restored.warning, original.warning);
+      expect(restored.outlook, isNotNull);
+      expect(
+        restored.outlook!.previousDays.single.date,
+        DateTime.utc(2026, 7, 23),
+      );
+      expect(restored.outlook!.previousDays.single.summary.precipMm, 1.5);
+      expect(
+        restored.outlook!.previousDays.single.summary.windDirectionDeg,
+        90,
+      );
+      expect(restored.outlook!.previousDays.single.day!.tempMaxC, 21);
+      expect(restored.outlook!.previousDays.single.night!.tempMinC, 9);
+      expect(restored.outlook!.startDay!.tempMaxC, 24);
+      expect(restored.outlook!.startDay!.windDirectionDeg, 45);
+      expect(restored.outlook!.startDay!.soilMoistureEff, 0.32);
+      expect(restored.outlook!.startDay!.snowDepthM, 0.05);
+      expect(restored.outlook!.startNight!.windMaxKmh, 9);
       expect(restored.weather, hasLength(1));
       expect(restored.weather.single.timeUtc, DateTime.utc(2026, 7, 24, 4));
       expect(restored.weather.single.mode, WeatherMode.forecast);
+      expect(restored.weather.single.windDirectionDeg, 90);
       expect(restored.weather.single.avgTemp5C, closeTo(17.5, 0.0001));
       expect(restored.surface, hasLength(2));
       expect(restored.surface.last.type, SurfaceType.ground);
@@ -133,6 +193,8 @@ void main() {
       expect(EnvironmentData.tryFromJson(null), isNull);
       expect(EnvironmentData.tryFromJson({}), isNull);
       expect(EnvironmentData.tryFromJson({'settings': 42}), isNull);
+      final old = _data().toJson()..remove('schemaVersion');
+      expect(EnvironmentData.tryFromJson(old), isNull);
     });
 
     test('пустой результат не считается сохранённым', () {
