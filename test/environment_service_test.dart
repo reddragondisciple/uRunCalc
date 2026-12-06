@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -12,12 +13,12 @@ import 'package:ultra_run_calc/features/pace/osm_provider.dart';
 import 'package:ultra_run_calc/features/pace/raster_coverage.dart';
 import 'package:ultra_run_calc/features/pace/weather_provider.dart';
 
-ParsedTrack _track({int points = 10}) {
+ParsedTrack _track({int points = 10, double step = 0.001}) {
   final lats = Float64List(points);
   final lons = Float64List(points);
   final eles = Float64List(points);
   for (var i = 0; i < points; i++) {
-    lats[i] = 56.0 + i * 0.001;
+    lats[i] = 56.0 + i * step;
     lons[i] = 40.0;
     eles[i] = 150 + i.toDouble();
   }
@@ -115,6 +116,93 @@ class _CountingWeather implements WeatherProvider {
     calls++;
     return WeatherFetchResult(
       samples: [_sample()],
+      mode: WeatherMode.historical,
+      hasWeatherBand: true,
+    );
+  }
+}
+
+/// OSM, который ждёт внешнего сигнала: проверяем, что погода не ждёт его.
+class _GatedOsm implements OsmProvider {
+  _GatedOsm(this.gate);
+
+  final Future<void> gate;
+  int calls = 0;
+
+  @override
+  Future<OsmData> fetch({required List<TrackSamplePoint> points}) async {
+    calls++;
+    await gate;
+    return const OsmData();
+  }
+}
+
+/// Два участка покрытия: границы дают дополнительные точки погоды.
+class _SplitOsm implements OsmProvider {
+  @override
+  Future<OsmData> fetch({required List<TrackSamplePoint> points}) async {
+    final mid = points.length ~/ 2;
+    return OsmData(
+      features: [
+        OsmFeature(
+          id: 1,
+          tags: const {'highway': 'path', 'surface': 'dirt'},
+          geometry: [
+            for (final point in points.take(mid + 1))
+              OsmPoint(point.lat, point.lon),
+          ],
+        ),
+        OsmFeature(
+          id: 2,
+          tags: const {'highway': 'path', 'surface': 'asphalt'},
+          geometry: [
+            for (final point in points.skip(mid))
+              OsmPoint(point.lat, point.lon),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Запоминает пакеты запросов и отвечает по одному сэмплу на запрос.
+class _QueryWeather implements WeatherProvider {
+  final List<List<WeatherQuery>> calls = [];
+
+  @override
+  Future<WeatherFetchResult> fetch({
+    required List<WeatherQuery> queries,
+    required FactorProfile profile,
+  }) async {
+    calls.add(queries);
+    return WeatherFetchResult(
+      samples: [for (final _ in queries) _sample()],
+      mode: WeatherMode.historical,
+      hasWeatherBand: true,
+    );
+  }
+}
+
+/// Как Visual Crossing: тарифицирует точки и режет пакет до лимита.
+class _CappedWeather implements WeatherProvider, WeatherPointLimit {
+  _CappedWeather(this.pointLimit);
+
+  @override
+  final int? pointLimit;
+  final List<List<WeatherQuery>> calls = [];
+
+  @override
+  Future<WeatherFetchResult> fetch({
+    required List<WeatherQuery> queries,
+    required FactorProfile profile,
+  }) async {
+    final limit = pointLimit;
+    final limited = limit == null || queries.length <= limit
+        ? queries
+        : queries.take(limit).toList();
+    calls.add(limited);
+    return WeatherFetchResult(
+      samples: [for (final _ in limited) _sample()],
       mode: WeatherMode.historical,
       hasWeatherBand: true,
     );
@@ -471,6 +559,41 @@ void main() {
     expect(weather.calls, 2);
   });
 
+  test('weather source selects the matching provider and cache key', () async {
+    final openMeteo = _CountingWeather();
+    final visualCrossing = _CountingWeather();
+    final service = EnvironmentService(
+      osm: const _TrackOsm(),
+      weather: openMeteo,
+      visualCrossing: visualCrossing,
+    );
+    final parsed = _track();
+    final start = DateTime.utc(2026, 7, 24, 5);
+
+    Future<void> computeWith(WeatherSource source) => service.compute(
+      parsed: parsed,
+      settings: EnvironmentSettings(
+        weatherEnabled: true,
+        startUtc: start,
+        weatherSource: source,
+      ),
+      profile: profile,
+      flatPaceSecPerKm: 360,
+    );
+
+    await computeWith(WeatherSource.openMeteo);
+    expect(openMeteo.calls, 1);
+    expect(visualCrossing.calls, 0);
+
+    await computeWith(WeatherSource.visualCrossing);
+    expect(openMeteo.calls, 1);
+    expect(visualCrossing.calls, 1);
+
+    // Повторный расчёт того же источника берёт кэш.
+    await computeWith(WeatherSource.visualCrossing);
+    expect(visualCrossing.calls, 1);
+  });
+
   test('OSM is fetched once and reused for the same track', () async {
     final osm = _CountingOsm();
     final service = EnvironmentService(osm: osm, weather: const _FakeWeather());
@@ -676,5 +799,78 @@ void main() {
     }
 
     expect(raster.calls, 2);
+  });
+
+  test('погода стартует, не дожидаясь OSM', () async {
+    final gate = Completer<void>();
+    final osm = _GatedOsm(gate.future);
+    final weather = _QueryWeather();
+    final service = EnvironmentService(osm: osm, weather: weather);
+
+    final future = service.compute(
+      parsed: _track(),
+      settings: EnvironmentSettings(
+        weatherEnabled: true,
+        startUtc: DateTime.utc(2026, 7, 24, 4, 7),
+      ),
+      profile: profile,
+      flatPaceSecPerKm: 360,
+    );
+
+    // OSM ещё ждёт, а пакет погоды уже отправлен.
+    await Future<void>.delayed(Duration.zero);
+    expect(osm.calls, 1);
+    expect(weather.calls, hasLength(1));
+
+    gate.complete();
+    final data = await future;
+    expect(data.weather, isNotEmpty);
+  });
+
+  test('дополнительные точки у покрытия идут вторым пакетом', () async {
+    final weather = _QueryWeather();
+    final service = EnvironmentService(osm: _SplitOsm(), weather: weather);
+
+    final data = await service.compute(
+      parsed: _track(points: 40, step: 0.025),
+      settings: EnvironmentSettings(
+        weatherEnabled: true,
+        startUtc: DateTime.utc(2026, 7, 24, 4, 7),
+      ),
+      profile: profile,
+      flatPaceSecPerKm: 360,
+    );
+
+    expect(weather.calls, hasLength(2));
+    final first = {
+      for (final query in weather.calls.first) query.point.distanceM,
+    };
+    final second = {
+      for (final query in weather.calls.last) query.point.distanceM,
+    };
+    expect(first.intersection(second), isEmpty);
+    expect(data.weather, hasLength(first.length + second.length));
+  });
+
+  test('второй пакет не превышает лимит тарифицируемых точек', () async {
+    final parsed = _track(points: 40, step: 0.025);
+    final baseCount = selectWeatherPoints(parsed).length;
+    final weather = _CappedWeather(baseCount + 1);
+    final service = EnvironmentService(osm: _SplitOsm(), weather: weather);
+
+    await service.compute(
+      parsed: parsed,
+      settings: EnvironmentSettings(
+        weatherEnabled: true,
+        startUtc: DateTime.utc(2026, 7, 24, 4, 7),
+      ),
+      profile: profile,
+      flatPaceSecPerKm: 360,
+    );
+
+    expect(weather.calls, hasLength(2));
+    expect(weather.calls.first, hasLength(baseCount));
+    // Свободного места хватило ровно на одну дополнительную точку.
+    expect(weather.calls.last, hasLength(1));
   });
 }

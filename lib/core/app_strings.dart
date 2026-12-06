@@ -345,6 +345,28 @@ class AppStrings {
   static const String environmentWeatherHint =
       'Погода берётся по координатам и времени старта. Для истории — архив, '
       'для будущих дат — прогноз или климатические нормы.';
+  static const String environmentWeatherSource = 'Источник погоды';
+  static const String environmentWeatherSourceOpenMeteo = 'Open-Meteo';
+  static const String environmentWeatherSourceVisualCrossing =
+      'Visual Crossing';
+  static const String environmentWeatherSourceHint =
+      'Open-Meteo работает без ключа. Visual Crossing требует бесплатный '
+      'API-ключ и даёт 1000 записей в сутки.';
+  static const String environmentWeatherApiKey = 'API-ключ Visual Crossing';
+  static const String environmentWeatherApiKeyHint =
+      'Ключ хранится только на этом устройстве и не попадает в таблицу.';
+  static const String environmentWeatherCheckKey = 'Проверить ключ';
+  static const String environmentWeatherDeleteKey = 'Удалить ключ';
+  static const String environmentWeatherShowKey = 'Показать';
+  static const String environmentWeatherHideKey = 'Скрыть';
+  static const String environmentWeatherKeyValid = 'Ключ работает';
+  static const String environmentWeatherKeyMissing = 'Введите API-ключ';
+  static String environmentWeatherKeyError(String reason) =>
+      'Ключ не принят: $reason';
+  static String environmentWeatherQuota(int used, int limit) =>
+      'Сегодня использовано $used из $limit записей';
+  static const String environmentWeatherQuotaUnknown =
+      'Счётчик записей за сегодня недоступен';
   static const String environmentShoesTitle = 'Кроссовки';
   static const String environmentShoesHint =
       'Трейловые кроссовки — эталон (1.00). Дорожные легче на асфальте, но '
@@ -357,8 +379,8 @@ class AppStrings {
       'Трассу укатали или натоптали: эффективная глубина снега меньше.';
   static const String environmentNoForecast = 'Нет прогноза';
   static const String environmentNoForecastHint =
-      'Для этой даты прогноза нет: будут климатические нормы, погодная '
-      'полоса на графике не рисуется.';
+      'Для этой даты прогноза нет: будут климатические нормы или '
+      'статистический прогноз, погодная полоса на графике не рисуется.';
   static const String environmentDisable = 'Отключить';
   static const String environmentNoTrack =
       'Сначала загрузите трек GPX в горном режиме';

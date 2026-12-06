@@ -10,6 +10,7 @@ void main() {
       expect(settings.weatherEnabled, isFalse);
       expect(settings.shoesEnabled, isFalse);
       expect(settings.groomedSnow, isFalse);
+      expect(settings.weatherSource, WeatherSource.openMeteo);
       expect(settings.startUtc, isNull);
       expect(settings.shoe, isNull);
       expect(settings.anyEnabled, isFalse);
@@ -21,6 +22,7 @@ void main() {
         weatherEnabled: true,
         shoesEnabled: true,
         groomedSnow: true,
+        weatherSource: WeatherSource.visualCrossing,
         startUtc: DateTime.utc(2026, 7, 24, 19, 3, 33),
         shoe: ShoeKind.road,
       );
@@ -31,6 +33,7 @@ void main() {
       expect(restored.weatherEnabled, isTrue);
       expect(restored.shoesEnabled, isTrue);
       expect(restored.groomedSnow, isTrue);
+      expect(restored.weatherSource, WeatherSource.visualCrossing);
       expect(restored.startUtc, DateTime.utc(2026, 7, 24, 19, 3, 33));
       expect(restored.shoe, ShoeKind.road);
     });
@@ -51,6 +54,12 @@ void main() {
       expect(
         EnvironmentSettings.tryFromJson({'startUtcMs': 'now'}).startUtc,
         isNull,
+      );
+      expect(
+        EnvironmentSettings.tryFromJson({
+          'weatherSource': 'unknown',
+        }).weatherSource,
+        WeatherSource.openMeteo,
       );
     });
 

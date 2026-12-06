@@ -170,4 +170,28 @@ void main() {
     expect(fallback.calls, 0);
     expect(result.samples, hasLength(1));
   });
+
+  test('Visual Crossing: прогноз тоже уходит в Open-Meteo', () async {
+    final primary = _FailingWeather();
+    final fallback = _FakeWeather(WeatherMode.forecast);
+    final provider = FallbackWeatherProvider(
+      primary: primary,
+      fallback: fallback,
+      primaryLabel: 'Visual Crossing',
+      fallbackLabel: 'Open-Meteo',
+      fallbackForForecast: true,
+      now: () => now,
+    );
+
+    final result = await provider.fetch(
+      queries: [_query(DateTime.utc(2026, 7, 25))],
+      profile: FactorProfile.defaults(),
+    );
+
+    expect(primary.calls, 1);
+    expect(fallback.calls, 1);
+    expect(result.mode, WeatherMode.forecast);
+    expect(result.warning, contains('Visual Crossing'));
+    expect(result.warning, contains('Open-Meteo'));
+  });
 }

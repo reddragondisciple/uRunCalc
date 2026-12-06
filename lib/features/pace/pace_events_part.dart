@@ -666,7 +666,8 @@ extension _PaceEventsPart on _PaceViewState {
     );
   }
 
-  /// Погода: дата и время старта плюс переключатель укатанного снега.
+  /// Погода: источник, дата и время старта, ключ Visual Crossing и
+  /// переключатель укатанного снега.
   Future<void> _showWeatherDialog({bool tourMode = false}) async {
     if (!_requireTrackForEnvironment()) return;
 
@@ -678,6 +679,18 @@ extension _PaceEventsPart on _PaceViewState {
         ? const TimeOfDay(hour: 5, minute: 0)
         : TimeOfDay(hour: initial.hour, minute: initial.minute);
     var groomed = _environment.groomedSnow;
+    var source = _environment.weatherSource;
+
+    final keyStore = WeatherApiKeyStore();
+    final quotaStore = WeatherQuotaStore();
+    final keyController = TextEditingController();
+    var apiKey = '';
+    var obscureKey = true;
+    var clearKey = false;
+    var validating = false;
+    String? keyStatus;
+    WeatherQuota? quota;
+    var loaded = false;
 
     final future = showDialog<_WeatherDialogResult>(
       context: context,
@@ -686,12 +699,77 @@ extension _PaceEventsPart on _PaceViewState {
           UltraTourController.instance.bindAdvance(
             () => Navigator.pop(
               dialogContext,
-              _WeatherDialogResult(date: date, time: time, groomed: groomed),
+              _WeatherDialogResult(
+                date: date,
+                time: time,
+                groomed: groomed,
+                source: source,
+                apiKey: null,
+              ),
             ),
           );
         }
+
+        Future<void> checkKey(StateSetter setDialogState) async {
+          final candidate = apiKey.trim();
+          if (candidate.isEmpty) {
+            setDialogState(
+              () => keyStatus = AppStrings.environmentWeatherKeyMissing,
+            );
+            return;
+          }
+          setDialogState(() {
+            validating = true;
+            keyStatus = null;
+          });
+          try {
+            final track = _loadedTrack;
+            final lat = track == null || track.track.length == 0
+                ? 0.0
+                : track.track.lats.first;
+            final lon = track == null || track.track.length == 0
+                ? 0.0
+                : track.track.lons.first;
+            final provider = VisualCrossingProvider(
+              apiKeyProvider: () async => candidate,
+              quotaSink: quotaStore,
+            );
+            await provider.validateKey(lat: lat, lon: lon);
+            final updated = await quotaStore.read();
+            if (!dialogContext.mounted) return;
+            setDialogState(() {
+              validating = false;
+              keyStatus = AppStrings.environmentWeatherKeyValid;
+              quota = updated;
+            });
+          } catch (error) {
+            if (!dialogContext.mounted) return;
+            setDialogState(() {
+              validating = false;
+              keyStatus = AppStrings.environmentWeatherKeyError(
+                environmentErrorReason(error),
+              );
+            });
+          }
+        }
+
         return StatefulBuilder(
           builder: (context, setDialogState) {
+            if (!loaded) {
+              loaded = true;
+              unawaited(() async {
+                final key = tourMode ? '' : (await keyStore.read() ?? '');
+                final current = tourMode ? null : await quotaStore.read();
+                if (!dialogContext.mounted) return;
+                setDialogState(() {
+                  if (apiKey.isEmpty) {
+                    apiKey = key;
+                    keyController.text = key;
+                  }
+                  quota = current;
+                });
+              }());
+            }
             return AlertDialog(
               title: const Text(AppStrings.environmentWeatherTitle),
               content: SingleChildScrollView(
@@ -701,6 +779,148 @@ extension _PaceEventsPart on _PaceViewState {
                   children: [
                     const Text(AppStrings.environmentWeatherHint),
                     const SizedBox(height: 12),
+                    Text(
+                      AppStrings.environmentWeatherSource,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    RadioGroup<WeatherSource>(
+                      groupValue: source,
+                      onChanged: (value) {
+                        if (value == null) return;
+                        setDialogState(() => source = value);
+                      },
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          RadioListTile<WeatherSource>(
+                            key: const ValueKey(
+                              'environment-weather-source-openMeteo',
+                            ),
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              AppStrings.environmentWeatherSourceOpenMeteo,
+                            ),
+                            value: WeatherSource.openMeteo,
+                          ),
+                          RadioListTile<WeatherSource>(
+                            key: const ValueKey(
+                              'environment-weather-source-visualCrossing',
+                            ),
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              AppStrings.environmentWeatherSourceVisualCrossing,
+                            ),
+                            value: WeatherSource.visualCrossing,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      AppStrings.environmentWeatherSourceHint,
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    if (source == WeatherSource.visualCrossing) ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        key: const ValueKey('environment-weather-key'),
+                        controller: keyController,
+                        obscureText: obscureKey,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        onChanged: (value) => setDialogState(() {
+                          apiKey = value;
+                          clearKey = false;
+                          keyStatus = null;
+                        }),
+                        decoration: InputDecoration(
+                          labelText: AppStrings.environmentWeatherApiKey,
+                          hintText: AppStrings.environmentWeatherApiKeyHint,
+                          suffixIcon: IconButton(
+                            tooltip: obscureKey
+                                ? AppStrings.environmentWeatherShowKey
+                                : AppStrings.environmentWeatherHideKey,
+                            icon: Icon(
+                              obscureKey
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
+                            ),
+                            onPressed: () =>
+                                setDialogState(() => obscureKey = !obscureKey),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          TextButton(
+                            key: const ValueKey(
+                              'environment-weather-check-key',
+                            ),
+                            onPressed: validating
+                                ? null
+                                : () => checkKey(setDialogState),
+                            child: validating
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Text(
+                                    AppStrings.environmentWeatherCheckKey,
+                                  ),
+                          ),
+                          TextButton(
+                            key: const ValueKey(
+                              'environment-weather-delete-key',
+                            ),
+                            onPressed: () {
+                              setDialogState(() {
+                                apiKey = '';
+                                clearKey = true;
+                                keyStatus = null;
+                                keyController.clear();
+                              });
+                            },
+                            child: const Text(
+                              AppStrings.environmentWeatherDeleteKey,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (keyStatus != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            keyStatus!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color:
+                                  keyStatus ==
+                                      AppStrings.environmentWeatherKeyValid
+                                  ? Colors.green
+                                  : Colors.orange,
+                            ),
+                          ),
+                        ),
+                      if (quota != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            AppStrings.environmentWeatherQuota(
+                              quota!.used,
+                              quota!.limit,
+                            ),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                    ],
+                    const SizedBox(height: 8),
                     TourAnchor(
                       id: 'environment-weather-date',
                       child: ListTile(
@@ -722,7 +942,7 @@ extension _PaceEventsPart on _PaceViewState {
                         },
                       ),
                     ),
-                    if (_beyondForecast(date))
+                    if (_beyondForecast(date, source))
                       const Padding(
                         padding: EdgeInsets.only(top: 4),
                         child: Text(
@@ -785,6 +1005,9 @@ extension _PaceEventsPart on _PaceViewState {
                       date: date,
                       time: time,
                       groomed: groomed,
+                      source: source,
+                      apiKey: apiKey.trim().isEmpty ? null : apiKey.trim(),
+                      clearKey: clearKey,
                     ),
                   ),
                   child: const Text(AppStrings.apply),
@@ -798,6 +1021,13 @@ extension _PaceEventsPart on _PaceViewState {
 
     if (tourMode) _enterTourPhase(_TourPhase.weatherDialog);
     final result = await future;
+    // Диалог закрывается с анимацией: контроллер ещё может быть в дереве.
+    unawaited(
+      Future<void>.delayed(
+        const Duration(milliseconds: 500),
+        keyController.dispose,
+      ),
+    );
 
     if (!mounted || result == null) return;
     if (result.disabled) {
@@ -806,6 +1036,14 @@ extension _PaceEventsPart on _PaceViewState {
       });
       unawaited(_restoreEnvironmentOrRefresh(force: true));
       return;
+    }
+    if (!tourMode) {
+      if (result.clearKey) {
+        await keyStore.clear();
+      } else if (result.apiKey != null) {
+        await keyStore.save(result.apiKey!);
+      }
+      if (!mounted) return;
     }
     final startLocal = DateTime(
       result.date!.year,
@@ -819,6 +1057,7 @@ extension _PaceEventsPart on _PaceViewState {
         _environment.copyWith(
           weatherEnabled: true,
           groomedSnow: result.groomed,
+          weatherSource: result.source,
           startUtc: startLocal.toUtc(),
         ),
         shiftWeatherToUtc: startLocal.toUtc(),
@@ -830,6 +1069,7 @@ extension _PaceEventsPart on _PaceViewState {
       _environment = _environment.copyWith(
         weatherEnabled: true,
         groomedSnow: result.groomed,
+        weatherSource: result.source,
         startUtc: startLocal.toUtc(),
       );
     });
@@ -916,8 +1156,15 @@ extension _PaceEventsPart on _PaceViewState {
     unawaited(_restoreEnvironmentOrRefresh(force: true));
   }
 
-  /// Дальше 16 дней Open-Meteo прогноза не даёт: будут климатические нормы.
-  bool _beyondForecast(DateTime date) => beyondForecastWindow(date);
+  /// Дальше горизонта прогноза источник отдаёт нормы или статистический
+  /// прогноз: погодную полосу на графике не рисуем.
+  bool _beyondForecast(DateTime date, WeatherSource source) =>
+      beyondForecastWindow(
+        date,
+        horizonDays: source == WeatherSource.visualCrossing
+            ? visualCrossingForecastHorizonDays
+            : forecastHorizonDays,
+      );
 
   bool _requireTrackForEnvironment() {
     if (_loadedTrack != null) return true;
@@ -947,6 +1194,7 @@ extension _PaceEventsPart on _PaceViewState {
       current.weatherEnabled ? '1' : '0',
       current.shoesEnabled ? '1' : '0',
       current.groomedSnow ? '1' : '0',
+      current.weatherSource.name,
       '${current.startUtc?.millisecondsSinceEpoch ?? 0}',
       current.shoe?.name ?? '-',
     ];
@@ -956,10 +1204,16 @@ extension _PaceEventsPart on _PaceViewState {
   }
 
   /// Сначала пробуем восстановить результат из кэша, и только при промахе
-  /// идём в сеть. [force] нужен после диалогов: флаг готовности ещё может
-  /// относиться к предыдущим настройкам.
+  /// идём в сеть. [force] нужен после диалогов: настройки могли не измениться
+  /// (например, пользователь исправил только ключ погоды), а в кэше лежит
+  /// результат с предупреждением — его нельзя показывать вместо нового
+  /// запроса.
   Future<void> _restoreEnvironmentOrRefresh({bool force = false}) async {
-    if (_environmentReady && !force) return;
+    if (force) {
+      await _refreshEnvironment();
+      return;
+    }
+    if (_environmentReady) return;
     final key = _environmentCacheKey();
     final cached = await _environmentCache.read(key);
     if (!mounted ||
@@ -1741,16 +1995,25 @@ class _WeatherDialogResult {
     required this.date,
     required this.time,
     required this.groomed,
+    required this.source,
+    required this.apiKey,
+    this.clearKey = false,
   }) : disabled = false;
 
   const _WeatherDialogResult.disabled()
     : date = null,
       time = null,
       groomed = false,
+      source = WeatherSource.openMeteo,
+      apiKey = null,
+      clearKey = false,
       disabled = true;
 
   final DateTime? date;
   final TimeOfDay? time;
   final bool groomed;
+  final WeatherSource source;
+  final String? apiKey;
+  final bool clearKey;
   final bool disabled;
 }

@@ -234,4 +234,44 @@ void main() {
 
     expect(find.text(AppStrings.environmentShoesTitle), findsNothing);
   });
+
+  testWidgets('Visual Crossing показывает поле ключа и кнопки', (tester) async {
+    usePhoneSize(tester);
+    debugTrackFileStoreOverride = _MemoryTrackStore({
+      _key('GRUT', 'T100'): File('test/fixtures/hill.gpx').readAsStringSync(),
+    });
+
+    await _pumpApp(tester, _state(startLocal: _localNoonAfter(2)));
+    await _switchMode(tester, 'Ultra');
+    await _openWeatherDialog(tester);
+
+    final visualCrossing = find.byKey(
+      const ValueKey('environment-weather-source-visualCrossing'),
+    );
+    await tester.ensureVisible(visualCrossing);
+    await tester.tap(visualCrossing);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('environment-weather-key')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('environment-weather-check-key')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('environment-weather-delete-key')),
+      findsOneWidget,
+    );
+
+    final openMeteo = find.byKey(
+      const ValueKey('environment-weather-source-openMeteo'),
+    );
+    await tester.ensureVisible(openMeteo);
+    await tester.tap(openMeteo);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('environment-weather-key')), findsNothing);
+  });
 }

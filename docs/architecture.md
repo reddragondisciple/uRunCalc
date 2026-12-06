@@ -197,7 +197,10 @@
   раздельные ключи `environment_cache_v4_ultra` / `_pace`, старый общий
   `environment_cache_v4` читается как legacy;
 - `weather_provider.dart`, `weather_fallback_provider.dart`,
-  `weather_summary.dart` — Open-Meteo, резервные данные и сводки;
+  `weather_summary.dart` — Open-Meteo и Visual Crossing, резервные данные и
+  сводки; Visual Crossing прореживает точки и считает `queryCost`;
+- `weather_settings_store.dart` — ключ Visual Crossing и дневная квота
+  (`visual_crossing_api_key_v1`, `weather_quota_v1`) отдельно от таблицы;
 - `nasa_power_provider.dart` — резервный источник погоды;
 - `osm_provider.dart` — Overpass с зеркалами и backoff;
 - `raster_coverage.dart` — контракт растрового кандидата;

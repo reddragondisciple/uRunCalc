@@ -100,7 +100,7 @@ Map<String, dynamic> _trackMeta() => {
   'offsetM': 0,
 };
 
-Map<String, dynamic> _state() => {
+Map<String, dynamic> _state({Map<String, dynamic>? environment}) => {
   'events': [
     {
       'name': 'GRUT',
@@ -128,7 +128,7 @@ Map<String, dynamic> _state() => {
           'enabled': true,
           'tracks': {'active': 'primary', 'primary': _trackMeta()},
         },
-        'environment': {'surfaceEnabled': true},
+        'environment': environment ?? {'surfaceEnabled': true},
       },
     },
   },
@@ -136,7 +136,7 @@ Map<String, dynamic> _state() => {
 
 String _cacheKey() =>
     '${trackDistanceKey('GRUT', 'T100')}/primary/primary.gpx/1'
-    '|worldcover-2021@1|1:0:0:0:0:-';
+    '|worldcover-2021@1|1:0:0:0:openMeteo:0:-';
 
 EnvironmentData _cachedEnvironment() => const EnvironmentData(
   settings: EnvironmentSettings(surfaceEnabled: true),
@@ -160,10 +160,15 @@ String _cacheJson() => jsonEncode({
   },
 });
 
-Future<void> _pumpApp(WidgetTester tester) async {
+Future<void> _pumpApp(
+  WidgetTester tester, {
+  Map<String, dynamic>? environment,
+  Map<String, Object> extraPrefs = const {},
+}) async {
   SharedPreferences.setMockInitialValues({
     'app_mode_v1': 'simple',
-    'ultra_state_v1': jsonEncode(_state()),
+    'ultra_state_v1': jsonEncode(_state(environment: environment)),
+    ...extraPrefs,
   });
   debugParseTrackSynchronously = true;
   debugTrackFileStoreOverride = _MemoryTrackStore({
@@ -258,5 +263,64 @@ void main() {
 
     // Второй запрос не нужен: результат сохранён и восстановлен из кэша.
     expect(osm.calls, 1);
+  });
+
+  testWidgets('применение погоды не берёт старый кэш, если настройки прежние', (
+    tester,
+  ) async {
+    final osm = _CountingOsm();
+    debugEnvironmentServiceOverride = EnvironmentService(
+      osm: osm,
+      weather: _UnusedWeather(),
+      raster: const NoopRasterCoverageProvider(),
+    );
+    usePhoneSize(tester);
+
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day + 1, 5);
+    final settings = EnvironmentSettings(
+      surfaceEnabled: true,
+      weatherEnabled: true,
+      startUtc: start.toUtc(),
+    );
+    final cached = EnvironmentData(
+      settings: settings,
+      surface: _cachedEnvironment().surface,
+      surfaceCoverage: 1,
+    );
+    final cacheKey =
+        '${trackDistanceKey('GRUT', 'T100')}/primary/primary.gpx/1'
+        '|worldcover-2021@1|1:1:0:0:openMeteo:'
+        '${settings.startUtc!.millisecondsSinceEpoch}:-';
+
+    await _pumpApp(
+      tester,
+      environment: settings.toJson(),
+      extraPrefs: {
+        'environment_cache_v4': jsonEncode({
+          'version': 1,
+          'entries': {
+            cacheKey: {'savedAtMs': 1, 'data': cached.toJson()},
+          },
+        }),
+      },
+    );
+
+    // Кэш восстановлен без сети.
+    expect(osm.calls, 0);
+
+    // «Применить» без изменений должен пересчитать окружение: в кэше мог
+    // остаться результат с предупреждением, например без погоды.
+    await tester.tap(find.byKey(const ValueKey('pace-settings-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('pace-settings-weather')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('environment-weather-apply')));
+    await tester.pumpAndSettle();
+
+    expect(osm.calls, 1);
+
+    // Контроллер ключа освобождается с задержкой: дать таймеру сработать.
+    await tester.pump(const Duration(milliseconds: 600));
   });
 }

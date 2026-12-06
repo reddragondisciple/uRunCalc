@@ -36,6 +36,17 @@ double soilMoistureEffective({
   return clampDouble(base + rainCorr + trendCorr + meltTerm, 0, 0.55);
 }
 
+/// Оценка влажности почвы по осадкам за 72 ч, когда API не отдаёт слой.
+///
+/// Используется Open-Meteo при отсутствии слоя почвы и Visual Crossing на
+/// бесплатном тарифе, где сельскохозяйственные элементы недоступны.
+double fallbackSoilMoistureFromRain(double rain72) {
+  if (rain72 < 2) return 0.20;
+  if (rain72 < 10) return 0.28;
+  if (rain72 < 25) return 0.36;
+  return 0.45;
+}
+
 /// Состояние мокрости по `smEff`, §5.4.
 Wetness wetnessFromSoil(double smEff, FactorProfile profile) {
   if (smEff < profile.dryBelow) return Wetness.dry;

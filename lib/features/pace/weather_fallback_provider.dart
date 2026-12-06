@@ -1,25 +1,48 @@
 /// Погодный провайдер с резервным источником.
 ///
-/// Основной источник — Open-Meteo. Если он недоступен и речь идёт об
-/// исторической погоде или климатических нормах, пробуем NASA POWER.
+/// По умолчанию основной источник — Open-Meteo. Если он недоступен и речь идёт
+/// об исторической погоде или климатических нормах, пробуем NASA POWER.
 /// Прогноз намеренно не подменяем: «завтра» должно оставаться прогнозом,
 /// а не климатологией.
+///
+/// Эту же обёртку использует Visual Crossing: для него резервом служит
+/// Open-Meteo, поэтому [fallbackForForecast] включается явно.
 library;
 
 import 'environment_data.dart';
 import 'factor_profile.dart';
 import 'weather_provider.dart';
 
-class FallbackWeatherProvider implements WeatherProvider {
+class FallbackWeatherProvider implements WeatherProvider, WeatherPointLimit {
   FallbackWeatherProvider({
     required this.primary,
     required this.fallback,
+    this.primaryLabel = 'Open-Meteo',
+    this.fallbackLabel = 'NASA POWER',
+    this.fallbackForForecast = false,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
   final WeatherProvider primary;
   final WeatherProvider fallback;
+  final String primaryLabel;
+  final String fallbackLabel;
+
+  /// Подменять ли прогноз резервом. NASA POWER прогноза не отдаёт, поэтому
+  /// для связки Open-Meteo → NASA POWER это выключено.
+  final bool fallbackForForecast;
   final DateTime Function() _now;
+
+  /// Лимит берём у основного источника: резерв нужен только при ошибке,
+  /// и тогда ограничение уже не про его тариф.
+  @override
+  int? get pointLimit {
+    final provider = primary;
+    if (provider is WeatherPointLimit) {
+      return (provider as WeatherPointLimit).pointLimit;
+    }
+    return null;
+  }
 
   @override
   Future<WeatherFetchResult> fetch({
@@ -43,8 +66,7 @@ class FallbackWeatherProvider implements WeatherProvider {
       primaryError = error;
     }
 
-    // Для прогноза резерва нет: NASA POWER прогноз не отдаёт.
-    if (mode == WeatherMode.forecast) {
+    if (mode == WeatherMode.forecast && !fallbackForForecast) {
       if (primaryError != null) throw primaryError;
       return primaryResult!;
     }
@@ -56,8 +78,8 @@ class FallbackWeatherProvider implements WeatherProvider {
     try {
       final result = await fallback.fetch(queries: queries, profile: profile);
       final prefix = primaryError == null
-          ? 'Open-Meteo не вернул данные, использован NASA POWER'
-          : 'Open-Meteo недоступен, использован NASA POWER';
+          ? '$primaryLabel не вернул данные, использован $fallbackLabel'
+          : '$primaryLabel недоступен, использован $fallbackLabel';
       return WeatherFetchResult(
         samples: result.samples,
         mode: result.mode,
@@ -67,10 +89,11 @@ class FallbackWeatherProvider implements WeatherProvider {
     } catch (fallbackError) {
       if (primaryError != null) {
         throw WeatherException(
-          'Open-Meteo и NASA POWER недоступны: $primaryError; $fallbackError',
+          '$primaryLabel и $fallbackLabel недоступны: '
+          '$primaryError; $fallbackError',
         );
       }
-      throw WeatherException('NASA POWER недоступен: $fallbackError');
+      throw WeatherException('$fallbackLabel недоступен: $fallbackError');
     }
   }
 

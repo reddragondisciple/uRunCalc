@@ -72,6 +72,7 @@ import 'pace_table_data.dart';
 import 'plan_source.dart';
 import 'raster_comparison_screen.dart';
 import 'weather_provider.dart';
+import 'weather_settings_store.dart';
 
 part 'pace_calculator_part.dart';
 part 'pace_events_part.dart';

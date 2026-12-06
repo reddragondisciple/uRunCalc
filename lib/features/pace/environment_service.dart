@@ -25,6 +25,7 @@ import 'raster_coverage.dart';
 import 'raster_sources.dart';
 import 'weather_fallback_provider.dart';
 import 'weather_provider.dart';
+import 'weather_settings_store.dart';
 import 'worldcover_provider.dart';
 
 /// Короткое описание сетевой ошибки для предупреждения и logcat.
@@ -43,6 +44,7 @@ class EnvironmentService {
   EnvironmentService({
     OsmProvider? osm,
     WeatherProvider? weather,
+    WeatherProvider? visualCrossing,
     RasterCoverageProvider? raster,
     Map<SurfaceRasterSource, RasterCoverageProvider>? rasterProviders,
     JrcWaterProvider? water,
@@ -59,6 +61,7 @@ class EnvironmentService {
              primary: OpenMeteoProvider(),
              fallback: NasaPowerProvider(),
            ),
+       _visualCrossing = visualCrossing,
        _raster = raster ?? const NoopRasterCoverageProvider(),
        _rasterProviders = rasterProviders ?? const {},
        _water = water,
@@ -66,7 +69,24 @@ class EnvironmentService {
 
   /// Сервис с реальными сетевыми источниками для приложения.
   factory EnvironmentService.withDefaultRasters() {
+    final keyStore = WeatherApiKeyStore();
+    final quotaStore = WeatherQuotaStore();
+    final openMeteo = FallbackWeatherProvider(
+      primary: OpenMeteoProvider(),
+      fallback: NasaPowerProvider(),
+    );
     return EnvironmentService(
+      weather: openMeteo,
+      visualCrossing: FallbackWeatherProvider(
+        primary: VisualCrossingProvider(
+          apiKeyProvider: keyStore.read,
+          quotaSink: quotaStore,
+        ),
+        fallback: openMeteo,
+        primaryLabel: 'Visual Crossing',
+        fallbackLabel: 'Open-Meteo',
+        fallbackForForecast: true,
+      ),
       rasterProviders: {
         SurfaceRasterSource.worldCover2021: WorldCoverProvider(),
         SurfaceRasterSource.ioLulc2021: IoLulcProvider(),
@@ -79,6 +99,10 @@ class EnvironmentService {
 
   final OsmProvider _osm;
   final WeatherProvider _weather;
+
+  /// Необязательный источник Visual Crossing. Если он не задан, таблица
+  /// продолжает работать на Open-Meteo даже при выбранном Visual Crossing.
+  final WeatherProvider? _visualCrossing;
 
   /// Старый одиночный провайдер: используется тестами и как fallback, если
   /// в карте нет выбранного источника.
@@ -140,6 +164,31 @@ class EnvironmentService {
     final surfacePoints = sampleTrackPoints(parsed);
     var warning = <String>[];
 
+    final startUtc = settings.startUtc;
+    final weatherPace = flatPaceSecPerKm > 0 ? flatPaceSecPerKm : 360.0;
+    final weatherProvider = _weatherProviderFor(settings);
+
+    // Погода не зависит от OSM: базовые точки берутся из трека сразу.
+    // Дополнительные точки у границ покрытия и бродов появятся только после
+    // OSM — их запросим вторым пакетом. Пакеты не удорожают квоту Visual
+    // Crossing: она считается по точкам, а не по числу запросов.
+    var baseWeatherPoints = const <WeatherSamplePoint>[];
+    Future<WeatherFetchResult>? baseWeatherFuture;
+    if (settings.weatherEnabled && startUtc != null) {
+      baseWeatherPoints = selectWeatherPoints(parsed);
+      baseWeatherFuture = _fetchWeather(
+        queries: _weatherQueries(
+          points: baseWeatherPoints,
+          startUtc: startUtc,
+          pace: weatherPace,
+          movingSecAt: movingSecAt,
+        ),
+        profile: profile,
+        source: settings.weatherSource,
+        provider: weatherProvider,
+        warning: warning,
+      );
+    }
     final pointsKey = _pointsKey(surfacePoints);
     final needsRaster = settings.surfaceEnabled || settings.shoesEnabled;
     final source = settings.surfaceRaster;
@@ -212,8 +261,7 @@ class EnvironmentService {
     var weatherSamples = <WeatherSample>[];
     var hasWeatherBand = false;
     if (settings.weatherEnabled) {
-      final start = settings.startUtc;
-      if (start == null) {
+      if (startUtc == null) {
         warning.add('Не задано время старта: погода не загружена');
       } else {
         final points = selectWeatherPoints(
@@ -221,27 +269,39 @@ class EnvironmentService {
           surfaceRuns: surfaceResult.runs,
           fords: surfaceResult.fords,
         );
-        final pace = flatPaceSecPerKm > 0 ? flatPaceSecPerKm : 360.0;
-        final queries = [
+        final known = {for (final point in baseWeatherPoints) point.distanceM};
+        var extraPoints = [
           for (final point in points)
-            WeatherQuery(
-              point: point,
-              timeUtc: start.add(
-                Duration(
-                  seconds:
-                      (movingSecAt?.call(point.distanceM) ??
-                              point.distanceM / 1000 * pace)
-                          .round(),
-                ),
-              ),
-            ),
+            if (!known.contains(point.distanceM)) point,
         ];
-        final result = await _fetchWeather(
-          queries: queries,
-          profile: profile,
-          warning: warning,
-        );
-        weatherSamples = result.samples;
+        // Тарифицируемый провайдер ограничивает точки в одном запросе.
+        // Второй пакет не должен выходить за общий лимит: иначе разбиение
+        // удвоило бы расход записей Visual Crossing.
+        final limit = weatherProvider is WeatherPointLimit
+            ? (weatherProvider as WeatherPointLimit).pointLimit
+            : null;
+        if (limit != null) {
+          final room = math.max(0, limit - baseWeatherPoints.length);
+          extraPoints = _thinWeatherPoints(extraPoints, room);
+        }
+        var result = await baseWeatherFuture!;
+        if (extraPoints.isNotEmpty) {
+          final extraResult = await _fetchWeather(
+            queries: _weatherQueries(
+              points: extraPoints,
+              startUtc: startUtc,
+              pace: weatherPace,
+              movingSecAt: movingSecAt,
+            ),
+            profile: profile,
+            source: settings.weatherSource,
+            provider: weatherProvider,
+            warning: warning,
+          );
+          result = _mergeWeather(result, extraResult);
+        }
+        weatherSamples = [...result.samples]
+          ..sort((a, b) => a.distanceM.compareTo(b.distanceM));
         hasWeatherBand = result.hasWeatherBand;
       }
     }
@@ -527,7 +587,11 @@ class EnvironmentService {
   /// Время округляется до часа: Open-Meteo отдаёт почасовые значения, а
   /// уточнение плана сдвигает время прибытия на минуты. Без округления
   /// каждый проход считал бы ключ новым и повторял сетевой запрос.
-  static String _weatherKey(List<WeatherQuery> queries, FactorProfile profile) {
+  static String _weatherKey(
+    List<WeatherQuery> queries,
+    FactorProfile profile,
+    WeatherSource source,
+  ) {
     const hourMs = Duration.millisecondsPerHour;
     final buffer = StringBuffer();
     for (final query in queries) {
@@ -541,22 +605,84 @@ class EnvironmentService {
         ..write(query.point.elevationM.toStringAsFixed(0))
         ..write(';');
     }
-    return '$buffer|${jsonEncode(profile.toJson())}';
+    return '$buffer|${source.name}|${jsonEncode(profile.toJson())}';
   }
 
-  /// Погода кэшируется по точкам и времени. Ошибки не кэшируются: кнопка
-  /// «Обновить» должна иметь возможность повторить запрос.
+  /// Провайдер для выбранного источника. Visual Crossing без экземпляра
+  /// (тесты) откатывается на Open-Meteo.
+  WeatherProvider _weatherProviderFor(EnvironmentSettings settings) {
+    if (settings.weatherSource == WeatherSource.visualCrossing) {
+      return _visualCrossing ?? _weather;
+    }
+    return _weather;
+  }
+
+  /// Прореживает дополнительные точки, если тарифицируемый провайдер
+  /// не готов принять их все.
+  static List<WeatherSamplePoint> _thinWeatherPoints(
+    List<WeatherSamplePoint> points,
+    int max,
+  ) {
+    if (max <= 0) return const [];
+    if (points.length <= max) return points;
+    if (max == 1) return [points.first];
+    final step = (points.length - 1) / (max - 1);
+    return [for (var i = 0; i < max; i++) points[(i * step).round()]];
+  }
+
+  /// Запросы погоды для точек: время прибытия считается от старта и темпа.
+  static List<WeatherQuery> _weatherQueries({
+    required List<WeatherSamplePoint> points,
+    required DateTime startUtc,
+    required double pace,
+    required double Function(double distanceM)? movingSecAt,
+  }) {
+    return [
+      for (final point in points)
+        WeatherQuery(
+          point: point,
+          timeUtc: startUtc.add(
+            Duration(
+              seconds:
+                  (movingSecAt?.call(point.distanceM) ??
+                          point.distanceM / 1000 * pace)
+                      .round(),
+            ),
+          ),
+        ),
+    ];
+  }
+
+  /// Склеивает пакеты погоды: базовые точки и добавленные после OSM.
+  static WeatherFetchResult _mergeWeather(
+    WeatherFetchResult first,
+    WeatherFetchResult second,
+  ) {
+    final samples = [...first.samples, ...second.samples]
+      ..sort((a, b) => a.distanceM.compareTo(b.distanceM));
+    final base = first.samples.isEmpty ? second : first;
+    return WeatherFetchResult(
+      samples: samples,
+      mode: base.mode,
+      hasWeatherBand: base.hasWeatherBand,
+    );
+  }
+
+  /// Погода кэшируется по точкам, времени и источнику. Ошибки не кэшируются:
+  /// кнопка «Обновить» должна иметь возможность повторить запрос.
   Future<WeatherFetchResult> _fetchWeather({
     required List<WeatherQuery> queries,
     required FactorProfile profile,
+    required WeatherSource source,
+    required WeatherProvider provider,
     required List<String> warning,
   }) async {
-    final key = _weatherKey(queries, profile);
+    final key = _weatherKey(queries, profile, source);
     final cached = _weatherCache[key];
     if (cached != null) return cached;
 
     try {
-      final result = await _weather.fetch(queries: queries, profile: profile);
+      final result = await provider.fetch(queries: queries, profile: profile);
       if (result.warning == null) {
         _remember(_weatherCache, key, result);
       } else {

@@ -10,6 +10,10 @@ import 'raster_sources.dart';
 /// Откуда взята погода.
 enum WeatherMode { forecast, normals, historical }
 
+/// Источник погодных данных. Open-Meteo работает без ключа и остаётся
+/// источником по умолчанию; Visual Crossing включается пользователем.
+enum WeatherSource { openMeteo, visualCrossing }
+
 /// Тип покрытия. `unknown` при расчёте заменяется на `dirt`.
 enum SurfaceType {
   asphalt,
@@ -51,6 +55,7 @@ class EnvironmentSettings {
     this.shoesEnabled = false,
     this.groomedSnow = false,
     this.surfaceRaster = defaultSurfaceRasterSource,
+    this.weatherSource = WeatherSource.openMeteo,
     this.startUtc,
     this.shoe,
   });
@@ -68,6 +73,9 @@ class EnvironmentSettings {
   /// Укатанный/натоптанный снег. По умолчанию выключено.
   final bool groomedSnow;
 
+  /// Источник погоды для этой таблицы.
+  final WeatherSource weatherSource;
+
   /// Время старта в UTC. Нужно для прогноза/архива.
   final DateTime? startUtc;
 
@@ -82,6 +90,7 @@ class EnvironmentSettings {
     bool? shoesEnabled,
     bool? groomedSnow,
     SurfaceRasterSource? surfaceRaster,
+    WeatherSource? weatherSource,
     DateTime? startUtc,
     ShoeKind? shoe,
     bool clearStart = false,
@@ -93,6 +102,7 @@ class EnvironmentSettings {
       shoesEnabled: shoesEnabled ?? this.shoesEnabled,
       groomedSnow: groomedSnow ?? this.groomedSnow,
       surfaceRaster: surfaceRaster ?? this.surfaceRaster,
+      weatherSource: weatherSource ?? this.weatherSource,
       startUtc: clearStart ? null : (startUtc ?? this.startUtc),
       shoe: clearShoe ? null : (shoe ?? this.shoe),
     );
@@ -104,6 +114,7 @@ class EnvironmentSettings {
     'shoesEnabled': shoesEnabled,
     'groomedSnow': groomedSnow,
     'surfaceRaster': surfaceRaster.id,
+    'weatherSource': weatherSource.name,
     if (startUtc != null) 'startUtcMs': startUtc!.millisecondsSinceEpoch,
     if (shoe != null) 'shoe': shoe!.name,
   };
@@ -117,6 +128,7 @@ class EnvironmentSettings {
           shoesEnabled == other.shoesEnabled &&
           groomedSnow == other.groomedSnow &&
           surfaceRaster == other.surfaceRaster &&
+          weatherSource == other.weatherSource &&
           startUtc == other.startUtc &&
           shoe == other.shoe;
 
@@ -127,6 +139,7 @@ class EnvironmentSettings {
     shoesEnabled,
     groomedSnow,
     surfaceRaster,
+    weatherSource,
     startUtc,
     shoe,
   );
@@ -149,6 +162,9 @@ class EnvironmentSettings {
       surfaceRaster: surfaceRasterSourceFromId(
         raw['surfaceRaster'] is String ? raw['surfaceRaster'] as String : null,
       ),
+      weatherSource:
+          _readEnum(WeatherSource.values, raw['weatherSource']) ??
+          WeatherSource.openMeteo,
       startUtc: _readDateTime(raw['startUtcMs']),
       shoe: _readShoe(raw['shoe']),
     );
@@ -165,6 +181,14 @@ class EnvironmentSettings {
     if (value == 'minimal') return ShoeKind.spikes;
     for (final shoe in ShoeKind.values) {
       if (shoe.name == value) return shoe;
+    }
+    return null;
+  }
+
+  static T? _readEnum<T extends Enum>(List<T> values, dynamic raw) {
+    if (raw is! String) return null;
+    for (final value in values) {
+      if (value.name == raw) return value;
     }
     return null;
   }
