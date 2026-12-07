@@ -570,7 +570,10 @@ List<TrackMapMarker> buildTrackMapMarkers(
         ? waypoint
         : (note.isEmpty ? AppStrings.trackMapCheckpoint(index) : note);
 
-    final markerWeather = environment == null || plan[index] == null
+    // Без плана показываем погоду по лимитам: время прибытия всё равно
+    // известно из строки «Лимит», и это лучше, чем пустой маркер.
+    final arrival = plan[index] ?? limit[index];
+    final markerWeather = environment == null || arrival == null
         ? null
         : _markerWeather(environment, km);
     markers.add(

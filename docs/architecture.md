@@ -64,9 +64,10 @@
   подсветка, сплит и раскладка с финишной точкой;
 - `pace_table_data.dart` — неизменяемый снимок таблицы и JSON-формат;
 - `pace_catalog.dart` — мероприятия и дистанции, встроенные стартовые
-  таблицы GRUT T100 / Mad Fox VR и миграция `100M → VR`;
+  таблицы GRUT T100 / Mad Fox VR / RWT MK180 и миграция `100M → VR`;
 - `pace_state_codec.dart` — формат хранения Pace/Ultra: мероприятия,
-  выбранная таблица, снимки таблиц и legacy-таблицы;
+  выбранная таблица, снимки таблиц и legacy-таблицы; при повышении версии
+  схемы один раз добавляет недостающие встроенные мероприятия;
 - `pace_state_controller.dart` — состояние Pace/Ultra без Flutter:
   переключение мероприятий и дистанций, сохранение снимков, добавление и
   удаление записей;
@@ -206,6 +207,11 @@
   сводки, подробная сводка из уже загруженного часового ряда, направление
   ветра и интерполяция погоды по соседним сэмплам; Visual Crossing прореживает
   точки и считает `queryCost`;
+- `weather_chart.dart`, `weather_graph_view.dart` — второй вид погоды в
+  профиле трассы: оси и символы WMO, часовые столбики осадков, ночные участки
+  по положению солнца, painter панелей (температура, осадки, почва со снегом,
+  ветер) и общая ось километров/времени. Чистая логика отделена от painter'а
+  и покрыта unit-тестами;
 - `weather_settings_store.dart` — ключ Visual Crossing и дневная квота
   (`visual_crossing_api_key_v1`, `weather_quota_v1`) отдельно от таблицы;
 - `nasa_power_provider.dart` — резервный источник погоды;
@@ -307,6 +313,7 @@
   `environment_cache_test`, `environment_cache_widget_test`,
   `environment_cache_reuse_test`, `environment_disk_cache_test`,
   `weather_provider_test`, `weather_fallback_test`, `weather_summary_test`,
+  `weather_chart_test`,
   `nasa_power_provider_test`, `osm_provider_test`, `osm_api_provider_test`,
   `osm_network_test`, `worldcover_provider_test`, `raster_sources_test`,
   `raster_source_selection_test`,

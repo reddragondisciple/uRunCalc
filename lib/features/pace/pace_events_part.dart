@@ -1355,24 +1355,13 @@ extension _PaceEventsPart on _PaceViewState {
     return elapsedMinutes * 60.0;
   }
 
-  /// Секунды от старта до расстояния [distanceM] по текущему плану.
-  /// Между ПП время интерполируется; без плана — плоский темп.
+  /// Секунды от старта до расстояния [distanceM]: план, иначе лимиты,
+  /// иначе плоский темп. Между ПП время интерполируется.
   double _arrivalSecAt(double distanceM) {
-    final flat = distanceM / 1000 * _flatPaceForEnvironment();
-    if (_columns < 2 || _planTimes.length < _columns) return flat;
-
-    final first = _parseTimeBuffer(_planTimes[0]);
-    if (first == null) return flat;
-    var previous = first;
-    final elapsed = <double>[0];
-    for (var i = 1; i < _columns; i++) {
-      final current = _parseTimeBuffer(_planTimes[i]);
-      if (current == null) return flat;
-      var delta = current - previous;
-      if (delta < -12 * 60) delta += 24 * 60;
-      if (delta < 0) return flat;
-      elapsed.add(elapsed.last + delta * 60);
-      previous = current;
+    final timeline =
+        _elapsedTimeline(_planTimes) ?? _elapsedTimeline(_tableTimes);
+    if (timeline == null) {
+      return distanceM / 1000 * _flatPaceForEnvironment();
     }
 
     final km = distanceM / 1000;
@@ -1382,11 +1371,37 @@ extension _PaceEventsPart on _PaceViewState {
       if (toKm <= fromKm) continue;
       if (km <= toKm) {
         final t = ((km - fromKm) / (toKm - fromKm)).clamp(0.0, 1.0);
-        return elapsed[i - 1] + (elapsed[i] - elapsed[i - 1]) * t;
+        return timeline[i - 1] + (timeline[i] - timeline[i - 1]) * t;
       }
     }
-    return elapsed.last;
+    return timeline.last;
   }
+
+  /// Накопленные секунды от старта по строке времён (план или лимиты).
+  /// `null` — строка заполнена не полностью или время идёт назад.
+  List<double>? _elapsedTimeline(List<String> times) {
+    if (_columns < 2 || times.length < _columns) return null;
+    final first = _parseTimeBuffer(times[0]);
+    if (first == null) return null;
+    var previous = first;
+    final elapsed = <double>[0];
+    for (var i = 1; i < _columns; i++) {
+      final current = _parseTimeBuffer(times[i]);
+      if (current == null) return null;
+      var delta = current - previous;
+      // Переход через полночь; сегменты длиннее 12 ч не укорачиваем.
+      if (delta < -12 * 60) delta += 24 * 60;
+      if (delta < 0) return null;
+      elapsed.add(elapsed.last + delta * 60);
+      previous = current;
+    }
+    return elapsed;
+  }
+
+  /// Есть ли времена для оценки прибытия: план или хотя бы лимиты.
+  bool get _hasTimeline =>
+      _elapsedTimeline(_planTimes) != null ||
+      _elapsedTimeline(_tableTimes) != null;
 
   /// Время старта для диалога погоды: сохранённое, иначе из трека, иначе
   /// текущее. Время суток из полей плана важнее времени трека.

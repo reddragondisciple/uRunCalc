@@ -1418,9 +1418,10 @@ extension _PaceMountainPart on _PaceViewState {
     );
   }
 
-  /// Плановые времена на границах ПП. Пустой список — плана нет.
+  /// Плановые времена на границах ПП. Без плана берём лимиты; пустой
+  /// список — нет ни плана, ни лимитов.
   List<double?> _boundaryPlanSeconds(List<double?> kms) {
-    if (_plannedElapsedSec() == null) return const <double?>[];
+    if (!_hasTimeline) return const <double?>[];
     return [for (final km in kms) km == null ? null : _arrivalSecAt(km * 1000)];
   }
 

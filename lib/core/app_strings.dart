@@ -538,6 +538,54 @@ class AppStrings {
     return '$date - ${parts.join(', ')}';
   }
 
+  // Второй вид погодного блока в профиле трассы — график по трассе.
+  static const String weatherGraphHeader = 'Погода';
+  static const String weatherGraphToGraph = 'График погоды';
+  static const String weatherGraphToText = 'Текст по дням';
+  static const String weatherGraphNoData = 'Нет данных о погоде';
+  static const String weatherGraphTapHint = 'Тап по графику — значения в точке';
+  static const String weatherGraphSwipeToGraph = 'сдвиг по погоде — график';
+  static const String weatherGraphSwipeToText =
+      'сдвиг по строке значений — текст по дням';
+  static const String weatherGraphTemperature = 'Температура, °C';
+  static const String weatherGraphApparentLegend = '— факт · --- ощущается';
+  static const String weatherGraphPrecipitation = 'Осадки, мм/ч';
+  static const String weatherGraphSoil = 'Почва, м³/м³';
+  static const String weatherGraphSnow = 'снег';
+  static const String weatherGraphWind = 'Ветер, м/с';
+  static const String weatherGraphSnowUnit = 'см';
+
+  /// Время в точке: `Сб 14:00`.
+  static String weatherDayClock(DateTime time) =>
+      '${weatherWeekdayShort(time)} ${weatherClock(time)}';
+
+  /// Часы и минуты через двоеточие.
+  static String weatherClock(DateTime time) =>
+      '${time.hour.toString().padLeft(2, '0')}:'
+      '${time.minute.toString().padLeft(2, '0')}';
+
+  /// Сокращённый день недели по-русски.
+  static String weatherWeekdayShort(DateTime date) {
+    const days = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+    return days[(date.weekday - 1).clamp(0, 6)];
+  }
+
+  /// Первая строка под графиком: километр, время и температура.
+  static String weatherGraphPoint({
+    required String km,
+    required String time,
+    required String temp,
+    required String apparent,
+  }) => '$km км · $time · $temp °C (ощущ. $apparent)';
+
+  /// Вторая строка под графиком: осадки, почва, снег и ветер.
+  static String weatherGraphConditions({
+    required String precip,
+    required String soil,
+    required String snow,
+    required String wind,
+  }) => 'осадки $precip мм/ч · почва $soil · снег $snow см · ветер $wind м/с';
+
   static String weatherSegmentLine({
     required String km,
     String? time,

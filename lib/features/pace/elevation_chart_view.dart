@@ -9,6 +9,7 @@ import '../map/manual_coverage_mark.dart';
 import '../tour/tour_anchor.dart';
 import '../tour/tour_controller.dart';
 import 'environment_data.dart';
+import 'weather_graph_view.dart';
 import 'weather_summary.dart';
 import 'weather_wind_style.dart';
 
@@ -36,22 +37,6 @@ Color gradeColor(GradeBand band) => switch (band) {
   GradeBand.steep => const Color(0xFFF44336),
   GradeBand.extreme => const Color(0xFFB71C1C),
 };
-
-/// Шаг сетки по вертикали (м) по диапазону высот: 100/250/500.
-double altitudeGridStep(double rangeM) {
-  if (rangeM <= 400) return 100;
-  if (rangeM <= 1200) return 250;
-  return 500;
-}
-
-/// Шаг сетки по горизонтали (км) по диапазону: 1/2/5/10/20.
-double distanceGridStep(double rangeKm) {
-  if (rangeKm <= 10) return 1;
-  if (rangeKm <= 30) return 2;
-  if (rangeKm <= 60) return 5;
-  if (rangeKm <= 120) return 10;
-  return 20;
-}
 
 /// Подпись влажности покрытия.
 String wetnessLabel(Wetness wetness) => switch (wetness) {
@@ -583,6 +568,9 @@ class ElevationProfilePainter extends CustomPainter {
     this.surfaceRuns,
     this.manualMarks = const <ManualCoverageMark>[],
     this.showAuxiliaryLabels = false,
+    this.fillColor,
+    this.showWeatherBand = true,
+    this.showDistanceLabels = true,
   });
 
   final List<ProfilePoint> profile;
@@ -602,6 +590,18 @@ class ElevationProfilePainter extends CustomPainter {
 
   /// Подписи дополнительных отметок показываем только в выбранном сегменте.
   final bool showAuxiliaryLabels;
+
+  /// Полупрозрачная заливка под профилем: преобладающий цвет крутизны.
+  /// `null` — без заливки (обычный профиль окна).
+  final Color? fillColor;
+
+  /// Полоса «ощущается как» у верхнего края. В погодном графике она лишняя:
+  /// температура и пунктир уже нарисованы отдельной панелью.
+  final bool showWeatherBand;
+
+  /// Подписи километров внутри полотна. В графике ось общая и рисуется под
+  /// профилем, поэтому внутренние подписи отключаются.
+  final bool showDistanceLabels;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -628,7 +628,22 @@ class ElevationProfilePainter extends CustomPainter {
     canvas.clipRect(Offset.zero & size);
 
     // Погодная полоса — за сеткой и профилем, у верхнего края.
-    _paintWeatherBand(canvas, size, xOf);
+    if (showWeatherBand) _paintWeatherBand(canvas, size, xOf);
+
+    // Заливка под линией — цвет преобладающей крутизны подъёмов.
+    final fill = fillColor;
+    if (fill != null) {
+      final path = Path()
+        ..moveTo(xOf(visible.first.km), size.height)
+        ..lineTo(xOf(visible.first.km), yOf(visible.first.eleM));
+      for (final point in visible.skip(1)) {
+        path.lineTo(xOf(point.km), yOf(point.eleM));
+      }
+      path
+        ..lineTo(xOf(visible.last.km), size.height)
+        ..close();
+      canvas.drawPath(path, Paint()..color = fill.withValues(alpha: 0.30));
+    }
 
     _paintGrid(canvas, size, floorE, topE, altStep, xOf, yOf);
 
@@ -867,6 +882,7 @@ class ElevationProfilePainter extends CustomPainter {
     for (var km = firstKm; km <= toKm + 0.001; km += kmStep) {
       final x = xOf(km);
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
+      if (!showDistanceLabels) continue;
       _text(
         canvas,
         AppStrings.elevationChartAxisKm(
@@ -964,7 +980,10 @@ class ElevationProfilePainter extends CustomPainter {
       !identical(old.profile, profile) ||
       !identical(old.environment, environment) ||
       old.markers.length != markers.length ||
-      old.showAuxiliaryLabels != showAuxiliaryLabels;
+      old.showAuxiliaryLabels != showAuxiliaryLabels ||
+      old.fillColor != fillColor ||
+      old.showWeatherBand != showWeatherBand ||
+      old.showDistanceLabels != showDistanceLabels;
 }
 
 /// Данные для карты, собранные экраном таблицы.
@@ -1012,9 +1031,10 @@ class ElevationChartData {
   final VoidCallback? onMap;
 }
 
-/// Открывает профиль трассы: bottom sheet в портрете, полупрозрачный экран на весь
-/// размер в ландшафте. Закрывается крестиком, свайпом вниз (sheet) и
-/// системной кнопкой «назад».
+/// Открывает профиль трассы на весь экран. В ландшафте — полупрозрачный
+/// слой поверх таблицы, в портрете — обычный экран: погодному графику нужна
+/// высота. Закрывается крестиком, свайпом вниз (ландшафт) и системной
+/// кнопкой «назад».
 Future<void> showElevationChart(
   BuildContext context,
   ElevationChartData data, {
@@ -1039,14 +1059,10 @@ Future<void> showElevationChart(
       ),
     );
   }
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    useSafeArea: true,
-    builder: (_) => FractionallySizedBox(
-      heightFactor: 0.9,
-      child: _ElevationChartScaffold(
+  return Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      fullscreenDialog: true,
+      builder: (_) => _ElevationChartScaffold(
         data: data,
         landscape: false,
         initialFromKm: initialFromKm,
@@ -1091,6 +1107,10 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
   late double _fromKm;
   late double _toKm;
   double? _touchKm;
+
+  /// Второй вид погодного блока: график по трассе вместо текста по дням.
+  /// Доступен только в портретном окне: в ландшафте не хватает высоты.
+  bool _graphMode = false;
 
   double get _wholeFrom =>
       widget.data.profile.isEmpty ? 0 : widget.data.profile.first.km;
@@ -1218,6 +1238,8 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
     );
 
     final samples = data.environment?.weather ?? const <WeatherSample>[];
+    final hasWeather = samples.isNotEmpty;
+    final showGraph = _graphMode && !widget.landscape && hasWeather;
     final fromM = _fromKm * 1000;
     final toM = _toKm * 1000;
     final rangeSamples = [
@@ -1343,7 +1365,9 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
             children: [
               Expanded(
                 child: Text(
-                  AppStrings.elevationChartTitle,
+                  showGraph
+                      ? AppStrings.weatherGraphHeader
+                      : AppStrings.elevationChartTitle,
                   style: theme.textTheme.titleMedium,
                 ),
               ),
@@ -1373,6 +1397,15 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                     ),
                   ),
                 ),
+              if (hasWeather && !widget.landscape)
+                IconButton(
+                  key: const ValueKey('elevation-chart-weather-mode'),
+                  tooltip: showGraph
+                      ? AppStrings.weatherGraphToText
+                      : AppStrings.weatherGraphToGraph,
+                  icon: Icon(showGraph ? Icons.notes : Icons.show_chart),
+                  onPressed: () => setState(() => _graphMode = !_graphMode),
+                ),
               if (data.onMap != null)
                 IconButton(
                   key: const ValueKey('elevation-chart-map'),
@@ -1389,20 +1422,22 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              AppStrings.elevationChartSummary(
-                ascent: formatElevationValue(data.totalAscentM),
-                descent: formatElevationValue(data.totalDescentM),
+        if (!showGraph)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                AppStrings.elevationChartSummary(
+                  ascent: formatElevationMeters(data.totalAscentM),
+                  descent: formatElevationMeters(data.totalDescentM),
+                ),
+                key: const ValueKey('elevation-chart-summary'),
+                style: detailStyle,
               ),
-              style: detailStyle,
             ),
           ),
-        ),
-        if (weather != null)
+        if (weather != null && !showGraph)
           weatherLine(
             AppStrings.elevationChartWeather(
               time: formatAddedDuration(weather.addedSeconds),
@@ -1412,38 +1447,69 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
             ),
             key: const ValueKey('elevation-chart-weather'),
           ),
-        if (_focused) ...[
-          if (segmentLine.isNotEmpty)
-            weatherLine(
-              segmentLine,
-              key: const ValueKey('elevation-chart-weather-details'),
-              windKmh: rangePeriod?.windMaxKmh,
+        if (!showGraph && hasWeather)
+          GestureDetector(
+            key: const ValueKey('elevation-chart-weather-block'),
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragEnd: (details) {
+              if ((details.primaryVelocity ?? 0).abs() > 200) {
+                setState(() => _graphMode = true);
+              }
+            },
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_focused) ...[
+                  if (segmentLine.isNotEmpty)
+                    weatherLine(
+                      segmentLine,
+                      key: const ValueKey('elevation-chart-weather-details'),
+                      windKmh: rangePeriod?.windMaxKmh,
+                    ),
+                ] else ...[
+                  for (var index = 0; index < previousDayLines.length; index++)
+                    weatherLine(
+                      previousDayLines[index].text,
+                      key: ValueKey('elevation-chart-weather-outlook-$index'),
+                      singleLine: true,
+                      fontSize: 12,
+                      windKmh: previousDayLines[index].windKmh,
+                    ),
+                  if (startDayLine != null)
+                    weatherLine(
+                      startDayLine,
+                      key: const ValueKey('elevation-chart-weather-start-day'),
+                      bold: true,
+                      windKmh: startDayWindKmh,
+                    ),
+                  for (var index = 0; index < planDayLines.length; index++)
+                    weatherLine(
+                      planDayLines[index].text,
+                      key: ValueKey('elevation-chart-weather-plan-$index'),
+                      bold: planDayLines[index].bold,
+                      windKmh: planDayLines[index].windKmh,
+                    ),
+                ],
+              ],
             ),
-        ] else ...[
-          for (var index = 0; index < previousDayLines.length; index++)
-            weatherLine(
-              previousDayLines[index].text,
-              key: ValueKey('elevation-chart-weather-outlook-$index'),
-              singleLine: true,
-              fontSize: 12,
-              windKmh: previousDayLines[index].windKmh,
+          ),
+        if (!showGraph && hasWeather && !widget.landscape)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                AppStrings.weatherGraphSwipeToGraph,
+                key: const ValueKey('elevation-chart-weather-swipe-hint'),
+                style: detailStyle?.copyWith(
+                  fontSize: 10,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
             ),
-          if (startDayLine != null)
-            weatherLine(
-              startDayLine,
-              key: const ValueKey('elevation-chart-weather-start-day'),
-              bold: true,
-              windKmh: startDayWindKmh,
-            ),
-          for (var index = 0; index < planDayLines.length; index++)
-            weatherLine(
-              planDayLines[index].text,
-              key: ValueKey('elevation-chart-weather-plan-$index'),
-              bold: planDayLines[index].bold,
-              windKmh: planDayLines[index].windKmh,
-            ),
-        ],
-        if (shares.isNotEmpty)
+          ),
+        if (shares.isNotEmpty && !showGraph)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
             child: Align(
@@ -1481,81 +1547,169 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
               ),
             ),
           ),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-            child: !hasData
-                ? Center(child: Text(AppStrings.elevationChartNoData))
-                : LayoutBuilder(
-                    builder: (context, constraints) {
-                      final size = Size(
-                        constraints.maxWidth,
-                        constraints.maxHeight,
-                      );
-                      return GestureDetector(
-                        key: const ValueKey('elevation-chart-canvas'),
-                        behavior: HitTestBehavior.opaque,
-                        onTapDown: (d) => setState(
-                          () => _touchKm = _kmAt(d.localPosition, size.width),
+        if (showGraph)
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final maxGraph = math.max(150.0, constraints.maxHeight - 90);
+                final graphHeight = math.min(
+                  constraints.maxHeight * 0.70,
+                  maxGraph,
+                );
+                final climbBand = dominantClimbBand(
+                  data.profile,
+                  fromKm: _fromKm,
+                  toKm: _toKm,
+                );
+                return Column(
+                  children: [
+                    SizedBox(
+                      height: graphHeight,
+                      child: WeatherGraph(
+                        environment: data.environment,
+                        fromKm: _fromKm,
+                        toKm: _toKm,
+                        checkpoints: [
+                          for (final marker in data.markers)
+                            if (marker.isCheckpoint && marker.label.isNotEmpty)
+                              WeatherGraphCheckpoint(
+                                km: marker.km,
+                                label: marker.label,
+                              ),
+                        ],
+                        touchKm: _touchKm,
+                        onTouchKm: (km) => setState(() => _touchKm = km),
+                        onSwipeBack: () => setState(() => _graphMode = false),
+                      ),
+                    ),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
+                        child: LayoutBuilder(
+                          builder: (context, strip) {
+                            final size = Size(strip.maxWidth, strip.maxHeight);
+                            return GestureDetector(
+                              key: const ValueKey(
+                                'elevation-chart-graph-profile',
+                              ),
+                              behavior: HitTestBehavior.opaque,
+                              onTapDown: (d) => setState(
+                                () => _touchKm = _kmAt(
+                                  d.localPosition,
+                                  size.width,
+                                ),
+                              ),
+                              child: CustomPaint(
+                                size: size,
+                                painter: ElevationProfilePainter(
+                                  profile: data.profile,
+                                  fromKm: _fromKm,
+                                  toKm: _toKm,
+                                  markers: data.markers,
+                                  showAuxiliaryLabels: false,
+                                  touchKm: _touchKm,
+                                  environment: data.environment,
+                                  surfaceRuns: data.surfaceRuns,
+                                  manualMarks: data.manualMarks,
+                                  fillColor: climbBand == null
+                                      ? null
+                                      : gradeColor(climbBand),
+                                  showWeatherBand: false,
+                                  showDistanceLabels: false,
+                                ),
+                              ),
+                            );
+                          },
                         ),
-                        onDoubleTapDown: (d) {
-                          final km = _kmAt(d.localPosition, size.width);
-                          setState(() => _touchKm = km);
-                          _focusSegment(km);
-                        },
-                        onHorizontalDragEnd: (d) {
-                          final velocity = d.primaryVelocity ?? 0;
-                          if (velocity < -200) {
-                            _pageSegment(1);
-                          } else if (velocity > 200) {
-                            _pageSegment(-1);
-                          }
-                        },
-                        child: CustomPaint(
-                          size: size,
-                          painter: ElevationProfilePainter(
-                            profile: data.profile,
-                            fromKm: _fromKm,
-                            toKm: _toKm,
-                            markers: data.markers,
-                            showAuxiliaryLabels: _focused,
-                            touchKm: _touchKm,
-                            environment: data.environment,
-                            surfaceRuns: data.surfaceRuns,
-                            manualMarks: data.manualMarks,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ),
-        if (touch != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                AppStrings.elevationChartPoint(
-                  km: touch.km.toStringAsFixed(2),
-                  ele: touch.eleM.round().toString(),
-                  grade: '${(touch.gradeFraction * 100).toStringAsFixed(1)}%',
-                  surface: touchRun == null
-                      ? null
-                      : surfaceTypeLabel(touchRun.type),
-                ),
-                key: const ValueKey('elevation-chart-touch'),
-              ),
+                      ),
+                    ),
+                    WeatherTimeAxis(
+                      samples: samples,
+                      fromKm: _fromKm,
+                      toKm: _toKm,
+                    ),
+                  ],
+                );
+              },
             ),
           )
         else
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(
-              AppStrings.elevationChartHint,
-              style: theme.textTheme.bodySmall,
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+              child: !hasData
+                  ? Center(child: Text(AppStrings.elevationChartNoData))
+                  : LayoutBuilder(
+                      builder: (context, constraints) {
+                        final size = Size(
+                          constraints.maxWidth,
+                          constraints.maxHeight,
+                        );
+                        return GestureDetector(
+                          key: const ValueKey('elevation-chart-canvas'),
+                          behavior: HitTestBehavior.opaque,
+                          onTapDown: (d) => setState(
+                            () => _touchKm = _kmAt(d.localPosition, size.width),
+                          ),
+                          onDoubleTapDown: (d) {
+                            final km = _kmAt(d.localPosition, size.width);
+                            setState(() => _touchKm = km);
+                            _focusSegment(km);
+                          },
+                          onHorizontalDragEnd: (d) {
+                            final velocity = d.primaryVelocity ?? 0;
+                            if (velocity < -200) {
+                              _pageSegment(1);
+                            } else if (velocity > 200) {
+                              _pageSegment(-1);
+                            }
+                          },
+                          child: CustomPaint(
+                            size: size,
+                            painter: ElevationProfilePainter(
+                              profile: data.profile,
+                              fromKm: _fromKm,
+                              toKm: _toKm,
+                              markers: data.markers,
+                              showAuxiliaryLabels: _focused,
+                              touchKm: _touchKm,
+                              environment: data.environment,
+                              surfaceRuns: data.surfaceRuns,
+                              manualMarks: data.manualMarks,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
             ),
           ),
+        if (!showGraph)
+          if (touch != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  AppStrings.elevationChartPoint(
+                    km: touch.km.toStringAsFixed(2),
+                    ele: touch.eleM.round().toString(),
+                    grade: '${(touch.gradeFraction * 100).toStringAsFixed(1)}%',
+                    surface: touchRun == null
+                        ? null
+                        : surfaceTypeLabel(touchRun.type),
+                  ),
+                  key: const ValueKey('elevation-chart-touch'),
+                ),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                AppStrings.elevationChartHint,
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
       ],
     );
 
@@ -1576,7 +1730,10 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                 ),
               ),
             )
-          : Material(child: content),
+          : Material(
+              color: theme.scaffoldBackgroundColor,
+              child: SafeArea(child: content),
+            ),
     );
   }
 }

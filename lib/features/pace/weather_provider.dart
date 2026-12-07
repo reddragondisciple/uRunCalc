@@ -135,6 +135,7 @@ class OpenMeteoProvider implements WeatherProvider {
     'et0_fao_evapotranspiration',
     'freezing_level_height',
     'wind_direction_10m',
+    'weather_code',
   ];
 
   /// Слои влажности почвы в прогнозе — 0–10 и 10–40 см.
@@ -150,6 +151,14 @@ class OpenMeteoProvider implements WeatherProvider {
   /// Слои влажности почвы в архиве (ERA5-Land) — 0–7 и 7–28 см.
   static final String _archiveHourlyVariables = [
     ..._commonHourlyVariables,
+    'soil_moisture_0_to_7cm',
+    'soil_moisture_7_to_28cm',
+  ].join(',');
+
+  /// Архив без `weather_code`: набор для повторного запроса, если модель
+  /// архива не знает этот код. Символы в этом случае не рисуются.
+  static final String _archiveHourlyWithoutCode = [
+    ..._commonHourlyVariables.where((name) => name != 'weather_code'),
     'soil_moisture_0_to_7cm',
     'soil_moisture_7_to_28cm',
   ].join(',');
@@ -321,6 +330,26 @@ class OpenMeteoProvider implements WeatherProvider {
       );
     }
 
+    // Архив может не знать `weather_code`: повторяем без него, чтобы не
+    // потерять всю историческую погоду из-за одного поля.
+    if (response.statusCode == 400 && mode != WeatherMode.forecast) {
+      final retryUri = uri.replace(
+        queryParameters: {
+          ...uri.queryParameters,
+          'hourly': _archiveHourlyWithoutCode,
+        },
+      );
+      final retry = await _get(retryUri);
+      if (retry.statusCode == 200) {
+        return _parseChunk(
+          responseBody: retry.body,
+          chunk: chunk,
+          mode: mode,
+          profile: profile,
+        );
+      }
+    }
+
     throw WeatherException(
       'Open-Meteo вернул ${response.statusCode}: '
       '${_errorReason(response.body)}',
@@ -410,6 +439,13 @@ class OpenMeteoProvider implements WeatherProvider {
     final index = _nearestHourIndex(parsedTimes, timeUtc);
 
     double value(String key) => _valueAt(hourly[key], index);
+    int? codeAt(String key) {
+      final values = _list(hourly[key]);
+      if (index < 0 || index >= values.length) return null;
+      final raw = values[index];
+      return raw is num && raw.isFinite ? raw.round() : null;
+    }
+
     double sum(String key, int hours) {
       final values = _list(hourly[key]);
       var total = 0.0;
@@ -487,6 +523,7 @@ class OpenMeteoProvider implements WeatherProvider {
       freezingLevelM: freezingLevel,
       mode: mode,
       windDirectionDeg: value('wind_direction_10m'),
+      weatherCode: codeAt('weather_code'),
       avgTemp5C: avgTemp5,
       frozenDays: frozenDays,
     );
@@ -684,11 +721,11 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
   /// влажность почвы оценивается по осадкам.
   static const String _hourlyElements =
       'datetime,datetimeEpoch,temp,feelslike,humidity,precip,snow,'
-      'snowdepth,windspeed,winddir,preciptype';
+      'snowdepth,windspeed,winddir,preciptype,conditions';
   static const String _dailyElements =
       'datetime,datetimeEpoch,temp,tempmax,tempmin,feelslike,feelslikemax,'
       'feelslikemin,humidity,precip,snow,snowdepth,windspeed,winddir,'
-      'preciptype';
+      'preciptype,conditions';
 
   @override
   Future<WeatherFetchResult> fetch({
@@ -1298,6 +1335,22 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
     );
   }
 
+  /// Код WMO по текстовым условиям Visual Crossing.
+  static int? _vcWeatherCode(dynamic raw) {
+    if (raw is! String) return null;
+    final text = raw.toLowerCase();
+    if (text.contains('thunder')) return 95;
+    if (text.contains('snow')) return 71;
+    if (text.contains('ice') || text.contains('freezing')) return 66;
+    if (text.contains('drizzle')) return 51;
+    if (text.contains('rain') || text.contains('shower')) return 61;
+    if (text.contains('fog')) return 45;
+    if (text.contains('overcast')) return 3;
+    if (text.contains('cloud') || text.contains('partly')) return 2;
+    if (text.contains('clear') || text.contains('sunny')) return 0;
+    return null;
+  }
+
   WeatherSample? _sampleFor({
     required WeatherQuery query,
     required List<_VcDay> days,
@@ -1376,6 +1429,9 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
       ),
       mode: mode,
       windDirectionDeg: windDirection,
+      weatherCode: _vcWeatherCode(
+        selected?['conditions'] ?? day?['conditions'],
+      ),
       avgTemp5C: avgTemp5,
       frozenDays: frozenDays,
     );
@@ -1451,6 +1507,7 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
       windDirectionDeg: t < 0.5
           ? lower.windDirectionDeg
           : upper.windDirectionDeg,
+      weatherCode: t < 0.5 ? lower.weatherCode : upper.weatherCode,
       avgTemp5C: lerp(lower.avgTemp5C, upper.avgTemp5C),
       frozenDays: lerp(
         lower.frozenDays.toDouble(),
@@ -1481,6 +1538,7 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
       freezingLevelM: sample.freezingLevelM,
       mode: sample.mode,
       windDirectionDeg: sample.windDirectionDeg,
+      weatherCode: sample.weatherCode,
       avgTemp5C: sample.avgTemp5C,
       frozenDays: sample.frozenDays,
     );

@@ -133,6 +133,64 @@ double _eleAt(List<double> cum, List<double> eles, double at) {
   return eles[a] + (eles[lo] - eles[a]) * t;
 }
 
+/// Шаг сетки по вертикали (м) по диапазону высот: 100/250/500.
+double altitudeGridStep(double rangeM) {
+  if (rangeM <= 400) return 100;
+  if (rangeM <= 1200) return 250;
+  return 500;
+}
+
+/// Шаг сетки по горизонтали (км) по диапазону: 1/2/5/10/20.
+double distanceGridStep(double rangeKm) {
+  if (rangeKm <= 10) return 1;
+  if (rangeKm <= 30) return 2;
+  if (rangeKm <= 60) return 5;
+  if (rangeKm <= 120) return 10;
+  return 20;
+}
+
+/// Преобладающий класс крутизны подъёмов на участке [fromKm..toKm].
+///
+/// Нужен для цвета заливки профиля в погодном графике: берём класс, на
+/// который приходится больше всего длины именно подъёмов. Если подъёмов на
+/// участке нет (сплошной спуск или равнина) — считаем по всем сегментам.
+GradeBand? dominantClimbBand(
+  List<ProfilePoint> profile, {
+  double? fromKm,
+  double? toKm,
+}) {
+  if (profile.length < 2) return null;
+  final from = fromKm ?? profile.first.km;
+  final to = toKm ?? profile.last.km;
+  final climbLength = <GradeBand, double>{};
+  final allLength = <GradeBand, double>{};
+  for (var i = 1; i < profile.length; i++) {
+    final a = profile[i - 1];
+    final b = profile[i];
+    if (b.km < from || a.km > to) continue;
+    final length = (math.min(b.km, to) - math.max(a.km, from)) * 1000;
+    if (length <= 0) continue;
+    final run = (b.km - a.km) * 1000;
+    if (run <= 0) continue;
+    final grade = (b.eleM - a.eleM) / run;
+    final band = gradeBand(grade);
+    allLength[band] = (allLength[band] ?? 0) + length;
+    if (grade > 0) {
+      climbLength[band] = (climbLength[band] ?? 0) + length;
+    }
+  }
+  final source = climbLength.isNotEmpty ? climbLength : allLength;
+  GradeBand? best;
+  var bestLength = 0.0;
+  for (final entry in source.entries) {
+    if (entry.value > bestLength) {
+      best = entry.key;
+      bestLength = entry.value;
+    }
+  }
+  return best;
+}
+
 /// Ближайшая к километражу `km` точка профиля (для подсказки по тапу).
 ProfilePoint? nearestProfilePoint(List<ProfilePoint> profile, double km) {
   if (profile.isEmpty) return null;

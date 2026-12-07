@@ -401,6 +401,7 @@ class WeatherSample {
     required this.freezingLevelM,
     required this.mode,
     this.windDirectionDeg,
+    this.weatherCode,
     this.avgTemp5C = 0,
     this.frozenDays = 0,
   });
@@ -427,6 +428,11 @@ class WeatherSample {
 
   /// Направление ветра в градусах: откуда дует. `null` — источник не отдал.
   final double? windDirectionDeg;
+
+  /// Код погоды WMO (Open-Meteo `weather_code`): облачность, дождь, снег,
+  /// гроза. `null` — источник код не отдал (старый кэш, Visual Crossing,
+  /// климатические нормы NASA POWER).
+  final int? weatherCode;
 
   /// Средняя температура за 5 дней до сэмпла, °C (для зимней логики болот).
   final double avgTemp5C;
@@ -458,6 +464,7 @@ class WeatherSample {
       freezingLevelM: freezingLevelM,
       mode: mode,
       windDirectionDeg: windDirectionDeg,
+      weatherCode: weatherCode,
       avgTemp5C: avgTemp5C,
       frozenDays: frozenDays,
     );
@@ -831,6 +838,7 @@ class EnvironmentData {
     'soilMoistureEff': sample.soilMoistureEff,
     if (sample.freezingLevelM != null) 'freezingLevelM': sample.freezingLevelM,
     if (sample.windDirectionDeg != null) 'windDir': sample.windDirectionDeg,
+    if (sample.weatherCode != null) 'weatherCode': sample.weatherCode,
     'mode': sample.mode.name,
     'avgTemp5C': sample.avgTemp5C,
     'frozenDays': sample.frozenDays,
@@ -865,6 +873,9 @@ class EnvironmentData {
       mode: mode,
       windDirectionDeg: raw['windDir'] is num
           ? _readDouble(raw['windDir'])
+          : null,
+      weatherCode: raw['weatherCode'] is num
+          ? _readInt(raw['weatherCode'])
           : null,
       avgTemp5C: _readDouble(raw['avgTemp5C']),
       frozenDays: _readInt(raw['frozenDays']),

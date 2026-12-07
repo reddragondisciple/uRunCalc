@@ -13,6 +13,8 @@ ElevationChartData _data({
   List<ManualCoverageMark> manualMarks = const <ManualCoverageMark>[],
   List<ElevationMarker>? markers,
   List<double?> boundariesPlanSeconds = const <double?>[],
+  double totalAscentM = 400,
+  double totalDescentM = 0,
 }) {
   final profile = <ProfilePoint>[
     for (var i = 0; i <= 40; i++)
@@ -27,8 +29,8 @@ ElevationChartData _data({
           ElevationMarker(km: 10, label: 'CP1'),
           ElevationMarker(km: 20, label: 'Финиш'),
         ],
-    totalAscentM: 400,
-    totalDescentM: 0,
+    totalAscentM: totalAscentM,
+    totalDescentM: totalDescentM,
     boundariesKm: const [0, 10, 20],
     boundariesPlanSeconds: boundariesPlanSeconds,
     environment: environment,
@@ -180,14 +182,14 @@ void main() {
     expect(nextAuxiliaryLabelSide(300, 120, false), isFalse);
   });
 
-  group('портрет (bottom sheet)', () {
-    testWidgets('открывается bottom sheet с заголовком и холстом профиля', (
+  group('портрет (полный экран)', () {
+    testWidgets('открывается на весь экран с заголовком и холстом профиля', (
       tester,
     ) async {
       await _pumpHost(tester, size: portrait, data: _data());
 
       expect(find.text(AppStrings.elevationChartTitle), findsOneWidget);
-      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
       expect(find.byType(CustomPaint), findsWidgets);
       expect(tester.takeException(), isNull);
     });
@@ -249,16 +251,144 @@ void main() {
       expect(find.text(AppStrings.elevationChartTitle), findsNothing);
     });
 
-    testWidgets('закрывается свайпом вниз', (tester) async {
-      await _pumpHost(tester, size: portrait, data: _data());
+    testWidgets('кнопка режима включает график погоды и возвращает текст', (
+      tester,
+    ) async {
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(environment: _environment()),
+      );
 
-      await tester.drag(
-        find.text(AppStrings.elevationChartTitle),
-        const Offset(0, 600),
+      expect(
+        find.byKey(const ValueKey('elevation-chart-weather-block')),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('elevation-chart-weather-mode')),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text(AppStrings.elevationChartTitle), findsNothing);
+      expect(
+        find.byKey(const ValueKey('weather-graph-canvas')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('elevation-chart-weather-block')),
+        findsNothing,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('elevation-chart-weather-mode')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('elevation-chart-weather-block')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('свайп по погодному блоку открывает график', (tester) async {
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(environment: _environment()),
+      );
+
+      await tester.fling(
+        find.byKey(const ValueKey('elevation-chart-weather-block')),
+        const Offset(-300, 0),
+        1000,
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('weather-graph-canvas')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('набор и сброс в сводке всегда в метрах', (tester) async {
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(totalAscentM: 1485, totalDescentM: 1203),
+      );
+
+      final summary = _textOf(
+        tester,
+        const ValueKey('elevation-chart-summary'),
+      );
+      expect(summary, contains('1485 м'));
+      expect(summary, contains('1203 м'));
+    });
+
+    testWidgets('в режиме графика текст над графиками скрыт', (tester) async {
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(environment: _environment()),
+      );
+
+      expect(
+        find.byKey(const ValueKey('elevation-chart-summary')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('elevation-chart-surface-legend')),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('elevation-chart-weather-mode')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('elevation-chart-summary')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('elevation-chart-surface-legend')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('elevation-chart-weather')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('свайп по строке значений возвращает текст по дням', (
+      tester,
+    ) async {
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(environment: _environment()),
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('elevation-chart-weather-mode')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.fling(
+        find.byKey(const ValueKey('weather-graph-readout')),
+        const Offset(300, 0),
+        1000,
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('elevation-chart-weather-block')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('закрывается системной кнопкой «назад»', (tester) async {
