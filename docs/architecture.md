@@ -215,7 +215,10 @@
 - `weather_settings_store.dart` — ключ Visual Crossing и дневная квота
   (`visual_crossing_api_key_v1`, `weather_quota_v1`) отдельно от таблицы;
 - `nasa_power_provider.dart` — резервный источник погоды;
-- `osm_provider.dart` — Overpass с зеркалами и backoff;
+- `osm_provider.dart` — Overpass с зеркалами и backoff, резервный OSM API;
+  битое зеркало (HTTP 200 с HTML или пустым `elements`) не обрывает цепочку,
+  а OSM API дробит слишком большие и переполненные рамки и отбрасывает
+  неотносящиеся к покрытию объекты;
 - `raster_coverage.dart` — контракт растрового кандидата;
 - `raster_sources.dart` — реестр источников (id, версия, вес, атрибуция),
   выбор хранится в настройках дистанции;

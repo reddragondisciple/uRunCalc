@@ -73,6 +73,15 @@ void main() {
       expect(snowAxis(23).max, 25);
     });
 
+    test('большая глубина снега не прижимается к 100 см', () {
+      final snow = snowAxis(190);
+      expect(snow.max, 200);
+      expect(snow.fraction(190), closeTo(0.95, 1e-9));
+      expect(snow.fraction(100), closeTo(0.5, 1e-9));
+      expect(snowAxis(240).max, 250);
+      expect(snowAxis(700).max, 700);
+    });
+
     test('ветер не меньше 10 м/с и кратен 5', () {
       expect(windAxis(3).max, 10);
       expect(windAxis(13).max, 15);

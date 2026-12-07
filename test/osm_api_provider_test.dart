@@ -15,6 +15,55 @@ List<TrackSamplePoint> _points({int count = 3}) => [
     ),
 ];
 
+/// Две точки на расстоянии ~0,1°: одна рамка заметно больше городской.
+List<TrackSamplePoint> _widePoints() => const [
+  TrackSamplePoint(
+    index: 0,
+    distanceM: 0,
+    lat: 56.40,
+    lon: 40.40,
+    elevationM: 120,
+  ),
+  TrackSamplePoint(
+    index: 1,
+    distanceM: 12000,
+    lat: 56.50,
+    lon: 40.50,
+    elevationM: 120,
+  ),
+];
+
+/// Г-образный трек: коридор даёт несколько рамок.
+List<TrackSamplePoint> _bentPoints() => [
+  for (var i = 0; i < 21; i++)
+    TrackSamplePoint(
+      index: i,
+      distanceM: i * 3000.0,
+      lat: i <= 10 ? 56 + i * 0.03 : 56.3,
+      lon: i <= 10 ? 40 : 40 + (i - 10) * 0.03,
+      elevationM: 120,
+    ),
+];
+
+String _placeXml({String name = 'Testovo'}) =>
+    '''
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6">
+  <node id="10" lat="56.4305" lon="40.4205">
+    <tag k="place" v="village"/>
+    <tag k="name" v="$name"/>
+  </node>
+</osm>
+''';
+
+double _areaOf(Uri uri) {
+  final parts = uri.queryParameters['bbox']!
+      .split(',')
+      .map(double.parse)
+      .toList();
+  return (parts[2] - parts[0]) * (parts[3] - parts[1]);
+}
+
 String _mapXml() => '''
 <?xml version="1.0" encoding="UTF-8"?>
 <osm version="0.6" generator="openstreetmap-cgimap">
@@ -37,6 +86,12 @@ String _mapXml() => '''
     <nd ref="2"/>
     <tag k="natural" v="wetland"/>
     <tag k="wetland" v="bog"/>
+  </way>
+  <way id="102">
+    <nd ref="1"/>
+    <nd ref="2"/>
+    <tag k="building" v="yes"/>
+    <tag k="addr:street" v="Testovaya"/>
   </way>
 </osm>
 ''';
@@ -72,6 +127,7 @@ void main() {
       final data = await provider.fetch(points: _points());
 
       expect(data.features, hasLength(2));
+      expect(data.features.any((f) => f.id == 102), isFalse);
       final road = data.features.firstWhere((f) => f.id == 100);
       expect(road.tags['surface'], 'dirt');
       expect(road.geometry, hasLength(3));
@@ -106,21 +162,62 @@ void main() {
       expect(parts[1], closeTo(56.41, 0.001));
     });
 
-    test('слишком большая область не запрашивается', () async {
-      var calls = 0;
+    test('слишком большая область дробится, а не отклоняется', () async {
+      final areas = <double>[];
       final provider = OsmApiProvider(
-        client: MockClient((_) async {
-          calls++;
-          return http.Response(_mapXml(), 200);
+        client: MockClient((request) async {
+          areas.add(_areaOf(request.url));
+          return http.Response(_placeXml(), 200);
         }),
-        maxAreaDeg2: 0.0001,
+        maxAreaDeg2: 0.0005,
       );
 
-      await expectLater(
-        provider.fetch(points: _points()),
-        throwsA(isA<OsmException>()),
+      final data = await provider.fetch(points: _widePoints());
+
+      expect(data.places, hasLength(1));
+      expect(areas, isNotEmpty);
+      expect(areas.every((area) => area <= 0.0005), isTrue);
+      // 0,12 × 0,12 после запаса: минимум два уровня деления.
+      expect(areas.length, greaterThan(1));
+    });
+
+    test('лимит узлов: рамка дробится и данные собираются', () async {
+      var calls = 0;
+      final provider = OsmApiProvider(
+        client: MockClient((request) async {
+          calls++;
+          // Городская рамка «не влезает» в лимит, её четверти — влезают.
+          if (_areaOf(request.url) > 0.002) {
+            return http.Response(
+              'You requested too many nodes (limit is 50000).',
+              400,
+            );
+          }
+          return http.Response(_placeXml(), 200);
+        }),
       );
-      expect(calls, 0);
+
+      final data = await provider.fetch(points: _widePoints());
+
+      expect(calls, greaterThan(1));
+      expect(data.places, hasLength(1));
+    });
+
+    test('одна упавшая рамка не отменяет остальные', () async {
+      var calls = 0;
+      final provider = OsmApiProvider(
+        client: MockClient((request) async {
+          calls++;
+          if (calls == 1) return http.Response('nope', 500);
+          return http.Response(_placeXml(), 200);
+        }),
+      );
+
+      final data = await provider.fetch(points: _bentPoints());
+
+      expect(calls, greaterThan(1));
+      expect(data.places, isNotEmpty);
+      expect(data.warning, isNotNull);
     });
 
     test('не 200 — OsmException', () async {

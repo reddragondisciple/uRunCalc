@@ -123,4 +123,122 @@ void main() {
     );
     expect(watch.elapsedMilliseconds, lessThan(500));
   });
+
+  group('Overpass: битое зеркало не обрывает цепочку', () {
+    const points = [
+      TrackSamplePoint(
+        index: 0,
+        distanceM: 0,
+        lat: 56,
+        lon: 40,
+        elevationM: 150,
+      ),
+      TrackSamplePoint(
+        index: 1,
+        distanceM: 100,
+        lat: 56.01,
+        lon: 40,
+        elevationM: 150,
+      ),
+    ];
+    const okBody = '''
+{"elements":[{"type":"node","id":1,"lat":56,"lon":40,
+"tags":{"place":"town","name":"Testovo"}}]}
+''';
+
+    test('HTTP 200 с HTML-ошибкой переходит к следующему зеркалу', () async {
+      var calls = 0;
+      final provider = OverpassOsmProvider(
+        client: MockClient((request) async {
+          calls++;
+          if (request.url.host == 'broken.invalid') {
+            return http.Response('<html>runtime error</html>', 200);
+          }
+          return http.Response(okBody, 200);
+        }),
+        endpoints: const [
+          'https://broken.invalid/api/interpreter',
+          'https://ok.invalid/api/interpreter',
+        ],
+      );
+
+      final data = await provider.fetch(points: points);
+
+      expect(calls, 2);
+      expect(data.places.single.tags['place'], 'town');
+    });
+
+    test('пустой elements переходит к следующему зеркалу', () async {
+      var calls = 0;
+      final provider = OverpassOsmProvider(
+        client: MockClient((request) async {
+          calls++;
+          if (request.url.host == 'empty.invalid') {
+            return http.Response('{"elements":[]}', 200);
+          }
+          return http.Response(okBody, 200);
+        }),
+        endpoints: const [
+          'https://empty.invalid/api/interpreter',
+          'https://ok.invalid/api/interpreter',
+        ],
+      );
+
+      final data = await provider.fetch(points: points);
+
+      expect(calls, 2);
+      expect(data.places, hasLength(1));
+    });
+
+    test('remark с ошибкой в JSON переходит к следующему зеркалу', () async {
+      var calls = 0;
+      final provider = OverpassOsmProvider(
+        client: MockClient((request) async {
+          calls++;
+          if (request.url.host == 'remark.invalid') {
+            return http.Response(
+              '{"remark":"runtime error: database missing","elements":[]}',
+              200,
+            );
+          }
+          return http.Response(okBody, 200);
+        }),
+        endpoints: const [
+          'https://remark.invalid/api/interpreter',
+          'https://ok.invalid/api/interpreter',
+        ],
+      );
+
+      final data = await provider.fetch(points: points);
+
+      expect(calls, 2);
+      expect(data.places, hasLength(1));
+    });
+
+    test(
+      'все зеркала с HTML дают OsmException, а не FormatException',
+      () async {
+        final provider = OverpassOsmProvider(
+          client: MockClient(
+            (_) async => http.Response('<html>nope</html>', 200),
+          ),
+          endpoints: const [
+            'https://a.invalid/api/interpreter',
+            'https://b.invalid/api/interpreter',
+          ],
+        );
+
+        await expectLater(
+          provider.fetch(points: points),
+          throwsA(
+            isA<OsmException>().having(
+              (e) => e.message,
+              'message',
+              contains('не JSON'),
+            ),
+          ),
+        );
+      },
+    );
+  });
 }

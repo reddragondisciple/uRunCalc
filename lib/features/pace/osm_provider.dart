@@ -103,8 +103,7 @@ class OverpassOsmProvider implements OsmProvider {
 
     final boxes = _corridorBounds(points);
     final query = _buildQuery([for (final box in boxes) box.overpass]);
-    final body = await _request(query);
-    return _parse(body);
+    return _request(query);
   }
 
   /// Один запрос с набором рамок вдоль трека.
@@ -134,8 +133,14 @@ class OverpassOsmProvider implements OsmProvider {
     return buffer.toString();
   }
 
-  Future<String> _request(String query) async {
+  /// Пробует зеркала по очереди, пока одно не вернёт разборчивый ответ.
+  ///
+  /// HTTP 200 ещё не значит успех: перегруженное или сломанное зеркало может
+  /// ответить HTML-ошибкой либо JSON с `remark` и пустым `elements`. Раньше
+  /// такой ответ обрывал цепочку, и до рабочего зеркала дело не доходило.
+  Future<OsmData> _request(String query) async {
     Object? lastError;
+    OsmData? lastEmpty;
     final deadline = DateTime.now().add(totalBudget);
     for (final endpoint in endpoints) {
       final remaining = deadline.difference(DateTime.now());
@@ -151,14 +156,40 @@ class OverpassOsmProvider implements OsmProvider {
               body: {'data': query},
             )
             .timeout(remaining < timeout ? remaining : timeout);
-        if (response.statusCode == 200) return response.body;
-        lastError = OsmException(
-          'Overpass $endpoint вернул ${response.statusCode}',
-        );
+        if (response.statusCode != 200) {
+          lastError = OsmException(
+            'Overpass $endpoint вернул ${response.statusCode}',
+          );
+          continue;
+        }
+
+        final OsmData data;
+        try {
+          data = _parse(response.body);
+        } on OsmException catch (error) {
+          lastError = error;
+          continue;
+        } on FormatException catch (error) {
+          lastError = OsmException(
+            'Overpass $endpoint вернул не JSON: ${error.message}',
+          );
+          continue;
+        }
+
+        if (data.features.isEmpty && data.places.isEmpty) {
+          // Пустой ответ может быть ошибкой зеркала (например, выгрузка
+          // только одной страны). Пробуем следующее, но запоминаем
+          // предупреждение на случай, если все зеркала пусты.
+          lastEmpty = data;
+          lastError = OsmException('Overpass $endpoint вернул пустой ответ');
+          continue;
+        }
+        return data;
       } catch (error) {
         lastError = error;
       }
     }
+    if (lastEmpty != null) return lastEmpty;
     throw OsmException('Overpass недоступен: $lastError');
   }
 
@@ -168,6 +199,13 @@ class OverpassOsmProvider implements OsmProvider {
     final elements = decoded['elements'];
     if (elements is! List) {
       throw const OsmException('В ответе Overpass нет elements');
+    }
+    final remark = decoded['remark'];
+    final remarkText = remark is String && remark.trim().isNotEmpty
+        ? remark.trim()
+        : null;
+    if (remarkText != null && elements.isEmpty) {
+      throw OsmException('Overpass: $remarkText');
     }
 
     final features = <OsmFeature>[];
@@ -203,9 +241,11 @@ class OverpassOsmProvider implements OsmProvider {
       );
     }
     if (features.isEmpty && places.isEmpty) {
-      return const OsmData(warning: 'OSM не вернул объектов в районе трека');
+      return OsmData(
+        warning: remarkText ?? 'OSM не вернул объектов в районе трека',
+      );
     }
-    return OsmData(features: features, places: places);
+    return OsmData(features: features, places: places, warning: remarkText);
   }
 
   static Map<String, String> _tags(dynamic raw) {
@@ -236,15 +276,33 @@ class OsmApiProvider implements OsmProvider {
     http.Client? client,
     this.endpoint = 'https://api.openstreetmap.org/api/0.6/map',
     this.timeout = const Duration(seconds: 25),
+    this.totalBudget = const Duration(seconds: 45),
     this.maxAreaDeg2 = 0.25,
+    this.maxRequests = 40,
+    this.maxSplitDepth = 3,
+    this.minSplitAreaDeg2 = 0.0002,
   }) : _client = client ?? http.Client();
 
   final http.Client _client;
   final String endpoint;
   final Duration timeout;
 
+  /// Общий лимит на запасной источник. Он включается только после отказа
+  /// Overpass, поэтому не должен растягивать расчёт на минуты.
+  final Duration totalBudget;
+
   /// Ограничение OSM API: 0,25 кв. градуса. Больше — сервер вернёт 400.
   final double maxAreaDeg2;
+
+  /// Сколько рамок разрешено запросить за один вызов.
+  final int maxRequests;
+
+  /// Насколько глубоко дробить рамку, упёршуюся в лимит узлов.
+  final int maxSplitDepth;
+
+  /// Меньше этой площади дробить бессмысленно: городской квартал всё равно
+  /// может не влезть в лимит узлов.
+  final double minSplitAreaDeg2;
 
   @override
   Future<OsmData> fetch({required List<TrackSamplePoint> points}) async {
@@ -256,31 +314,78 @@ class OsmApiProvider implements OsmProvider {
     final features = <int, OsmFeature>{};
     final places = <OsmPlace>[];
     final placeKeys = <String>{};
+    final failures = <String>[];
     String? warning;
+    String? emptyWarning;
     var any = false;
 
-    for (final bounds in boxes) {
-      if (bounds.areaDeg2 > maxAreaDeg2) {
-        throw OsmException(
-          'Область трека больше ${maxAreaDeg2.toStringAsFixed(2)} кв. градуса, '
-          'OSM API её не отдаст',
-        );
+    // Очередь, а не один проход: слишком большую рамку или рамку, упёршуюся
+    // в лимит узлов, дробим на четыре. Сначала обходим все исходные рамки,
+    // чтобы при нехватке времени карта была хотя бы по остальному треку.
+    final queue = <({_Bounds bounds, int depth})>[
+      for (final box in boxes) (bounds: box, depth: 0),
+    ];
+    final deadline = DateTime.now().add(totalBudget);
+    var requests = 0;
+
+    while (queue.isNotEmpty && requests < maxRequests) {
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) {
+        warning ??= 'OSM API: лимит времени, карта загружена не полностью';
+        break;
       }
 
+      final item = queue.removeAt(0);
+      final bounds = item.bounds;
+      if (bounds.areaDeg2 > maxAreaDeg2) {
+        if (_canSplit(bounds, item.depth)) {
+          queue.addAll(_split(bounds, item.depth));
+        } else {
+          failures.add('область больше лимита');
+        }
+        continue;
+      }
+
+      requests++;
       final uri = Uri.parse(
         endpoint,
       ).replace(queryParameters: {'bbox': bounds.osmApi});
-      final response = await _client
-          .get(
-            uri,
-            headers: const {'User-Agent': 'uRunCalc/2.0 (non-commercial)'},
-          )
-          .timeout(timeout);
-      if (response.statusCode != 200) {
-        throw OsmException('OSM API вернул ${response.statusCode}');
+      http.Response response;
+      try {
+        response = await _client
+            .get(
+              uri,
+              headers: const {'User-Agent': 'uRunCalc/2.0 (non-commercial)'},
+            )
+            .timeout(remaining < timeout ? remaining : timeout);
+      } catch (error) {
+        failures.add(_errorReason(error));
+        continue;
       }
-      final data = _parse(response.body);
-      if (data.warning != null) warning = data.warning;
+
+      if (response.statusCode != 200) {
+        if (_isNodeLimit(response.body) && _canSplit(bounds, item.depth)) {
+          queue.addAll(_split(bounds, item.depth));
+          continue;
+        }
+        failures.add('HTTP ${response.statusCode}');
+        continue;
+      }
+
+      final OsmData data;
+      try {
+        data = _parse(response.body);
+      } on OsmException catch (error) {
+        failures.add(error.message);
+        continue;
+      }
+      if (data.warning != null) {
+        if (data.features.isNotEmpty || data.places.isNotEmpty) {
+          warning ??= data.warning;
+        } else {
+          emptyWarning ??= data.warning;
+        }
+      }
       for (final feature in data.features) {
         features[feature.id] = feature;
         any = true;
@@ -295,11 +400,87 @@ class OsmApiProvider implements OsmProvider {
     }
 
     if (!any) {
+      if (failures.isNotEmpty) {
+        throw OsmException('OSM API не отдал карту: ${failures.first}');
+      }
       return OsmData(
-        warning: warning ?? 'OSM не вернул объектов в районе трека',
+        warning:
+            warning ?? emptyWarning ?? 'OSM не вернул объектов в районе трека',
       );
     }
-    return OsmData(features: features.values.toList(), places: places);
+    if (failures.isNotEmpty || warning != null) {
+      warning ??= 'OSM API: часть карты не загружена (${failures.first})';
+    }
+    return OsmData(
+      features: features.values.toList(),
+      places: places,
+      warning: warning,
+    );
+  }
+
+  bool _canSplit(_Bounds bounds, int depth) {
+    return depth < maxSplitDepth &&
+        bounds.areaDeg2 > minSplitAreaDeg2 &&
+        bounds.maxLat > bounds.minLat &&
+        bounds.maxLon > bounds.minLon;
+  }
+
+  List<({_Bounds bounds, int depth})> _split(_Bounds bounds, int depth) {
+    final midLat = (bounds.minLat + bounds.maxLat) / 2;
+    final midLon = (bounds.minLon + bounds.maxLon) / 2;
+    final next = depth + 1;
+    return [
+      (
+        bounds: _Bounds(
+          minLat: bounds.minLat,
+          maxLat: midLat,
+          minLon: bounds.minLon,
+          maxLon: midLon,
+        ),
+        depth: next,
+      ),
+      (
+        bounds: _Bounds(
+          minLat: bounds.minLat,
+          maxLat: midLat,
+          minLon: midLon,
+          maxLon: bounds.maxLon,
+        ),
+        depth: next,
+      ),
+      (
+        bounds: _Bounds(
+          minLat: midLat,
+          maxLat: bounds.maxLat,
+          minLon: bounds.minLon,
+          maxLon: midLon,
+        ),
+        depth: next,
+      ),
+      (
+        bounds: _Bounds(
+          minLat: midLat,
+          maxLat: bounds.maxLat,
+          minLon: midLon,
+          maxLon: bounds.maxLon,
+        ),
+        depth: next,
+      ),
+    ];
+  }
+
+  static bool _isNodeLimit(String body) {
+    final lower = body.toLowerCase();
+    return lower.contains('too many nodes') || lower.contains('limit is 50000');
+  }
+
+  static String _errorReason(Object error) {
+    final text = '$error';
+    if (text.startsWith('TimeoutException')) return 'таймаут';
+    if (text.startsWith('SocketException')) return 'нет сети';
+    if (text.startsWith('ClientException')) return 'сеть недоступна';
+    if (text.startsWith('FormatException')) return 'неверный ответ';
+    return text;
   }
 
   OsmData _parse(String body) {
@@ -328,7 +509,11 @@ class OsmApiProvider implements OsmProvider {
             nodeTags[id] = _elementTags(element);
           }
         case 'way':
-          ways.add(element);
+          // OSM API отдаёт всю карту, включая дома и адреса. Для покрытия,
+          // бродов и урбанизации нужны только дороги, природные и земельные
+          // полигоны: без фильтра на городском треке приходят десятки тысяч
+          // лишних объектов.
+          if (_isRelevantWay(_elementTags(element))) ways.add(element);
       }
     }
 
@@ -375,6 +560,15 @@ class OsmApiProvider implements OsmProvider {
       if (key != null && value != null) tags[key] = value;
     }
     return tags;
+  }
+
+  static bool _isRelevantWay(Map<String, String> tags) {
+    return tags['highway'] != null ||
+        tags['natural'] != null ||
+        tags['landuse'] != null ||
+        tags['surface'] != null ||
+        tags['waterway'] != null ||
+        tags['wetland'] != null;
   }
 }
 

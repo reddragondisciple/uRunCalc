@@ -649,7 +649,7 @@ class ElevationProfilePainter extends CustomPainter {
 
     // Низ графика: болото, мокрость и линия покрытия.
     _paintSurfaceOverlays(canvas, size, xOf);
-    _paintFords(canvas, size, xOf);
+    _paintFords(canvas, size, xOf, profile, yOf);
     _paintManualMarks(canvas, size, xOf);
 
     // Линия по сегментам с цветом класса крутизны.
@@ -765,18 +765,27 @@ class ElevationProfilePainter extends CustomPainter {
     }
   }
 
-  /// Броды: сплошная синяя линия — подтверждённый, пунктир — возможный.
-  void _paintFords(Canvas canvas, Size size, double Function(double) xOf) {
+  /// Броды: тонкая линия от низа графика до линии профиля. Сплошная —
+  /// подтверждённый, пунктир — возможный. Выше профиля линия не идёт.
+  void _paintFords(
+    Canvas canvas,
+    Size size,
+    double Function(double) xOf,
+    List<ProfilePoint> points,
+    double Function(double) yOf,
+  ) {
     final env = environment;
     if (env == null || env.fords.isEmpty) return;
     for (final ford in env.fords) {
       final km = ford.distanceM / 1000;
       if (km < fromKm || km > toKm) continue;
+      final eleM = _elevationAtKm(points, km);
+      if (eleM == null) continue;
       final x = xOf(km);
       final paint = Paint()
         ..color = const Color(0xFF40C4FF)
-        ..strokeWidth = 2;
-      final from = Offset(x, 0);
+        ..strokeWidth = 1;
+      final from = Offset(x, yOf(eleM));
       final to = Offset(x, size.height);
       if (ford.confirmed) {
         canvas.drawLine(from, to, paint);
@@ -784,6 +793,24 @@ class ElevationProfilePainter extends CustomPainter {
         _drawDashedLine(canvas, from, to, paint);
       }
     }
+  }
+
+  /// Высота профиля в километраже [km] линейной интерполяцией между
+  /// соседними точками. `null`, если точек нет.
+  double? _elevationAtKm(List<ProfilePoint> points, double km) {
+    if (points.isEmpty) return null;
+    if (km <= points.first.km) return points.first.eleM;
+    if (km >= points.last.km) return points.last.eleM;
+    for (var i = 1; i < points.length; i++) {
+      final b = points[i];
+      if (b.km < km) continue;
+      final a = points[i - 1];
+      final span = b.km - a.km;
+      if (span <= 0) return b.eleM;
+      final t = (km - a.km) / span;
+      return a.eleM + (b.eleM - a.eleM) * t;
+    }
+    return points.last.eleM;
   }
 
   /// Ручные метки: пунктир цветом типа поверх автоматических слоёв.

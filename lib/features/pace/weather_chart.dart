@@ -97,7 +97,14 @@ ValueAxis soilAxis(Iterable<double> values) {
 }
 
 /// Ось глубины снега в сантиметрах.
+///
+/// До 100 см шкала мелкая, чтобы зимние 25–35 см не растягивались на весь
+/// график. Выше 100 см шаг укрупняется: в горах глубина бывает 150–200 см,
+/// и жёсткий потолок 100 см прижимал бы такую линию к верхнему краю.
 ValueAxis snowAxis(double maxCm) {
+  if (!maxCm.isFinite) {
+    return const ValueAxis(min: 0, max: 100, labelStep: 50);
+  }
   for (final limit in const [
     2.0,
     5.0,
@@ -116,7 +123,16 @@ ValueAxis snowAxis(double maxCm) {
       return ValueAxis(min: 0, max: limit, labelStep: limit / 2);
     }
   }
-  return const ValueAxis(min: 0, max: 100, labelStep: 50);
+
+  final step = maxCm <= 200
+      ? 25.0
+      : maxCm <= 500
+      ? 50.0
+      : maxCm <= 1000
+      ? 100.0
+      : 250.0;
+  final max = (maxCm / step).ceil() * step;
+  return ValueAxis(min: 0, max: max, labelStep: step * 2);
 }
 
 /// Ось ветра в м/с: 0 до кратного 5.
