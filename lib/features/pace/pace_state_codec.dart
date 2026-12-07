@@ -118,6 +118,10 @@ class PaceStateCodec {
   static const String paceStorageKey = 'pace_calc_state_v1';
   static const String ultraStorageKey = 'ultra_state_v1';
 
+  /// Версия состояния Pace/Ultra. При повышении недостающие встроенные
+  /// мероприятия добавляются в сохранённый список один раз.
+  static const int stateSchemaVersion = 5;
+
   /// Разделитель мероприятия и дистанции в ключах карты таблиц.
   static const String _keySeparator = '\u0001';
 
@@ -204,6 +208,13 @@ class PaceStateCodec {
         selectedDistance: PaceCatalog.noDistance,
         tables: const {},
       );
+    }
+
+    // Новые встроенные мероприятия из каталога добавляются только при
+    // переходе со старой версии схемы. Повторно удалённые не возвращаются.
+    final version = data['version'];
+    if (version is int && version < stateSchemaVersion) {
+      PaceCatalog.addMissingEvents(events);
     }
 
     var selectedEvent = fallbackEvent;

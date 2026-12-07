@@ -28,12 +28,14 @@ final PaceEvent madFoxEvent = PaceEvent('Mad Fox Ultra', [
 ]);
 
 Map<String, dynamic> ultraJson({
+  int? version,
   List<Map<String, dynamic>>? events,
   String selectedEvent = 'GRUT',
   String selectedDistance = 'T100',
   Map<String, dynamic>? tables,
 }) {
   return {
+    'version': ?version,
     'events':
         events ??
         [
@@ -214,6 +216,34 @@ void main() {
             .first,
         '2200',
       );
+    });
+
+    test('adds new built-in events when migrating an old schema', () {
+      final restored = PaceStateCodec.decodeUltra(
+        ultraJson(version: PaceStateCodec.stateSchemaVersion - 1),
+        fallbackEvents: [grutEvent, madFoxEvent],
+        fallbackEvent: 'GRUT',
+      );
+
+      expect(restored.events.map((event) => event.name), [
+        'GRUT',
+        'Mad Fox Ultra',
+        'RWT',
+      ]);
+      expect(restored.selectedEvent, 'GRUT');
+    });
+
+    test('does not return deleted built-in events after the migration', () {
+      final restored = PaceStateCodec.decodeUltra(
+        ultraJson(version: PaceStateCodec.stateSchemaVersion),
+        fallbackEvents: [grutEvent, madFoxEvent],
+        fallbackEvent: 'GRUT',
+      );
+
+      expect(restored.events.map((event) => event.name), [
+        'GRUT',
+        'Mad Fox Ultra',
+      ]);
     });
 
     test('keeps fallback events when stored events are missing', () {

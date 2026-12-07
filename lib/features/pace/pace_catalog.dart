@@ -30,6 +30,8 @@ class PaceCatalog {
   static const String madFoxEvent = 'Mad Fox Ultra';
   static const String legacyVrDistance = '100M';
   static const String vrDistance = 'VR';
+  static const String rwtEvent = 'RWT';
+  static const String rwtDistance = 'MK180';
   static const String noDistance = '—';
 
   static const List<String> _grutT100Times = [
@@ -88,6 +90,36 @@ class PaceCatalog {
   /// Дистанции для K40 в Mad Fox Ultra (в км).
   static const List<String> _madFoxK40Distances = ['', '14.8', '24', '40.7'];
 
+  /// Лимиты дистанции MK180 в RWT (время).
+  ///
+  /// Старт 22:00 4 сентября 2026, финиш — 23:00 6 сентября (49 часов).
+  static const List<String> _rwtMk180Times = [
+    '2200',
+    '0700',
+    '1200',
+    '1430',
+    '2200',
+    '0430',
+    '1330',
+    '1830',
+    '2130',
+    '2300',
+  ];
+
+  /// Дистанции для MK180 в RWT (в км).
+  static const List<String> _rwtMk180Distances = [
+    '',
+    '36',
+    '52',
+    '59',
+    '83',
+    '105',
+    '139',
+    '152',
+    '166',
+    '180',
+  ];
+
   static List<PaceEvent> defaults() => [
     PaceEvent('GRUT', [
       PaceDistance(
@@ -115,6 +147,14 @@ class PaceCatalog {
         defaultDistances: _madFoxK40Distances,
       ),
     ]),
+    PaceEvent(rwtEvent, [
+      PaceDistance(
+        rwtDistance,
+        8,
+        defaultTimes: _rwtMk180Times,
+        defaultDistances: _rwtMk180Distances,
+      ),
+    ]),
   ];
 
   /// Переименовывает старую дистанцию `100M` в `VR` и подключает стартовые
@@ -140,6 +180,9 @@ class PaceCatalog {
         } else if (event.name == madFoxEvent && name == vrDistance) {
           times = _madFoxVrTimes;
           distances = _madFoxVrDistances;
+        } else if (event.name == rwtEvent && name == rwtDistance) {
+          times = _rwtMk180Times;
+          distances = _rwtMk180Distances;
         }
 
         if (times == null || distances == null) {
@@ -159,6 +202,18 @@ class PaceCatalog {
           defaultDistances: distances,
         );
       }
+    }
+  }
+
+  /// Добавляет встроенные мероприятия, которых нет в сохранённом списке.
+  ///
+  /// Вызывается один раз при повышении версии схемы: новое мероприятие
+  /// появляется у пользователей со старым состоянием, а удалённое после
+  /// миграции больше не возвращается.
+  static void addMissingEvents(List<PaceEvent> events) {
+    for (final preset in defaults()) {
+      if (events.any((event) => event.name == preset.name)) continue;
+      events.add(preset);
     }
   }
 

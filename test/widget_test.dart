@@ -2608,6 +2608,58 @@ void main() {
     );
   });
 
+  testWidgets('ultra fills the RWT MK180 table', (tester) async {
+    usePhoneSize(tester);
+    await pumpCalculator(tester, seedUltraDefaults: true);
+    await switchMode(tester, 'Ultra');
+
+    await switchEventDistance(tester, 'RWT', 'MK180');
+    expect(find.text('RWT · MK180'), findsOneWidget);
+
+    const times = [
+      '22:00',
+      '07:00',
+      '12:00',
+      '14:30',
+      '22:00',
+      '04:30',
+      '13:30',
+      '18:30',
+      '21:30',
+      '23:00',
+    ];
+    for (var index = 0; index < times.length; index++) {
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey('pace-table-time-$index')),
+          matching: find.text(times[index]),
+        ),
+        findsOneWidget,
+      );
+    }
+    const distances = [
+      'KM',
+      '36',
+      '52',
+      '59',
+      '83',
+      '105',
+      '139',
+      '152',
+      '166',
+      '180',
+    ];
+    for (var index = 0; index < distances.length; index++) {
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey('pace-table-distance-$index')),
+          matching: find.text(distances[index]),
+        ),
+        findsOneWidget,
+      );
+    }
+  });
+
   testWidgets('ultra shows distance precision exactly as entered', (
     tester,
   ) async {

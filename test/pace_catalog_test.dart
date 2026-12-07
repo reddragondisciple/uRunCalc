@@ -6,20 +6,26 @@ void main() {
     test('contain the built-in events and distances', () {
       final events = PaceCatalog.defaults();
 
-      expect(events.map((event) => event.name), ['GRUT', 'Mad Fox Ultra']);
+      expect(events.map((event) => event.name), [
+        'GRUT',
+        'Mad Fox Ultra',
+        'RWT',
+      ]);
       expect(events.first.distances.map((distance) => distance.name), [
         'T100',
         'T80',
         'T50',
       ]);
-      expect(events.last.distances.map((distance) => distance.name), [
+      expect(events[1].distances.map((distance) => distance.name), [
         'VR',
         '50M',
         'K70',
         'K40',
       ]);
+      expect(events.last.distances.map((distance) => distance.name), ['MK180']);
       expect(events.first.distances.first.checkpoints, 6);
-      expect(events.last.distances.first.checkpoints, 9);
+      expect(events[1].distances.first.checkpoints, 9);
+      expect(events.last.distances.first.checkpoints, 8);
     });
 
     test('fill the known distances with start values', () {
@@ -30,10 +36,36 @@ void main() {
       expect(t100.defaultDistances.first, '');
       expect(t100.defaultTimes.first, '0500');
 
-      final vr = events.last.distances.first;
+      final vr = events[1].distances.first;
       expect(vr.defaultTimes, isNotEmpty);
       expect(vr.defaultDistances.first, '');
       expect(vr.defaultTimes.first, '1600');
+
+      final mk180 = events.last.distances.first;
+      expect(mk180.defaultTimes, [
+        '2200',
+        '0700',
+        '1200',
+        '1430',
+        '2200',
+        '0430',
+        '1330',
+        '1830',
+        '2130',
+        '2300',
+      ]);
+      expect(mk180.defaultDistances, [
+        '',
+        '36',
+        '52',
+        '59',
+        '83',
+        '105',
+        '139',
+        '152',
+        '166',
+        '180',
+      ]);
     });
 
     test('return fresh mutable lists on every call', () {
@@ -77,6 +109,19 @@ void main() {
 
       expect(events.single.distances.first.defaultTimes.first, '0500');
       expect(events.single.distances.first.defaultDistances, isNotEmpty);
+    });
+
+    test('adds defaults to RWT MK180 when they are missing', () {
+      final events = [
+        PaceEvent(PaceCatalog.rwtEvent, [
+          PaceDistance(PaceCatalog.rwtDistance, 8),
+        ]),
+      ];
+
+      PaceCatalog.prepareDistanceDefaults(events);
+
+      expect(events.single.distances.first.defaultTimes.first, '2200');
+      expect(events.single.distances.first.defaultDistances, contains('180'));
     });
 
     test('keeps already loaded defaults untouched', () {

@@ -314,7 +314,7 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   late final PersistedJsonStore _store = PersistedJsonStore(
     storageKey: _storageKey,
     legacyStorageKey: _isUltra ? null : PaceStateCodec.legacyStorageKey,
-    schemaVersion: 4,
+    schemaVersion: PaceStateCodec.stateSchemaVersion,
   );
 
   /// Горный режим текущей таблицы. Хранится в [MountainData] снимка таблицы.
