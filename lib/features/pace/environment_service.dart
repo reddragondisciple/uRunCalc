@@ -349,7 +349,6 @@ class EnvironmentService {
               urbanity: run.urbanity,
               roadClass: run.roadClass,
               groomed: settings.groomedSnow,
-              wetness: wetness,
               profile: profile,
             );
       final shoe = settings.shoesEnabled

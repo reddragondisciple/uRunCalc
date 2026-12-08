@@ -28,6 +28,8 @@ class GpxTrack {
     required this.segmentStarts,
     required this.waypoints,
     required this.droppedPoints,
+    this.deviceTotalDistanceM,
+    this.deviceTotalTimeSec,
     Float64List? timesSec,
     Float64List? heartRates,
   }) : timesSec = timesSec ?? _nanTimes(lats.length),
@@ -54,6 +56,15 @@ class GpxTrack {
 
   /// Сколько точек отброшено как дубликаты (шаг меньше порога).
   final int droppedPoints;
+
+  /// Суммарная дистанция из `<extensions>` Health/Suunto, м.
+  ///
+  /// Это данные устройства: они не раздуваются скачком координат на паузах.
+  /// `null` — расширения нет или значение битое.
+  final double? deviceTotalDistanceM;
+
+  /// Суммарное время из `<extensions>`, с.
+  final double? deviceTotalTimeSec;
 
   int get length => lats.length;
 

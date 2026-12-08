@@ -109,7 +109,18 @@ double surfaceFactor({
 }) {
   final type = effectiveSurfaceType(surface);
   final typePart = profile.surface[type] ?? profile.surface[SurfaceType.dirt]!;
-  final wetPart = isBog ? bogFactor : (profile.wetness[wetness] ?? 1.0);
+  // У мокрых состояний покрытия влажность уже внутри типа. Ещё один
+  // множитель удваивал бы штраф: грязь всегда насыщена, снег и лёд не
+  // зависят от влажности почвы.
+  final wetPart = isBog
+      ? bogFactor
+      : switch (type) {
+          SurfaceType.mud ||
+          SurfaceType.snowPacked ||
+          SurfaceType.snowDeep ||
+          SurfaceType.ice => 1.0,
+          _ => profile.wetness[wetness] ?? 1.0,
+        };
   return clampDouble(typePart * wetPart, profile.clampMin, profile.clampMax);
 }
 
@@ -204,7 +215,6 @@ double snowFactor({
   required double urbanity,
   required RoadClass roadClass,
   required bool groomed,
-  required Wetness wetness,
   required FactorProfile profile,
 }) {
   if (snowDepthM <= 0 || !snowDepthM.isFinite) return 1.0;
@@ -227,7 +237,8 @@ double snowFactor({
   if (effective < snow.thresholdM) return 1.0;
 
   // Плюсовая температура: снег тает и превращается в мокрую грунтовку или
-  // слякоть. Формула холодного снега здесь даёт неверный знак.
+  // слякоть. Формула холодного снега здесь даёт неверный знак. Влажность
+  // почвы не участвует: состояние снега задают глубина и температура.
   if (tempC > 0) {
     if (effective < snow.dirtBelowM) {
       final t = clampDouble(
@@ -236,10 +247,11 @@ double snowFactor({
         0,
         1,
       );
-      final isMud = wetness == Wetness.saturated;
-      final min = isMud ? snow.mudFactorMin : snow.dirtFactorMin;
-      final max = isMud ? snow.mudFactorMax : snow.dirtFactorMax;
-      return clampDouble(min + (max - min) * t, 1.0, profile.clampMax);
+      return clampDouble(
+        snow.dirtFactorMin + (snow.dirtFactorMax - snow.dirtFactorMin) * t,
+        1.0,
+        profile.clampMax,
+      );
     }
     final t = clampDouble((effective - snow.slushAboveM) / 0.30, 0, 1);
     return clampDouble(

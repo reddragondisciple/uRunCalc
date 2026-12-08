@@ -75,6 +75,33 @@ void main() {
       expect(track.averageHeartRate, 130);
     });
 
+    test('читает итоги устройства из extensions', () {
+      const source = '''
+<?xml version="1.0"?>
+<gpx version="1.1">
+  <trk>
+    <extensions>
+      <totalDistance>21610.0</totalDistance>
+      <totalTime>8789.0</totalTime>
+    </extensions>
+    <trkseg>
+      <trkpt lat="56.0" lon="38.0"><time>2026-04-26T06:37:50Z</time></trkpt>
+      <trkpt lat="56.001" lon="38.0"><time>2026-04-26T06:38:20Z</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>
+''';
+      final track = parseGpx(source);
+      expect(track.deviceTotalDistanceM, 21610);
+      expect(track.deviceTotalTimeSec, 8789);
+    });
+
+    test('без extensions итоги устройства пустые', () {
+      final track = parseGpx(File('test/fixtures/hill.gpx').readAsStringSync());
+      expect(track.deviceTotalDistanceM, isNull);
+      expect(track.deviceTotalTimeSec, isNull);
+    });
+
     test('без time hasTime = false, значения NaN', () {
       final track = parseGpx(File('test/fixtures/hill.gpx').readAsStringSync());
       expect(track.hasTime, isFalse);

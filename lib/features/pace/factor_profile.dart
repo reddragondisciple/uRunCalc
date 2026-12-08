@@ -84,8 +84,6 @@ class SnowProfile {
     required this.slushAboveM,
     required this.dirtFactorMin,
     required this.dirtFactorMax,
-    required this.mudFactorMin,
-    required this.mudFactorMax,
     required this.slushFactorMin,
     required this.slushFactorMax,
   });
@@ -104,8 +102,6 @@ class SnowProfile {
   final double slushAboveM;
   final double dirtFactorMin;
   final double dirtFactorMax;
-  final double mudFactorMin;
-  final double mudFactorMax;
   final double slushFactorMin;
   final double slushFactorMax;
 }
@@ -328,8 +324,6 @@ class FactorProfile {
         slushAboveM: 0.10,
         dirtFactorMin: 1.10,
         dirtFactorMax: 1.15,
-        mudFactorMin: 1.15,
-        mudFactorMax: 1.20,
         slushFactorMin: 1.15,
         slushFactorMax: 1.25,
       ),
@@ -426,7 +420,6 @@ class FactorProfile {
           'dirtBelowM': snow.dirtBelowM,
           'slushAboveM': snow.slushAboveM,
           'dirtFactor': [snow.dirtFactorMin, snow.dirtFactorMax],
-          'mudFactor': [snow.mudFactorMin, snow.mudFactorMax],
           'slushFactor': [snow.slushFactorMin, snow.slushFactorMax],
         },
       },
@@ -514,10 +507,6 @@ class FactorProfile {
             _pair(positive['dirtFactor'], 0) ?? fallback.snow.dirtFactorMin,
         dirtFactorMax:
             _pair(positive['dirtFactor'], 1) ?? fallback.snow.dirtFactorMax,
-        mudFactorMin:
-            _pair(positive['mudFactor'], 0) ?? fallback.snow.mudFactorMin,
-        mudFactorMax:
-            _pair(positive['mudFactor'], 1) ?? fallback.snow.mudFactorMax,
         slushFactorMin:
             _pair(positive['slushFactor'], 0) ?? fallback.snow.slushFactorMin,
         slushFactorMax:

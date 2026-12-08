@@ -220,6 +220,45 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
             )
           : null;
 
+      // Асфальтовый раздел — эталонный забег, а не трек с покрытиями.
+      // Достаточно дистанции и времени; OSM, растр и погода не нужны.
+      if (scenario == CalibrationScenario.city) {
+        final distanceM = track.deviceTotalDistanceM;
+        final timeSec = track.deviceTotalTimeSec;
+        final id = '${DateTime.now().microsecondsSinceEpoch}-$index';
+        final CalibrationBuildResult built;
+        if (distanceM != null && timeSec != null) {
+          built = buildCalibrationReference(
+            id: id,
+            name: file.name,
+            distanceKm: distanceM / 1000,
+            timeSec: timeSec,
+            shoe: shoe,
+            profile: widget.profile,
+            createdAt: startUtc,
+            avgHeartRate: track.averageHeartRate,
+          );
+        } else {
+          // В GPX нет расширений устройства: берём ходовой темп по точкам.
+          built = buildCalibrationTrack(
+            id: id,
+            name: file.name,
+            scenario: scenario,
+            parsed: parsed.parsed!,
+            surfaceRuns: const [],
+            createdAt: startUtc,
+            shoe: shoe,
+            profile: widget.profile,
+          );
+        }
+        if (built.track == null) {
+          errors.add('${file.name}: ${built.error}');
+          continue;
+        }
+        _tracks.add(built.track!);
+        continue;
+      }
+
       // Место старта не зависит от покрытия: запрашиваем его параллельно,
       // чтобы импорт не ждал два сетевых ответа последовательно.
       final placeFuture = _places.lookup(
@@ -284,6 +323,34 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
       _selected.clear();
     });
     if (errors.isNotEmpty) await _showImportErrors(errors);
+  }
+
+  Future<void> _addManualReference() async {
+    if (_busy) return;
+    final value = await showDialog<_ManualReferenceValue>(
+      context: context,
+      builder: (_) => const _ManualReferenceDialog(),
+    );
+    if (value == null || !mounted) return;
+
+    final built = buildCalibrationReference(
+      id: 'manual-${DateTime.now().microsecondsSinceEpoch}',
+      name: value.name,
+      distanceKm: value.distanceKm,
+      timeSec: value.timeSec.toDouble(),
+      shoe: value.shoe,
+      profile: widget.profile,
+    );
+    if (built.track == null) {
+      _showMessage(built.error!);
+      return;
+    }
+    setState(() {
+      _tracks.add(built.track!);
+      _report = null;
+      _selected.clear();
+    });
+    await _store.save(_tracks);
   }
 
   Future<void> _removeTrack(CalibrationTrack track) async {
@@ -498,8 +565,10 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
                         _ScenarioCard(
                           scenario: scenario,
                           tracks: _tracksFor(scenario),
+                          profile: widget.profile,
                           enabled: !_busy,
                           onAdd: () => _addTracks(scenario),
+                          onAddManual: _addManualReference,
                           onRemove: _removeTrack,
                           onEditShoe: _editShoe,
                         ),
@@ -559,16 +628,20 @@ class _ScenarioCard extends StatelessWidget {
   const _ScenarioCard({
     required this.scenario,
     required this.tracks,
+    required this.profile,
     required this.enabled,
     required this.onAdd,
+    required this.onAddManual,
     required this.onRemove,
     required this.onEditShoe,
   });
 
   final CalibrationScenario scenario;
   final List<CalibrationTrack> tracks;
+  final FactorProfile profile;
   final bool enabled;
   final VoidCallback onAdd;
+  final VoidCallback onAddManual;
   final ValueChanged<CalibrationTrack> onRemove;
   final ValueChanged<CalibrationTrack> onEditShoe;
 
@@ -612,7 +685,15 @@ class _ScenarioCard extends StatelessWidget {
                 subtitle: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(_trackSubtitle(track)),
+                    Text(_trackSubtitle(track, profile)),
+                    if (_trackClassLine(track, scenario, profile) != null)
+                      Text(
+                        _trackClassLine(track, scenario, profile)!,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
+                      ),
                     if (track.hasTimeGaps)
                       Text(
                         AppStrings.calibrationTrackGapWarning(
@@ -656,11 +737,29 @@ class _ScenarioCard extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: Padding(
               padding: const EdgeInsets.only(left: 8, bottom: 4),
-              child: TextButton.icon(
-                key: ValueKey('calibration-add-${scenario.key}'),
-                onPressed: enabled ? onAdd : null,
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text(AppStrings.calibrationAddTracks),
+              child: Wrap(
+                spacing: 4,
+                children: [
+                  TextButton.icon(
+                    key: ValueKey('calibration-add-${scenario.key}'),
+                    onPressed: enabled ? onAdd : null,
+                    icon: const Icon(Icons.add, size: 18),
+                    label: Text(
+                      scenario == CalibrationScenario.city
+                          ? AppStrings.calibrationAddReferenceGpx
+                          : AppStrings.calibrationAddTracks,
+                    ),
+                  ),
+                  if (scenario == CalibrationScenario.city)
+                    TextButton.icon(
+                      key: const ValueKey('calibration-add-city-manual'),
+                      onPressed: enabled ? onAddManual : null,
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      label: const Text(
+                        AppStrings.calibrationAddManualReference,
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
@@ -669,16 +768,47 @@ class _ScenarioCard extends StatelessWidget {
     );
   }
 
-  static String _trackSubtitle(CalibrationTrack track) {
-    final pace = formatPaceSeconds(track.flatPaceSecPerKm.round());
+  static String _trackSubtitle(CalibrationTrack track, FactorProfile profile) {
+    final flat = formatPaceSeconds(track.flatPaceSecPerKm.round());
+    final actual = track.actualPaceSecPerKm(profile);
+    final normalized = track.shoe != null && track.shoe != ShoeKind.trail;
     final parts = <String>[
       '${track.movingKm.toStringAsFixed(1)} км',
-      '$pace/км',
+      if (actual != null)
+        AppStrings.calibrationPaceActual(formatPaceSeconds(actual.round())),
+      AppStrings.calibrationPaceFlat(flat, trail: normalized),
       if (track.ascentM > 0) '+${track.ascentM.round()} м',
       if (track.hasAutoSurface)
         'OSM ${(track.classifiedShare * 100).round()}%'
+      else if (track.scenario == CalibrationScenario.city)
+        AppStrings.calibrationReference
       else
         'по разделу',
+    ];
+    return parts.join(' · ');
+  }
+
+  /// Строка целевого класса: показывает, какие именно участки попали в
+  /// коэффициент. Нужна, когда OSM/растр разбили трек на несколько классов.
+  static String? _trackClassLine(
+    CalibrationTrack track,
+    CalibrationScenario scenario,
+    FactorProfile profile,
+  ) {
+    if (!track.hasAutoSurface) return null;
+    final target = scenario.targetSurface;
+    if (target == null) return null;
+    final aggregate = track.classes[target];
+    if (aggregate == null) return null;
+    final actual = track.classActualPaceSecPerKm(target, profile);
+    final flat = formatPaceSeconds(aggregate.flatPaceSecPerKm.round());
+    final normalized = track.shoe != null && track.shoe != ShoeKind.trail;
+    final parts = <String>[
+      '${surfaceTypeLabel(target)}: '
+          '${(aggregate.distanceM / 1000).toStringAsFixed(1)} км',
+      if (actual != null)
+        AppStrings.calibrationPaceActual(formatPaceSeconds(actual.round())),
+      AppStrings.calibrationPaceFlat(flat, trail: normalized),
     ];
     return parts.join(' · ');
   }
@@ -786,6 +916,14 @@ class _ResultsCard extends StatelessWidget {
                 style: const TextStyle(color: AppColors.warning, fontSize: 12),
               ),
             ),
+          if (report.factors.isNotEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
+              child: Text(
+                AppStrings.calibrationFactorHint,
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ),
           for (final factor in report.factors)
             _FactorTile(
               factor: factor,
@@ -841,6 +979,18 @@ class _FactorTile extends StatelessWidget {
     final details =
         '$method · ${factor.trackCount} трек(ов) · '
         '${factor.distanceKm.toStringAsFixed(1)} км · $quality';
+    final alternative = factor.alternative;
+    final alternativeLabel = alternative == null
+        ? null
+        : alternative.method == CalibrationMethod.withinTrack
+        ? AppStrings.calibrationWithinTrack
+        : AppStrings.calibrationBaseline;
+    final alternativeDetails = alternative == null
+        ? null
+        : '$alternativeLabel: '
+              '${alternative.factor.toStringAsFixed(2)} · '
+              '${alternative.trackCount} трек(ов) · '
+              '${alternative.distanceKm.toStringAsFixed(1)} км';
     final value =
         '${factor.factor.toStringAsFixed(2)}$interval '
         '(сейчас ${current.toStringAsFixed(2)})';
@@ -858,6 +1008,11 @@ class _FactorTile extends StatelessWidget {
         children: [
           Text(value, style: const TextStyle(fontSize: 13)),
           Text(details, style: TextStyle(fontSize: 11, color: color)),
+          if (alternativeDetails != null)
+            Text(
+              alternativeDetails,
+              style: const TextStyle(fontSize: 11, color: Colors.grey),
+            ),
         ],
       ),
       dense: true,
@@ -887,6 +1042,144 @@ class _CheckTile extends StatelessWidget {
         '${AppStrings.calibrationMountainCheck}',
         style: const TextStyle(fontSize: 12),
       ),
+    );
+  }
+}
+
+class _ManualReferenceValue {
+  const _ManualReferenceValue({
+    required this.name,
+    required this.distanceKm,
+    required this.timeSec,
+    required this.shoe,
+  });
+
+  final String name;
+  final double distanceKm;
+  final int timeSec;
+  final ShoeKind shoe;
+}
+
+class _ManualReferenceDialog extends StatefulWidget {
+  const _ManualReferenceDialog();
+
+  @override
+  State<_ManualReferenceDialog> createState() => _ManualReferenceDialogState();
+}
+
+class _ManualReferenceDialogState extends State<_ManualReferenceDialog> {
+  final TextEditingController _name = TextEditingController(
+    text: AppStrings.calibrationManualDefaultName,
+  );
+  final TextEditingController _distance = TextEditingController();
+  final TextEditingController _time = TextEditingController();
+  ShoeKind _shoe = ShoeKind.trail;
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _distance.dispose();
+    _time.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final distance = parseDecimal(_distance.text);
+    final time = parseRaceDuration(_time.text);
+    if (distance == null || distance <= 0) {
+      setState(() => _error = AppStrings.calibrationManualInvalidDistance);
+      return;
+    }
+    if (time == null || time <= 0) {
+      setState(() => _error = AppStrings.calibrationManualInvalidTime);
+      return;
+    }
+    final name = _name.text.trim();
+    Navigator.pop(
+      context,
+      _ManualReferenceValue(
+        name: name.isEmpty ? AppStrings.calibrationManualDefaultName : name,
+        distanceKm: distance,
+        timeSec: time,
+        shoe: _shoe,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text(AppStrings.calibrationManualReferenceTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              key: const ValueKey('manual-reference-name'),
+              controller: _name,
+              decoration: const InputDecoration(
+                labelText: AppStrings.calibrationManualName,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const ValueKey('manual-reference-distance'),
+              controller: _distance,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: AppStrings.calibrationManualDistance,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const ValueKey('manual-reference-time'),
+              controller: _time,
+              keyboardType: TextInputType.datetime,
+              decoration: const InputDecoration(
+                labelText: AppStrings.calibrationManualTime,
+                hintText: AppStrings.calibrationManualTimeHint,
+              ),
+            ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<ShoeKind>(
+              key: const ValueKey('manual-reference-shoe'),
+              initialValue: _shoe,
+              decoration: const InputDecoration(
+                labelText: AppStrings.calibrationShoesTitle,
+              ),
+              items: [
+                for (final kind in ShoeKind.values)
+                  DropdownMenuItem(value: kind, child: Text(_shoeLabel(kind))),
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => _shoe = value);
+              },
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: const TextStyle(color: AppColors.warning, fontSize: 12),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text(AppStrings.cancel),
+        ),
+        FilledButton(
+          key: const ValueKey('manual-reference-add'),
+          onPressed: _submit,
+          child: const Text(AppStrings.add),
+        ),
+      ],
     );
   }
 }

@@ -394,18 +394,6 @@ List<_FactorEntry> _buildEntries(FactorProfile p) {
     'dirtFactor',
     1,
   ], p.snow.dirtFactorMax);
-  add('Погода: снег (плюс)', 'Грязь от', [
-    'snow',
-    'positiveTemp',
-    'mudFactor',
-    0,
-  ], p.snow.mudFactorMin);
-  add('Погода: снег (плюс)', 'Грязь до', [
-    'snow',
-    'positiveTemp',
-    'mudFactor',
-    1,
-  ], p.snow.mudFactorMax);
   add('Погода: снег (плюс)', 'Слякоть от', [
     'snow',
     'positiveTemp',

@@ -21,6 +21,7 @@ CalibrationTrack _city({double gapKm = 0}) {
     gapKm: gapKm,
     ascentM: 20,
     flatPaceSecPerKm: 300,
+    timedPaceSecPerKm: 310,
     classifiedShare: 1,
     classes: const {
       SurfaceType.asphalt: CalibrationAggregate(
@@ -101,8 +102,11 @@ void main() {
     expect(find.textContaining('ср. пульс 150'), findsOneWidget);
     expect(find.textContaining('погода:'), findsOneWidget);
     expect(find.textContaining('снег'), findsNothing);
+    expect(find.textContaining('факт. 5:10/км'), findsOneWidget);
+    expect(find.textContaining('ровный 5:00/км'), findsWidgets);
+    expect(find.textContaining('Асфальт: 10.0 км'), findsOneWidget);
     expect(
-      find.text('10.0 км из 12.5 км — в файле пропуски времени'),
+      find.text('10.0 км из 12.5 км — в файле пропуски времени или скачки GPS'),
       findsOneWidget,
     );
 
@@ -114,6 +118,7 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.byKey(const ValueKey('calibration-results')), findsOneWidget);
+    expect(find.text(AppStrings.calibrationFactorHint), findsOneWidget);
     expect(find.text('Грунт'), findsOneWidget);
     expect(find.textContaining('1.10'), findsWidgets);
 
@@ -131,6 +136,48 @@ void main() {
 
     expect(applied, isNotNull);
     expect(applied!.surface[SurfaceType.dirt], closeTo(1.10, 0.001));
+  });
+
+  testWidgets('асфальтовый эталон добавляется вручную', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(
+      MaterialApp(home: CalibrationScreen(profile: FactorProfile.defaults())),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('calibration-add-city-manual')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(AppStrings.calibrationManualReferenceTitle),
+      findsOneWidget,
+    );
+
+    await tester.enterText(
+      find.byKey(const ValueKey('manual-reference-distance')),
+      '10',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('manual-reference-time')),
+      '1:00:00',
+    );
+    await tester.tap(find.byKey(const ValueKey('manual-reference-add')));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('10.0 км'), findsOneWidget);
+    expect(find.textContaining('6:00/км'), findsWidgets);
+    expect(
+      find.textContaining(AppStrings.calibrationReference),
+      findsOneWidget,
+    );
+
+    final stored = await SharedPreferences.getInstance();
+    final saved = CalibrationTrack.tryFromJson(
+      jsonDecode(stored.getString(CalibrationTrackStore.tracksKey)!).first,
+    )!;
+    expect(saved.scenario, CalibrationScenario.city);
+    expect(saved.movingKm, closeTo(10, 1e-9));
+    expect(saved.timedPaceSecPerKm, closeTo(360, 1e-6));
+    expect(saved.flatPaceSecPerKm, closeTo(360, 1e-6));
   });
 
   testWidgets('тип обуви выбирается при загрузке и правится в карточке', (

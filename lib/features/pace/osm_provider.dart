@@ -674,7 +674,24 @@ List<_Bounds> _corridorBounds(List<TrackSamplePoint> points) {
   var start = 0;
   for (var i = 1; i < points.length; i++) {
     final span = points[i].distanceM - points[start].distanceM;
-    if (span >= segmentM || i == points.length - 1) {
+    final jump =
+        _meters(
+          points[i - 1].lat,
+          points[i - 1].lon,
+          points[i].lat,
+          points[i].lon,
+        ) >
+        500;
+    final atEnd = i == points.length - 1;
+    if (jump) {
+      // Скачок координат — пауза, переезд или GPS-телепорт. Не тянем
+      // рамку через весь город: запрашиваем части маршрута отдельно.
+      raw.add(_boundsOf(points.sublist(start, i)));
+      start = i;
+      if (atEnd) raw.add(_boundsOf(points.sublist(i)));
+      continue;
+    }
+    if (span >= segmentM || atEnd) {
       raw.add(_boundsOf(points.sublist(start, i + 1)));
       start = i;
     }

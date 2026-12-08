@@ -29,8 +29,10 @@ const double calibrationMinClassTotalM = 1000;
 const double calibrationMinTrackM = 1000;
 
 /// Стопки: разрыв больше 60 с или скорость ниже 0.7 м/с не считаем бегом.
+/// Скачок быстрее 12 м/с — это GPS-телепорт, а не бег.
 const double calibrationMaxGapSec = 60;
 const double calibrationMinSpeedMps = 0.7;
+const double calibrationMaxSpeedMps = 12.0;
 const double calibrationMinIntervalM = 0.5;
 
 /// Сценарий загрузки треков.
@@ -200,6 +202,7 @@ class CalibrationTrack {
     required this.ascentM,
     required this.flatPaceSecPerKm,
     required this.classifiedShare,
+    this.timedPaceSecPerKm,
     required this.classes,
     required this.createdAt,
     this.gapKm = 0,
@@ -217,6 +220,51 @@ class CalibrationTrack {
   final double movingKm;
   final double ascentM;
   final double flatPaceSecPerKm;
+
+  /// Фактический темп по интервалам с корректным временем, без GAP и без
+  /// приведения к трейловым кроссовкам. Нужен для карточки: ровный темп
+  /// может быть заметно быстрее, если трек записан в дорожных кроссовках.
+  /// `null` — старая сводка, где это поле не сохранялось.
+  final double? timedPaceSecPerKm;
+
+  /// Фактический темп для карточки. Новые сводки хранят его напрямую; у
+  /// старых восстанавливаем из агрегатов по классам и текущей обуви, чтобы
+  /// пояснение работало и без повторного импорта GPX.
+  double? actualPaceSecPerKm(FactorProfile profile) {
+    final stored = timedPaceSecPerKm;
+    if (stored != null) return stored;
+    if (classes.isEmpty) return null;
+    var seconds = 0.0;
+    var distance = 0.0;
+    for (final entry in classes.entries) {
+      final divisor = calibrationShoeFactor(
+        shoe: shoe,
+        scenario: scenario,
+        surface: entry.key,
+        profile: profile,
+      );
+      seconds += entry.value.flatSec * divisor;
+      distance += entry.value.distanceM;
+    }
+    return distance > 0 ? seconds / distance * 1000 : null;
+  }
+
+  /// Фактический темп класса покрытия: обратное приведение к обуви трека.
+  double? classActualPaceSecPerKm(SurfaceType type, FactorProfile profile) {
+    final aggregate = classes[type];
+    if (aggregate == null ||
+        aggregate.distanceM <= 0 ||
+        aggregate.flatPaceSecPerKm <= 0) {
+      return null;
+    }
+    final divisor = calibrationShoeFactor(
+      shoe: shoe,
+      scenario: scenario,
+      surface: type,
+      profile: profile,
+    );
+    return aggregate.flatPaceSecPerKm * divisor;
+  }
 
   /// Длина интервалов, выпавших из расчёта из-за разрыва во времени
   /// (пауза, переезд, склейка файлов), км.
@@ -314,6 +362,7 @@ class CalibrationTrack {
       ascentM: ascentM,
       flatPaceSecPerKm: pace,
       classifiedShare: classifiedShare,
+      timedPaceSecPerKm: timedPaceSecPerKm,
       classes: nextClasses,
       createdAt: createdAt,
       gapKm: gapKm,
@@ -333,6 +382,7 @@ class CalibrationTrack {
     'movingKm': movingKm,
     'ascentM': ascentM,
     'flatPace': flatPaceSecPerKm,
+    if (timedPaceSecPerKm != null) 'timedPace': timedPaceSecPerKm,
     if (gapKm > 0) 'gapKm': gapKm,
     'classified': classifiedShare,
     'classes': {
@@ -384,6 +434,7 @@ class CalibrationTrack {
       ascentM: ascentM,
       flatPaceSecPerKm: flatPace,
       classifiedShare: _double(raw['classified']) ?? 0,
+      timedPaceSecPerKm: _positive(raw['timedPace']),
       classes: classes,
       createdAt: createdMs == null
           ? DateTime.fromMillisecondsSinceEpoch(0)
@@ -456,6 +507,7 @@ CalibrationBuildResult buildCalibrationTrack({
   final classes = <SurfaceType, CalibrationAggregate>{};
   var movingM = 0.0;
   var timedM = 0.0;
+  var timedSec = 0.0;
   var gapM = 0.0;
   var flatSec = 0.0;
   var classifiedM = 0.0;
@@ -475,11 +527,18 @@ CalibrationBuildResult buildCalibrationTrack({
       gapM += d;
       continue;
     }
+    if (d / dt > calibrationMaxSpeedMps) {
+      // GPS-телепорт: расстояние есть, но бежать с такой скоростью нельзя.
+      // Не даём скачку раздуть дистанцию и занизить темп.
+      gapM += d;
+      continue;
+    }
 
     // Дистанцию для карточки считаем только по интервалам с корректным
     // временем. Иначе сегмент без времени раздувает «всего км», хотя в
     // прогноз он не попадает.
     timedM += d;
+    timedSec += dt;
     if (d < calibrationMinIntervalM || d / dt < calibrationMinSpeedMps) {
       continue;
     }
@@ -529,6 +588,7 @@ CalibrationBuildResult buildCalibrationTrack({
       ascentM: parsed.totalAscentM,
       flatPaceSecPerKm: flatSec / movingM * 1000,
       classifiedShare: movingM > 0 ? classifiedM / movingM : 0,
+      timedPaceSecPerKm: timedM > 0 ? timedSec / timedM * 1000 : null,
       classes: classes,
       createdAt: createdAt ?? DateTime.now(),
       gapKm: gapM / 1000,
@@ -536,6 +596,66 @@ CalibrationBuildResult buildCalibrationTrack({
       region: region,
       avgHeartRate: track.averageHeartRate,
       weather: weather,
+      shoe: shoe,
+    ),
+  );
+}
+
+/// Собирает эталонный асфальтовый забег из дистанции и времени.
+///
+/// Для городского раздела не нужно разбирать покрытие: пользователь знает
+/// дистанцию и время, а трек нужен только чтобы их подставить. Темп
+/// приводится к трейловым кроссовкам тем же множителем обуви, что и у
+/// остальных треков.
+CalibrationBuildResult buildCalibrationReference({
+  required String id,
+  required String name,
+  required double distanceKm,
+  required double timeSec,
+  ShoeKind? shoe,
+  FactorProfile? profile,
+  DateTime? createdAt,
+  double? avgHeartRate,
+}) {
+  if (!distanceKm.isFinite || distanceKm <= 0) {
+    return const CalibrationBuildResult.failure(
+      'Дистанция должна быть больше нуля.',
+    );
+  }
+  if (!timeSec.isFinite || timeSec <= 0) {
+    return const CalibrationBuildResult.failure(
+      'Время должно быть больше нуля.',
+    );
+  }
+
+  final factors = profile ?? FactorProfile.defaults();
+  final actualPace = timeSec / distanceKm;
+  final divisor = calibrationShoeFactor(
+    shoe: shoe,
+    scenario: CalibrationScenario.city,
+    surface: SurfaceType.asphalt,
+    profile: factors,
+  );
+  final distanceM = distanceKm * 1000;
+  return CalibrationBuildResult.track(
+    CalibrationTrack(
+      id: id,
+      name: name,
+      scenario: CalibrationScenario.city,
+      totalKm: distanceKm,
+      movingKm: distanceKm,
+      ascentM: 0,
+      flatPaceSecPerKm: actualPace / divisor,
+      timedPaceSecPerKm: actualPace,
+      classifiedShare: 0,
+      classes: {
+        SurfaceType.asphalt: CalibrationAggregate(
+          distanceM: distanceM,
+          flatSec: timeSec / divisor,
+        ),
+      },
+      createdAt: createdAt ?? DateTime.now(),
+      avgHeartRate: avgHeartRate,
       shoe: shoe,
     ),
   );
@@ -559,6 +679,7 @@ class CalibrationFactor {
     this.low,
     this.high,
     this.scenarioLabel,
+    this.alternative,
   });
 
   final SurfaceType surface;
@@ -570,6 +691,25 @@ class CalibrationFactor {
   final double? low;
   final double? high;
   final String? scenarioLabel;
+
+  /// Альтернативная оценка того же покрытия. Основная — сравнение с
+  /// городским эталоном; внутритрековая остаётся справочной и не заменяет её.
+  final CalibrationFactor? alternative;
+
+  CalibrationFactor withAlternative(CalibrationFactor alternative) {
+    return CalibrationFactor(
+      surface: surface,
+      factor: factor,
+      method: method,
+      trackCount: trackCount,
+      distanceKm: distanceKm,
+      quality: quality,
+      low: low,
+      high: high,
+      scenarioLabel: scenarioLabel,
+      alternative: alternative,
+    );
+  }
 
   bool get hasInterval => low != null && high != null;
 
@@ -638,13 +778,17 @@ class CalibrationEngine {
 
     final within = _fitWithinTrack(tracks, bootstrap);
     final baseline = _fitBaseline(tracks, city, bootstrap);
+    final withinBySurface = <SurfaceType, CalibrationFactor>{
+      for (final factor in within) factor.surface: factor,
+    };
     final bySurface = <SurfaceType, CalibrationFactor>{};
+    // Асфальтовый эталон — единственная основная опора. Внутритрековая
+    // оценка показывается только рядом с ней, как проверка.
     for (final factor in baseline) {
-      bySurface[factor.surface] = factor;
-    }
-    // Внутритрековая оценка надёжнее: она не смешивает разные дни.
-    for (final factor in within) {
-      bySurface[factor.surface] = factor;
+      final alternative = withinBySurface[factor.surface];
+      bySurface[factor.surface] = alternative == null
+          ? factor
+          : factor.withAlternative(alternative);
     }
     final factors = bySurface.values.toList()
       ..sort((a, b) => a.surface.index.compareTo(b.surface.index));
@@ -820,16 +964,29 @@ class CalibrationEngine {
           high: high,
           method: CalibrationMethod.baseline,
           trackCount: group.length,
-          distanceKm: group.fold<double>(
-            0,
-            (sum, track) => sum + track.movingKm,
-          ),
+          distanceKm: _classDistanceKm(group, target),
           quality: quality,
           scenarioLabel: scenario.label,
         ),
       );
     }
     return result;
+  }
+
+  /// Длина целевого класса в группе: именно она участвует в среднем.
+  static double _classDistanceKm(
+    List<CalibrationTrack> tracks,
+    SurfaceType target,
+  ) {
+    var distanceM = 0.0;
+    for (final track in tracks) {
+      if (track.classes.isEmpty) {
+        distanceM += track.movingKm * 1000;
+      } else {
+        distanceM += track.classes[target]?.distanceM ?? 0;
+      }
+    }
+    return distanceM / 1000;
   }
 
   static List<CalibrationCheck> _mountainChecks(
@@ -873,33 +1030,40 @@ class CalibrationEngine {
     ];
   }
 
-  /// Средний лог темпа по покрытию, если его хватает; иначе по треку целиком.
+  /// Средний лог темпа по классу покрытия.
+  ///
+  /// Если у трека есть классы, берётся только целевой класс: асфальтовые
+  /// участки грязевого трека не должны становиться опорой. Для старых сводок
+  /// и треков без авто-покрытия классы пусты — тогда используется темп всего
+  /// трека.
   static double? _meanLogPace(
     List<CalibrationTrack> tracks,
     SurfaceType? surface,
   ) {
     var weighted = 0.0;
     var weight = 0.0;
-    if (surface != null) {
-      for (final track in tracks) {
-        final aggregate = track.classes[surface];
-        if (aggregate == null || aggregate.distanceM < calibrationMinClassM) {
+    for (final track in tracks) {
+      if (surface == null || track.classes.isEmpty) {
+        if (!track.flatPaceSecPerKm.isFinite ||
+            track.flatPaceSecPerKm <= 0 ||
+            track.movingKm <= 0) {
           continue;
         }
-        weighted += math.log(aggregate.flatPaceSecPerKm) * aggregate.distanceM;
-        weight += aggregate.distanceM;
+        final distanceM = track.movingKm * 1000;
+        weighted += math.log(track.flatPaceSecPerKm) * distanceM;
+        weight += distanceM;
+        continue;
       }
-      if (weight < calibrationMinClassTotalM) {
-        weighted = 0;
-        weight = 0;
+      final aggregate = track.classes[surface];
+      if (aggregate == null ||
+          aggregate.distanceM < calibrationMinClassM ||
+          aggregate.flatPaceSecPerKm <= 0) {
+        continue;
       }
+      weighted += math.log(aggregate.flatPaceSecPerKm) * aggregate.distanceM;
+      weight += aggregate.distanceM;
     }
-    if (weight == 0) {
-      for (final track in tracks) {
-        weighted += math.log(track.flatPaceSecPerKm) * track.movingKm;
-        weight += track.movingKm;
-      }
-    }
+    if (surface != null && weight < calibrationMinClassTotalM) return null;
     if (weight <= 0) return null;
     return weighted / weight;
   }
@@ -1108,4 +1272,9 @@ SurfaceType? _surfaceFromName(String name) {
 double? _double(dynamic value) {
   if (value is num && value.isFinite) return value.toDouble();
   return null;
+}
+
+double? _positive(dynamic value) {
+  final parsed = _double(value);
+  return parsed != null && parsed > 0 ? parsed : null;
 }

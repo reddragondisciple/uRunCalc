@@ -390,8 +390,8 @@ void main() {
     expect(run.wetness, Wetness.saturated);
     expect(run.type, SurfaceType.mud);
     expect(run.shoeFactor, closeTo(1.23, 0.001));
-    // 1.45 × 1.20 × 1.23 выходит за верхний предел и зажимается в 2.00.
-    expect(run.factor, closeTo(2.0, 0.001));
+    // 1.45 × 1.23 × тепло 1.01: влажность уже внутри типа mud.
+    expect(run.factor, closeTo(1.45 * 1.23 * 1.01, 0.001));
   });
 
   test('heat uses apparent temperature', () async {

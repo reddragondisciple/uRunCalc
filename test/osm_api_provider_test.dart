@@ -137,6 +137,65 @@ void main() {
       expect(data.warning, isNull);
     });
 
+    test('скачок координат не растягивает bbox на весь город', () async {
+      final bboxes = <List<double>>[];
+      final provider = OsmApiProvider(
+        client: MockClient((request) async {
+          bboxes.add(
+            request.url.queryParameters['bbox']!
+                .split(',')
+                .map(double.parse)
+                .toList(),
+          );
+          return http.Response(_placeXml(), 200);
+        }),
+      );
+
+      await provider.fetch(
+        points: const [
+          TrackSamplePoint(
+            index: 0,
+            distanceM: 0,
+            lat: 56.40,
+            lon: 40.40,
+            elevationM: 100,
+          ),
+          TrackSamplePoint(
+            index: 1,
+            distanceM: 100,
+            lat: 56.401,
+            lon: 40.401,
+            elevationM: 100,
+          ),
+          TrackSamplePoint(
+            index: 2,
+            distanceM: 13000,
+            lat: 56.50,
+            lon: 40.50,
+            elevationM: 100,
+          ),
+          TrackSamplePoint(
+            index: 3,
+            distanceM: 13100,
+            lat: 56.501,
+            lon: 40.501,
+            elevationM: 100,
+          ),
+        ],
+      );
+
+      expect(bboxes, isNotEmpty);
+      for (final bbox in bboxes) {
+        final minLat = bbox[1];
+        final maxLat = bbox[3];
+        expect(
+          minLat < 56.45 && maxLat > 56.45,
+          isFalse,
+          reason: 'рамка $bbox накрыла обе части маршрута',
+        );
+      }
+    });
+
     test('bbox для OSM API идёт в порядке lon,lat', () async {
       late Uri requested;
       final provider = OsmApiProvider(

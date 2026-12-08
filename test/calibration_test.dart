@@ -89,9 +89,67 @@ void main() {
 
       final track = built.track!;
       expect(track.flatPaceSecPerKm, closeTo(300, 1));
+      expect(track.timedPaceSecPerKm, closeTo(300, 1));
       expect(track.classifiedShare, closeTo(1, 0.01));
       expect(track.classes[SurfaceType.asphalt]!.distanceM, closeTo(500, 1));
       expect(track.classes[SurfaceType.dirt]!.distanceM, closeTo(600, 1));
+    });
+
+    test('фактический темп не меняется от обуви, ровный — меняется', () {
+      final parsed = parseTrackContent(
+        content: _gpx(),
+        withCandidates: false,
+      ).parsed!;
+      final road = buildCalibrationTrack(
+        id: 'road',
+        name: 'road.gpx',
+        scenario: CalibrationScenario.city,
+        parsed: parsed,
+        shoe: ShoeKind.road,
+      ).track!;
+      final trail = buildCalibrationTrack(
+        id: 'trail',
+        name: 'trail.gpx',
+        scenario: CalibrationScenario.city,
+        parsed: parsed,
+        shoe: ShoeKind.trail,
+      ).track!;
+
+      expect(road.timedPaceSecPerKm, closeTo(300, 1));
+      expect(trail.timedPaceSecPerKm, closeTo(300, 1));
+      // В дорожных кроссовках на асфальте ровный темп приводится к более
+      // медленному эталону трейловых.
+      expect(road.flatPaceSecPerKm, closeTo(300 / 0.95, 1));
+      expect(trail.flatPaceSecPerKm, closeTo(300, 1));
+      expect(
+        road.classActualPaceSecPerKm(
+          SurfaceType.asphalt,
+          FactorProfile.defaults(),
+        ),
+        closeTo(300, 1),
+      );
+    });
+
+    test('старая сводка восстанавливает фактический темп из агрегатов', () {
+      final parsed = parseTrackContent(
+        content: _gpx(),
+        withCandidates: false,
+      ).parsed!;
+      final road = buildCalibrationTrack(
+        id: 'road',
+        name: 'road.gpx',
+        scenario: CalibrationScenario.city,
+        parsed: parsed,
+        shoe: ShoeKind.road,
+      ).track!;
+      final legacy = Map<String, dynamic>.from(road.toJson())
+        ..remove('timedPace');
+      final old = CalibrationTrack.tryFromJson(legacy)!;
+      final profile = FactorProfile.defaults();
+
+      expect(old.timedPaceSecPerKm, isNull);
+      expect(old.flatPaceSecPerKm, closeTo(300 / 0.95, 1));
+      expect(old.actualPaceSecPerKm(profile), closeTo(300, 1));
     });
 
     test('запоминает длину разрывов времени', () {
@@ -207,6 +265,59 @@ void main() {
       expect(road.classes.keys, [SurfaceType.mud]);
     });
 
+    test('эталонный забег считается из дистанции и времени', () {
+      final profile = FactorProfile.defaults();
+      final built = buildCalibrationReference(
+        id: 'city',
+        name: 'city.gpx',
+        distanceKm: 21.61,
+        timeSec: 8789,
+        shoe: ShoeKind.road,
+        profile: profile,
+      );
+
+      final track = built.track!;
+      final actual = 8789 / 21.61;
+      expect(track.scenario, CalibrationScenario.city);
+      expect(track.movingKm, closeTo(21.61, 1e-9));
+      expect(track.timedPaceSecPerKm, closeTo(actual, 1e-6));
+      expect(track.flatPaceSecPerKm, closeTo(actual / 0.95, 1e-6));
+      expect(track.classes[SurfaceType.asphalt], isNotNull);
+      expect(track.classifiedShare, 0);
+      expect(track.hasAutoSurface, isFalse);
+
+      final trail = buildCalibrationReference(
+        id: 'city',
+        name: 'city.gpx',
+        distanceKm: 21.61,
+        timeSec: 8789,
+        shoe: ShoeKind.trail,
+        profile: profile,
+      ).track!;
+      expect(trail.flatPaceSecPerKm, closeTo(actual, 1e-6));
+    });
+
+    test('эталонный забег отклоняет пустые значения', () {
+      expect(
+        buildCalibrationReference(
+          id: 'a',
+          name: 'a',
+          distanceKm: 0,
+          timeSec: 1000,
+        ).error,
+        contains('Дистанция'),
+      );
+      expect(
+        buildCalibrationReference(
+          id: 'a',
+          name: 'a',
+          distanceKm: 10,
+          timeSec: 0,
+        ).error,
+        contains('Время'),
+      );
+    });
+
     test('трек без времени отклоняется', () {
       const gpx =
           '<gpx><trk><trkseg>'
@@ -289,7 +400,7 @@ void main() {
       expect(dirt.quality, CalibrationQuality.rough);
     });
 
-    test('внутритрековый контраст восстанавливает отношение', () {
+    test('городской эталон важнее внутритрекового контраста', () {
       final report = CalibrationEngine.fit([
         _track(
           id: 'a',
@@ -311,12 +422,14 @@ void main() {
 
       final dirt = report.factors.single;
       expect(dirt.surface, SurfaceType.dirt);
-      expect(dirt.factor, closeTo(1.10, 0.02));
-      expect(dirt.method, CalibrationMethod.withinTrack);
-      expect(dirt.hasInterval, isTrue);
+      expect(dirt.factor, closeTo(341 / 300, 0.02));
+      expect(dirt.method, CalibrationMethod.baseline);
+      expect(dirt.alternative, isNotNull);
+      expect(dirt.alternative!.factor, closeTo(1.10, 0.02));
+      expect(dirt.alternative!.method, CalibrationMethod.withinTrack);
     });
 
-    test('внутритрековая оценка важнее сравнения с эталоном', () {
+    test('внутритрековая оценка остаётся справочной', () {
       final report = CalibrationEngine.fit([
         _track(
           id: 'city',
@@ -334,8 +447,36 @@ void main() {
       ]);
 
       final dirt = report.factors.single;
-      expect(dirt.factor, closeTo(1.10, 0.02));
-      expect(dirt.method, CalibrationMethod.withinTrack);
+      expect(dirt.factor, closeTo(400 / 300, 0.01));
+      expect(dirt.method, CalibrationMethod.baseline);
+      expect(dirt.alternative, isNotNull);
+      expect(dirt.alternative!.factor, closeTo(1.10, 0.02));
+      expect(dirt.alternative!.method, CalibrationMethod.withinTrack);
+    });
+
+    test('для грязи берётся класс mud, а не асфальт того же трека', () {
+      final report = CalibrationEngine.fit([
+        _track(
+          id: 'city',
+          scenario: CalibrationScenario.city,
+          classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
+        ),
+        _track(
+          id: 'mud',
+          scenario: CalibrationScenario.mud,
+          classes: {
+            SurfaceType.asphalt: (km: 5, pace: 330),
+            SurfaceType.mud: (km: 10, pace: 400),
+          },
+        ),
+      ]);
+
+      final mud = report.factors.single;
+      expect(mud.surface, SurfaceType.mud);
+      expect(mud.factor, closeTo(400 / 300, 0.02));
+      expect(mud.method, CalibrationMethod.baseline);
+      expect(mud.alternative, isNotNull);
+      expect(mud.alternative!.factor, closeTo(400 / 330, 0.02));
     });
 
     test('несвязанный класс уходит в сравнение с эталоном', () {
@@ -395,14 +536,33 @@ void main() {
         SurfaceType.dirt: (km: 2, pace: 350),
       },
     );
-    final restored = CalibrationTrack.tryFromJson(track.toJson())!;
-    expect(restored.id, track.id);
-    expect(restored.scenario, track.scenario);
-    expect(restored.movingKm, closeTo(track.movingKm, 1e-9));
+    final withTimed = CalibrationTrack(
+      id: track.id,
+      name: track.name,
+      scenario: track.scenario,
+      totalKm: track.totalKm,
+      movingKm: track.movingKm,
+      ascentM: track.ascentM,
+      flatPaceSecPerKm: track.flatPaceSecPerKm,
+      timedPaceSecPerKm: 390,
+      classifiedShare: track.classifiedShare,
+      classes: track.classes,
+      createdAt: track.createdAt,
+    );
+    final restored = CalibrationTrack.tryFromJson(withTimed.toJson())!;
+    expect(restored.id, withTimed.id);
+    expect(restored.scenario, withTimed.scenario);
+    expect(restored.movingKm, closeTo(withTimed.movingKm, 1e-9));
+    expect(restored.timedPaceSecPerKm, closeTo(390, 1e-9));
     expect(
       restored.classes[SurfaceType.mud]!.flatPaceSecPerKm,
       closeTo(400, 1e-9),
     );
+
+    // Старые сводки без фактического темпа читаются, поле остаётся пустым.
+    final legacy = Map<String, dynamic>.from(withTimed.toJson())
+      ..remove('timedPace');
+    expect(CalibrationTrack.tryFromJson(legacy)!.timedPaceSecPerKm, isNull);
   });
 
   test('CalibrationTrack хранит длину разрывов и читает старый JSON', () {

@@ -35,6 +35,7 @@ GpxTrack parseGpx(String source) {
   final waypoints = readGpxWaypoints(root);
 
   List<List<XmlElement>>? segments;
+  XmlElement? trackElement;
   for (final trk in _children(root, 'trk')) {
     final candidates = [
       for (final seg in _children(trk, 'trkseg'))
@@ -42,6 +43,7 @@ GpxTrack parseGpx(String source) {
     ];
     if (candidates.any((points) => points.isNotEmpty)) {
       segments = candidates;
+      trackElement = trk;
       break;
     }
   }
@@ -102,6 +104,7 @@ GpxTrack parseGpx(String source) {
     throw const GpxFormatException('Слишком мало точек для трека');
   }
 
+  final totals = _trackTotals(trackElement);
   return GpxTrack(
     lats: Float64List.fromList(lats),
     lons: Float64List.fromList(lons),
@@ -111,7 +114,27 @@ GpxTrack parseGpx(String source) {
     segmentStarts: segmentStarts,
     waypoints: waypoints,
     droppedPoints: dropped,
+    deviceTotalDistanceM: totals.distanceM,
+    deviceTotalTimeSec: totals.timeSec,
   );
+}
+
+/// Итоги из `<extensions>` первого трека: `totalDistance`, `totalTime`.
+({double? distanceM, double? timeSec}) _trackTotals(XmlElement? track) {
+  if (track == null) return (distanceM: null, timeSec: null);
+  double? distance;
+  double? time;
+  for (final extensions in _children(track, 'extensions')) {
+    distance ??= _positiveDouble(_childText(extensions, 'totalDistance'));
+    time ??= _positiveDouble(_childText(extensions, 'totalTime'));
+  }
+  return (distanceM: distance, timeSec: time);
+}
+
+double? _positiveDouble(String? raw) {
+  if (raw == null) return null;
+  final value = double.tryParse(raw.trim());
+  return value != null && value.isFinite && value > 0 ? value : null;
 }
 
 /// GPX-файл с точками: чекпойнты или знаковые места.

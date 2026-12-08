@@ -173,7 +173,34 @@ void main() {
               profile: profile,
             ) *
             trailMud,
-        closeTo(1.74, 0.001),
+        closeTo(1.45, 0.001),
+      );
+    });
+
+    test('snow and ice do not multiply wetness again', () {
+      expect(
+        surfaceFactor(
+          surface: SurfaceType.snowPacked,
+          wetness: Wetness.saturated,
+          profile: profile,
+        ),
+        closeTo(1.35, 0.001),
+      );
+      expect(
+        surfaceFactor(
+          surface: SurfaceType.snowDeep,
+          wetness: Wetness.saturated,
+          profile: profile,
+        ),
+        closeTo(1.90, 0.001),
+      );
+      expect(
+        surfaceFactor(
+          surface: SurfaceType.ice,
+          wetness: Wetness.saturated,
+          profile: profile,
+        ),
+        closeTo(1.55, 0.001),
       );
     });
   });
@@ -188,7 +215,6 @@ void main() {
           urbanity: 0,
           roadClass: RoadClass.unpaved,
           groomed: false,
-          wetness: Wetness.dry,
           profile: profile,
         ),
         1.00,
@@ -203,7 +229,6 @@ void main() {
         urbanity: 0,
         roadClass: RoadClass.unpaved,
         groomed: false,
-        wetness: Wetness.dry,
         profile: profile,
       );
       // 1 + 0.21 × 0.30 × 2.20 ≈ 1.139
@@ -218,7 +243,6 @@ void main() {
         urbanity: 0,
         roadClass: RoadClass.unpaved,
         groomed: false,
-        wetness: Wetness.dry,
         profile: profile,
       );
       expect(withFresh, closeTo(1.39, 0.03));
@@ -232,7 +256,6 @@ void main() {
         urbanity: 0,
         roadClass: RoadClass.unpaved,
         groomed: false,
-        wetness: Wetness.dry,
         profile: profile,
       );
       expect(factor, inInclusiveRange(1.10, 1.15));
@@ -246,7 +269,6 @@ void main() {
         urbanity: 0,
         roadClass: RoadClass.unpaved,
         groomed: true,
-        wetness: Wetness.dry,
         profile: profile,
       );
       expect(factor, lessThanOrEqualTo(1.25));
@@ -260,7 +282,6 @@ void main() {
         urbanity: 0,
         roadClass: RoadClass.unpaved,
         groomed: false,
-        wetness: Wetness.dry,
         profile: profile,
       );
       final urban = snowFactor(
@@ -270,7 +291,6 @@ void main() {
         urbanity: 1,
         roadClass: RoadClass.pavedMajor,
         groomed: false,
-        wetness: Wetness.dry,
         profile: profile,
       );
       expect(urban, lessThan(rural));

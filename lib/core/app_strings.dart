@@ -262,13 +262,27 @@ class AppStrings {
       'Загрузите свои треки по разделам. Городские пробежки — точка отсчёта. '
       'Ровный темп считается по GAP и без стоянок. Если в треке есть асфальт '
       'и другое покрытие, поправка считается внутри трека; иначе — по '
-      'сравнению с городом и помечается как грубая.';
+      'сравнению с городом и помечается как грубая. Ровный темп приводится к '
+      'трейловым кроссовкам, поэтому может быть быстрее фактического.';
   static const String calibrationAutoSurface = 'Уточнять покрытие по OSM';
   static const String calibrationAutoSurfaceHint =
       'OSM и WorldCover режут трек на участки покрытия. Без сети трек '
       'попадёт в покрытие своего раздела.';
   static const String calibrationAddTracks = 'Добавить треки';
+  static const String calibrationAddReferenceGpx = 'Добавить из GPX';
+  static const String calibrationAddManualReference = 'Ввести вручную';
   static const String calibrationNoTracks = 'Треков пока нет';
+  static const String calibrationReference = 'эталон';
+  static const String calibrationManualReferenceTitle = 'Асфальтовый эталон';
+  static const String calibrationManualName = 'Название';
+  static const String calibrationManualDistance = 'Дистанция, км';
+  static const String calibrationManualTime = 'Время';
+  static const String calibrationManualTimeHint = 'ч:мм:сс';
+  static const String calibrationManualDefaultName = 'Асфальтовый забег';
+  static const String calibrationManualInvalidDistance =
+      'Введите дистанцию больше нуля';
+  static const String calibrationManualInvalidTime =
+      'Введите время как ч:мм:сс';
   static const String calibrationCalculate = 'Рассчитать';
   static const String calibrationApply = 'Применить выбранные';
   static const String calibrationResults = 'Результат';
@@ -289,6 +303,14 @@ class AppStrings {
   static const String calibrationQualityInsufficient = 'мало данных';
   static const String calibrationWithinTrack = 'внутри треков';
   static const String calibrationBaseline = 'сравнение с городом';
+  static const String calibrationFactorHint =
+      'Коэффициенты покрытия — вклад покрытия в ровный темп трейловых '
+      'кроссовок; разница вашей обуви учитывается отдельно. Основа — '
+      'сравнение с асфальтовым эталоном. Внутри трека — справочная оценка: '
+      'она зависит от того, как покрытия распределены по дистанции.';
+  static String calibrationPaceActual(String pace) => 'факт. $pace/км';
+  static String calibrationPaceFlat(String pace, {required bool trail}) =>
+      trail ? 'ровный (трейл) $pace/км' : 'ровный $pace/км';
   static const String calibrationMountainCheck =
       'Контроль GAP и техничности: отношение ровного темпа горного трека '
       'к городскому. Коэффициент не применяется.';
@@ -304,7 +326,7 @@ class AppStrings {
   static const String calibrationTrackTimeMissing =
       'В треке нет времени — калибровка невозможна.';
   static String calibrationTrackGapWarning(String timed, String path) =>
-      '$timed км из $path км — в файле пропуски времени';
+      '$timed км из $path км — в файле пропуски времени или скачки GPS';
 
   // Окружение: покрытие, погода, кроссовки.
   static const String environmentSurfaceTitle = 'Покрытие';
@@ -349,12 +371,29 @@ class AppStrings {
   static const String environmentWeatherSourceOpenMeteo = 'Open-Meteo';
   static const String environmentWeatherSourceVisualCrossing =
       'Visual Crossing';
+  static const String environmentWeatherSourceMetNorway = 'MET Norway (yr.no)';
+  static const String environmentWeatherSourceMeteoblue = 'meteoblue';
   static const String environmentWeatherSourceHint =
       'Open-Meteo работает без ключа. Visual Crossing требует бесплатный '
-      'API-ключ и даёт 1000 записей в сутки.';
+      'API-ключ и даёт 1000 записей в сутки. MET Norway (yr.no) — бесплатный '
+      'прогноз на 9 дней. meteoblue — прогноз на 7 дней по бесплатному ключу.';
+  static const String environmentWeatherMetNorwayHint =
+      'MET Norway отдаёт температуру, ветер и осадки. Снег и влажность почвы '
+      'подставляются из Open-Meteo. Данные MET Norway, лицензия CC BY 4.0.';
+  static const String environmentWeatherMeteoblueHint =
+      'Бесплатный тариф meteoblue: 10 млн кредитов в год, прогноз на 7 дней. '
+      'Один запрос стоит 8000 кредитов, поэтому приложение берёт не больше '
+      'пяти точек, а остальные значения достраивает интерполяцией.';
   static const String environmentWeatherApiKey = 'API-ключ Visual Crossing';
   static const String environmentWeatherApiKeyHint =
       'Ключ хранится только на этом устройстве и не попадает в таблицу.';
+  static const String environmentWeatherMeteoblueApiKey = 'API-ключ meteoblue';
+  static const String environmentWeatherMeteoblueApiKeyHint =
+      'Ключ хранится только на этом устройстве и не попадает в таблицу.';
+  static const String environmentWeatherMeteoblueCheckHint =
+      'Проверка ключа спишет 4000 кредитов meteoblue.';
+  static String environmentWeatherMeteoblueQuota(int used, int limit) =>
+      'За год использовано $used из $limit кредитов meteoblue';
   static const String environmentWeatherCheckKey = 'Проверить ключ';
   static const String environmentWeatherDeleteKey = 'Удалить ключ';
   static const String environmentWeatherShowKey = 'Показать';
