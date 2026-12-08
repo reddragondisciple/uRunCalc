@@ -1838,7 +1838,8 @@ Visual Crossing и MET Norway для одной точки, не меняя ра
 2. Новый `test/gpx_import_ui_test.dart` (21 тест): режимы импорта, замена
    трека, разблокировка, вопрос о старте, сравнение чекпойнтов с выбором
    проходки и без, подмена `FileSelectorPlatform` (отмена, чтение, лимит
-   50 МБ, ошибка диалога, `pickMany`).
+   50 МБ, ошибка диалога, `pickMany`). `file_selector_platform_interface`
+   добавлен в `dev_dependencies` — иначе тест не может подменить диалог.
 3. Новый `test/info_view_test.dart`: тексты и копирование ссылки через
    mock канала `Clipboard.setData` и снекбар.
 4. `test/pace_settings_menu_test.dart`: колонки, пересчёт плана, горный
