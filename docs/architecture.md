@@ -199,21 +199,36 @@
 - `environment_cache_codec.dart` — JSON-формат этих ответов;
 - `environment_cache.dart` — кэш посчитанного окружения; у Ultra и Pace
   раздельные ключи `environment_cache_v4_ultra` / `_pace`, старый общий
-  `environment_cache_v4` читается как legacy; ключ включает источник погоды,
+  `environment_cache_v4` читается как legacy; ключ включает источник погоды
+  и отпечаток планового времени прибытия (дистанции ПП + план или лимиты),
   поэтому возврат к ранее использованному источнику восстанавливается без
-  сети;
+  сети, а после расчёта плана старые сэмплы не подставляются;
 - `weather_provider.dart`, `weather_fallback_provider.dart`,
-  `weather_summary.dart` — Open-Meteo и Visual Crossing, резервные данные,
-  сводки, подробная сводка из уже загруженного часового ряда, направление
-  ветра и интерполяция погоды по соседним сэмплам; Visual Crossing прореживает
-  точки и считает `queryCost`;
+  `weather_supplement_provider.dart`, `met_no_provider.dart`,
+  `meteoblue_provider.dart`, `weather_summary.dart` — Open-Meteo, Visual
+  Crossing, MET Norway (yr.no) и meteoblue, резервные данные, дополнение снега
+  и почвы из Open-Meteo, сводки, подробная сводка из уже загруженного
+  часового ряда, направление ветра и интерполяция погоды по соседним сэмплам;
+  Visual Crossing прореживает точки и считает `queryCost`, meteoblue —
+  кредиты `MB-Credits-Accounted`;
+- `weather_comparison.dart`, `weather_comparison_screen.dart` — разовое
+  сравнение источников для одной точки: сервис параллельно опрашивает
+  провайдеров, экран показывает таблицу «показатель + источник», точку можно
+  задать стартом, километром трека или тапом по карте, а дата сравнения
+  независима от даты гонки. Ошибки источников показываются отдельно и не
+  подменяются резервным прогнозом;
 - `weather_chart.dart`, `weather_graph_view.dart` — второй вид погоды в
   профиле трассы: оси и символы WMO, часовые столбики осадков, ночные участки
   по положению солнца, painter панелей (температура, осадки, почва со снегом,
-  ветер) и общая ось километров/времени. Чистая логика отделена от painter'а
-  и покрыта unit-тестами;
-- `weather_settings_store.dart` — ключ Visual Crossing и дневная квота
-  (`visual_crossing_api_key_v1`, `weather_quota_v1`) отдельно от таблицы;
+  ветер) и общая ось километров/времени. Название источника погоды
+  подписывается в свободном углу панели температуры. Чистая логика отделена
+  от painter'а и покрыта unit-тестами;
+- `weather_source_label.dart` — названия источников для интерфейса: строка
+  влияния погоды в профиле и подпись на графике;
+- `weather_settings_store.dart` — ключи Visual Crossing и meteoblue, дневная
+  квота Visual Crossing и годовая квота кредитов meteoblue
+  (`visual_crossing_api_key_v1`, `meteoblue_api_key_v1`, `weather_quota_v1`,
+  `meteoblue_quota_v1`) отдельно от таблицы;
 - `nasa_power_provider.dart` — резервный источник погоды;
 - `osm_provider.dart` — Overpass с зеркалами и backoff, резервный OSM API;
   битое зеркало (HTTP 200 с HTML или пустым `elements`) не обрывает цепочку,
@@ -315,8 +330,8 @@
   `environment_service_test`, `environment_status_test`,
   `environment_cache_test`, `environment_cache_widget_test`,
   `environment_cache_reuse_test`, `environment_disk_cache_test`,
-  `weather_provider_test`, `weather_fallback_test`, `weather_summary_test`,
-  `weather_chart_test`,
+  `weather_provider_test`, `weather_fallback_test`, `met_no_provider_test`,
+  `weather_supplement_test`, `weather_summary_test`, `weather_chart_test`,
   `nasa_power_provider_test`, `osm_provider_test`, `osm_api_provider_test`,
   `osm_network_test`, `worldcover_provider_test`, `raster_sources_test`,
   `raster_source_selection_test`,
