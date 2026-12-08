@@ -42,15 +42,28 @@ PaceSettingsActions _actions({
   VoidCallback? onNutrition,
   VoidCallback? onLoadCheckpoints,
   VoidCallback? onLoadPlaces,
+  VoidCallback? onColumns,
+  VoidCallback? onImportGpx,
+  VoidCallback? onTrackSlot,
+  VoidCallback? onTour,
+  void Function(bool enabled)? onMountain,
 }) {
   return PaceSettingsActions(
-    onColumns: () async {},
+    onColumns: () async {
+      onColumns?.call();
+    },
     onRecalculatePlan: () async {
       onRecalculatePlan?.call();
     },
-    onMountainChanged: (_) {},
-    onImportGpx: () async {},
-    onTrackSlot: () async {},
+    onMountainChanged: (enabled) {
+      onMountain?.call(enabled);
+    },
+    onImportGpx: () async {
+      onImportGpx?.call();
+    },
+    onTrackSlot: () async {
+      onTrackSlot?.call();
+    },
     onMap: () async {
       onMap?.call();
     },
@@ -81,6 +94,11 @@ PaceSettingsActions _actions({
         ? null
         : () async {
             onLoadPlaces.call();
+          },
+    onTour: onTour == null
+        ? null
+        : () async {
+            onTour.call();
           },
   );
 }
@@ -276,5 +294,148 @@ void main() {
     await tester.tap(placeItem);
     await tester.pumpAndSettle();
     expect(places, isTrue);
+  });
+
+  testWidgets('columns, recalculation and calibration call their actions', (
+    tester,
+  ) async {
+    var columns = false;
+    var recalculated = false;
+    var calibration = false;
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(
+        onColumns: () => columns = true,
+        onRecalculatePlan: () => recalculated = true,
+        onCalibration: () => calibration = true,
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('pace-settings-columns')));
+    await tester.pumpAndSettle();
+    expect(columns, isTrue);
+
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(
+        onColumns: () => columns = true,
+        onRecalculatePlan: () => recalculated = true,
+        onCalibration: () => calibration = true,
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('pace-settings-recalculate-plan')),
+    );
+    await tester.pumpAndSettle();
+    expect(recalculated, isTrue);
+
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(
+        onColumns: () => columns = true,
+        onRecalculatePlan: () => recalculated = true,
+        onCalibration: () => calibration = true,
+      ),
+    );
+    final calibrationItem = find.byKey(
+      const ValueKey('pace-settings-calibration'),
+    );
+    await tester.ensureVisible(calibrationItem);
+    await tester.tap(calibrationItem);
+    await tester.pumpAndSettle();
+    expect(calibration, isTrue);
+  });
+
+  testWidgets('mountain item reports the new state', (tester) async {
+    final changes = <bool>[];
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(onMountain: changes.add),
+    );
+    await tester.tap(find.byKey(const ValueKey('pace-settings-mountain')));
+    await tester.pumpAndSettle();
+    expect(changes, [true]);
+
+    await _pumpMenu(
+      tester,
+      state: const PaceSettingsState(
+        mountainMode: true,
+        activeSlotLabel: 'Основной',
+      ),
+      actions: _actions(onMountain: changes.add),
+    );
+    await tester.tap(find.byKey(const ValueKey('pace-settings-mountain')));
+    await tester.pumpAndSettle();
+    expect(changes, [true, false]);
+  });
+
+  testWidgets('GPX import and track slot call their actions', (tester) async {
+    var imported = false;
+    var slot = false;
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(
+        onImportGpx: () => imported = true,
+        onTrackSlot: () => slot = true,
+      ),
+    );
+    final importItem = find.byKey(const ValueKey('pace-settings-import-gpx'));
+    await tester.ensureVisible(importItem);
+    await tester.tap(importItem);
+    await tester.pumpAndSettle();
+    expect(imported, isTrue);
+
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(
+        onImportGpx: () => imported = true,
+        onTrackSlot: () => slot = true,
+      ),
+    );
+    final slotItem = find.byKey(const ValueKey('pace-settings-track-slot'));
+    await tester.ensureVisible(slotItem);
+    await tester.tap(slotItem);
+    await tester.pumpAndSettle();
+    expect(slot, isTrue);
+  });
+
+  testWidgets('training tour starts from the gear menu', (tester) async {
+    var started = false;
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(onTour: () => started = true),
+    );
+
+    final tourItem = find.byKey(const ValueKey('pace-settings-tour'));
+    await tester.ensureVisible(tourItem);
+    await tester.tap(tourItem);
+    await tester.pumpAndSettle();
+    expect(started, isTrue);
+  });
+
+  testWidgets('back closes the menu without running an action', (tester) async {
+    var called = false;
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(
+        onColumns: () => called = true,
+        onRecalculatePlan: () => called = true,
+        onImportGpx: () => called = true,
+        onTrackSlot: () => called = true,
+      ),
+    );
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text(AppStrings.paceSettingsTitle), findsNothing);
+    expect(called, isFalse);
   });
 }

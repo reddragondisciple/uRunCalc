@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ultra_run_calc/core/app_strings.dart';
 import 'package:ultra_run_calc/features/gpx/plan_math.dart';
 import 'package:ultra_run_calc/features/pace/pace_gpx_import_ui.dart';
 import 'package:ultra_run_calc/features/pace/pace_prediction.dart';
@@ -241,13 +242,172 @@ void main() {
     expect(result, isNull);
   });
 
-  test('parseRaceDuration: форматы и ошибки', () {
-    expect(parseRaceDuration('4:16'), 4 * 3600 + 16 * 60);
-    expect(parseRaceDuration('4:16:30'), 4 * 3600 + 16 * 60 + 30);
-    expect(parseRaceDuration('1:02:03:04'), 86400 + 2 * 3600 + 3 * 60 + 4);
-    expect(parseRaceDuration('4:99'), isNull);
-    expect(parseRaceDuration('4:16:99'), isNull);
-    expect(parseRaceDuration('abc'), isNull);
-    expect(parseRaceDuration(''), isNull);
+  testWidgets('режим с поправкой: темп, стоянки и время', (tester) async {
+    PlanInputChoice? result;
+    await _openDialog(
+      tester,
+      onResult: (value) => result = value,
+      draft: const PlanInputDraft(
+        mode: PlanInputMode.withAdjustment,
+        paceSecPerKm: 360,
+      ),
+    );
+
+    expect(_text(tester, 'plan-input-adjusted-pace'), '6:00');
+    expect(_text(tester, 'plan-input-adjusted-time'), '3:00');
+
+    await tester.enterText(
+      find.byKey(const ValueKey('plan-input-adjusted-pace')),
+      '6:30',
+    );
+    await tester.pumpAndSettle();
+    expect(_text(tester, 'plan-input-adjusted-time'), '3:15');
+
+    await tester.enterText(
+      find.byKey(const ValueKey('plan-input-stops')),
+      '30',
+    );
+    await tester.pumpAndSettle();
+    expect(_text(tester, 'plan-input-adjusted-time'), '3:45');
+
+    await tester.enterText(
+      find.byKey(const ValueKey('plan-input-adjusted-time')),
+      '4:00',
+    );
+    await tester.pumpAndSettle();
+    expect(_text(tester, 'plan-input-adjusted-pace'), '7:00');
+
+    await tester.tap(find.text('Пересчитать'));
+    await tester.pumpAndSettle();
+    expect(result, isNotNull);
+    expect(result!.mode, PlanInputMode.withAdjustment);
+    expect(result!.stopsMin, 30);
+    expect(result!.byTime, isTrue);
+    expect(result!.value, 4 * 3600);
+  });
+
+  testWidgets('режим с поправкой: неверное время блокирует кнопку', (
+    tester,
+  ) async {
+    await _openDialog(
+      tester,
+      onResult: (_) {},
+      draft: const PlanInputDraft(
+        mode: PlanInputMode.withAdjustment,
+        paceSecPerKm: 360,
+      ),
+    );
+
+    await tester.enterText(
+      find.byKey(const ValueKey('plan-input-adjusted-time')),
+      '0:00',
+    );
+    await tester.pumpAndSettle();
+    final apply = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('plan-input-apply')),
+    );
+    expect(apply.onPressed, isNull);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('plan-input-adjusted-time')),
+      '3:30',
+    );
+    await tester.pumpAndSettle();
+    final enabled = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('plan-input-apply')),
+    );
+    expect(enabled.onPressed, isNotNull);
+  });
+
+  testWidgets('плоские поля: пустой темп блокирует кнопку', (tester) async {
+    await _openDialog(
+      tester,
+      onResult: (_) {},
+      draft: const PlanInputDraft(mode: PlanInputMode.flatData, distanceKm: 10),
+    );
+
+    final apply = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('plan-input-apply')),
+    );
+    expect(apply.onPressed, isNull);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('plan-input-flat-pace')),
+      '5:00',
+    );
+    await tester.pumpAndSettle();
+    final enabled = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('plan-input-apply')),
+    );
+    expect(enabled.onPressed, isNotNull);
+  });
+
+  testWidgets('подпись прогноза показывает грубую и экстраполяцию', (
+    tester,
+  ) async {
+    const prediction = PacePrediction(
+      targetKm: 60,
+      flatPaceSecPerKm: 360,
+      exponent: 1.1,
+      quality: PacePredictionQuality.rough,
+      asphaltTracks: 1,
+      trailTracks: 2,
+      maxDataKm: 30,
+      extrapolated: true,
+      referenceKm: 21.097,
+      referenceFlatPaceSecPerKm: 330,
+    );
+
+    await _openDialog(
+      tester,
+      onResult: (_) {},
+      prediction: prediction,
+      draft: const PlanInputDraft(
+        mode: PlanInputMode.flatData,
+        useTracks: true,
+      ),
+    );
+
+    expect(
+      find.textContaining(AppStrings.pacePredictionTrailBasis),
+      findsOneWidget,
+    );
+    expect(find.textContaining(AppStrings.pacePredictionRough), findsOneWidget);
+    expect(
+      find.textContaining(AppStrings.pacePredictionExtrapolated),
+      findsOneWidget,
+    );
+  });
+
+  test('parsePaceInput: форматы и ошибки', () {
+    expect(parsePaceInput('4:30'), 270);
+    expect(parsePaceInput('4:5'), 245);
+    expect(parsePaceInput('45'), 45 * 60);
+    expect(parsePaceInput('430'), 270);
+    expect(parsePaceInput('4'), 4 * 60);
+    expect(parsePaceInput('4:30:00'), isNull);
+    expect(parsePaceInput('4:99'), isNull);
+    expect(parsePaceInput('-4:30'), isNull);
+    expect(parsePaceInput('abc'), isNull);
+    expect(parsePaceInput(''), isNull);
+  });
+
+  test('parseTimeInput: часы, минуты и секунды', () {
+    expect(parseTimeInput('4:30'), 4 * 3600 + 30 * 60);
+    expect(parseTimeInput('45:00'), 45 * 60);
+    expect(parseTimeInput('2:10:30'), 2 * 3600 + 10 * 60 + 30);
+    expect(parseTimeInput('90'), 90 * 60);
+    expect(parseTimeInput('1:2:3:4'), 86400 + 2 * 3600 + 3 * 60 + 4);
+    expect(parseTimeInput('4:99'), isNull);
+    expect(parseTimeInput('1:2:99:4'), isNull);
+    expect(parseTimeInput('abc'), isNull);
+    expect(parseTimeInput(''), isNull);
+  });
+
+  test('formatTimeInput: секунды только при необходимости', () {
+    expect(formatTimeInput(0), '0:00');
+    expect(formatTimeInput(300), '0:05');
+    expect(formatTimeInput(3600), '1:00');
+    expect(formatTimeInput(3723), '1:02:03');
   });
 }
