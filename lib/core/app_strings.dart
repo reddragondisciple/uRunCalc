@@ -406,6 +406,63 @@ class AppStrings {
       'Сегодня использовано $used из $limit записей';
   static const String environmentWeatherQuotaUnknown =
       'Счётчик записей за сегодня недоступен';
+  static const String environmentWeatherCompare = 'Сравнить прогнозы';
+  static const String weatherComparisonTitle = 'Сравнение прогнозов';
+  static const String weatherComparisonHint =
+      'Все источники запрашиваются для одной точки и одного времени. '
+      'Таблица показывает, насколько прогнозы расходятся; на расчёт плана '
+      'она не влияет.';
+  static const String weatherComparisonMetric = 'Показатель';
+  static const String weatherComparisonDate = 'Дата сравнения';
+  static const String weatherComparisonDateHint =
+      'Меняет только прогноз в таблице, дата гонки остаётся прежней.';
+  static const String weatherComparisonPlace = 'Где сравнивать';
+  static const String weatherComparisonPlaceStart = 'Старт';
+  static const String weatherComparisonPlaceKm = 'Километр';
+  static const String weatherComparisonPlaceMap = 'На карте';
+  static const String weatherComparisonKm = 'Километр трека';
+  static const String weatherComparisonKmHint = 'Например, 42.5';
+  static const String weatherComparisonApplyKm = 'Показать';
+  static const String weatherComparisonKmInvalid =
+      'Введите число километров в пределах трека';
+  static const String weatherComparisonPickPoint = 'Выбрать точку на карте';
+  static const String weatherComparisonMapTitle = 'Точка сравнения';
+  static const String weatherComparisonMapTrack = 'Трек';
+  static const String weatherComparisonMapHint =
+      'Коснитесь трека: точка притянется к ближайшей точке маршрута.';
+  static const String weatherComparisonLoading =
+      'Запрашиваем источники прогноза…';
+  static const String weatherComparisonNoData = 'Ни один источник не ответил';
+  static const String weatherComparisonRefresh = 'Обновить';
+  static String weatherComparisonSummary(
+    String time,
+    String km,
+    String coords,
+  ) => '$time · $km км · $coords';
+  static String weatherComparisonError(String source, String reason) =>
+      '$source: $reason';
+  static const String weatherComparisonMode = 'Режим';
+  static const String weatherComparisonTemperature = 'Температура, °C';
+  static const String weatherComparisonApparent = 'Ощущается, °C';
+  static const String weatherComparisonHumidity = 'Влажность, %';
+  static const String weatherComparisonPrecip = 'Осадки, мм';
+  static const String weatherComparisonWind = 'Ветер, м/с';
+  static const String weatherComparisonWindDirection = 'Направление ветра';
+  static const String weatherComparisonSnow = 'Снег, см';
+  static const String weatherComparisonSoil = 'Влажность почвы, %';
+  static const String weatherComparisonConditions = 'Условия';
+  static const String weatherComparisonModeForecast = 'Прогноз';
+  static const String weatherComparisonModeNormals = 'Нормы';
+  static const String weatherComparisonModeHistorical = 'Архив';
+  static const String weatherComparisonNoValue = '—';
+  static const String weatherConditionClear = 'Ясно';
+  static const String weatherConditionPartly = 'Переменная облачность';
+  static const String weatherConditionCloudy = 'Облачно';
+  static const String weatherConditionFog = 'Туман';
+  static const String weatherConditionDrizzle = 'Морось';
+  static const String weatherConditionRain = 'Дождь';
+  static const String weatherConditionSnow = 'Снег';
+  static const String weatherConditionThunder = 'Гроза';
   static const String environmentShoesTitle = 'Кроссовки';
   static const String environmentShoesHint =
       'Трейловые кроссовки — эталон (1.00). Дорожные легче на асфальте, но '
@@ -413,6 +470,9 @@ class AppStrings {
       'выигрывают на снегу.';
   static const String environmentStartDate = 'Дата старта';
   static const String environmentStartTime = 'Время старта';
+  static const String environmentStartTimeFromLimits = 'из лимитов';
+  static String environmentStartTimeValue(String time, String? source) =>
+      source == null ? time : '$time · $source';
   static const String environmentGroomedSnow = 'Укатанный снег';
   static const String environmentGroomedSnowHint =
       'Трассу укатали или натоптали: эффективная глубина снега меньше.';
@@ -473,7 +533,10 @@ class AppStrings {
   static String elevationChartWeather({
     required String time,
     required String percent,
-  }) => 'Погода: $time ($percent)';
+    String? source,
+  }) => source == null
+      ? 'Погода: $time ($percent)'
+      : 'Погода ($source): $time ($percent)';
 
   static String elevationChartSegmentWeather({
     required String km,

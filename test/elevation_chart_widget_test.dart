@@ -327,6 +327,25 @@ void main() {
       expect(summary, contains('1203 м'));
     });
 
+    testWidgets('набор и сброс стоят перед покрытием', (tester) async {
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(environment: _environment()),
+      );
+
+      final summary = find.byKey(const ValueKey('elevation-chart-summary'));
+      final legend = find.byKey(
+        const ValueKey('elevation-chart-surface-legend'),
+      );
+      expect(summary, findsOneWidget);
+      expect(legend, findsOneWidget);
+      expect(
+        tester.getTopLeft(summary).dy,
+        lessThan(tester.getTopLeft(legend).dy),
+      );
+    });
+
     testWidgets('в режиме графика текст над графиками скрыт', (tester) async {
       await _pumpHost(
         tester,
@@ -680,7 +699,36 @@ void main() {
 
       expect(
         find.text(
-          AppStrings.elevationChartWeather(time: '+0:12', percent: '+10%'),
+          AppStrings.elevationChartWeather(
+            time: '+0:12',
+            percent: '+10%',
+            source: AppStrings.environmentWeatherSourceOpenMeteo,
+          ),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('погодная строка называет выбранный источник', (tester) async {
+      final base = _environment();
+      final environment = base.copyWith(
+        settings: base.settings.copyWith(
+          weatherSource: WeatherSource.visualCrossing,
+        ),
+      );
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(environment: environment),
+      );
+
+      expect(
+        find.text(
+          AppStrings.elevationChartWeather(
+            time: '+0:12',
+            percent: '+10%',
+            source: AppStrings.environmentWeatherSourceVisualCrossing,
+          ),
         ),
         findsOneWidget,
       );
@@ -945,7 +993,11 @@ void main() {
       expect(find.textContaining('Грязь'), findsNothing);
       expect(
         find.text(
-          AppStrings.elevationChartWeather(time: '+0:06', percent: '+10%'),
+          AppStrings.elevationChartWeather(
+            time: '+0:06',
+            percent: '+10%',
+            source: AppStrings.environmentWeatherSourceOpenMeteo,
+          ),
         ),
         findsOneWidget,
       );

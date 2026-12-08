@@ -6,6 +6,7 @@ library;
 
 import 'dart:math' as math;
 
+import '../gpx/gpx_parser.dart' show haversineMeters;
 import '../gpx/parsed_track.dart';
 import 'environment_data.dart';
 
@@ -131,6 +132,66 @@ List<WeatherSamplePoint> selectWeatherPoints(
   return [for (final d in limited) _pointAt(parsed, _nearestIndex(cum, d), d)];
 }
 
+/// Точка погоды на расстоянии [distanceM] от старта таблицы, м.
+///
+/// Километры отсчитываются от `Start`, а трек может начинаться позже него:
+/// подводка `startOffsetM` вычитается перед поиском точки. Значение вне трека
+/// прижимается к началу или финишу.
+WeatherSamplePoint? weatherPointAtDistance(
+  ParsedTrack parsed,
+  double distanceM,
+) {
+  final cum = parsed.metrics.cumDist2d;
+  if (cum.isEmpty) return null;
+  final total = cum.last;
+  final localM = (distanceM - parsed.startOffsetM).clamp(0.0, total).toDouble();
+  final index = _nearestIndex(cum, localM);
+  return _pointAt(parsed, index, cum[index]);
+}
+
+/// Ближайшая точка трека к координате. `null` — трек пуст.
+///
+/// Нужна карте: касание притягивается к линии, чтобы не выбирать точку в
+/// стороне от маршрута.
+({double lat, double lon})? nearestTrackLatLng(
+  ParsedTrack parsed,
+  double lat,
+  double lon,
+) {
+  final index = _nearestTrackIndex(parsed, lat, lon);
+  if (index == null) return null;
+  return (lat: parsed.track.lats[index], lon: parsed.track.lons[index]);
+}
+
+/// Точка погоды, ближайшая к координате на карте.
+///
+/// Нужна инструменту сравнения: тап по карте притягивается к треку, а не
+/// запрашивает погоду в произвольной точке без высоты.
+WeatherSamplePoint? weatherPointAtLatLng(
+  ParsedTrack parsed,
+  double lat,
+  double lon,
+) {
+  final index = _nearestTrackIndex(parsed, lat, lon);
+  if (index == null) return null;
+  return _pointAt(parsed, index, parsed.metrics.cumDist2d[index]);
+}
+
+int? _nearestTrackIndex(ParsedTrack parsed, double lat, double lon) {
+  final track = parsed.track;
+  if (track.length == 0) return null;
+  var best = 0;
+  var bestM = double.infinity;
+  for (var i = 0; i < track.length; i++) {
+    final meters = haversineMeters(lat, lon, track.lats[i], track.lons[i]);
+    if (meters < bestM) {
+      best = i;
+      bestM = meters;
+    }
+  }
+  return best;
+}
+
 WeatherSamplePoint _pointAt(ParsedTrack parsed, int index, double distanceM) {
   final track = parsed.track;
   return WeatherSamplePoint(
@@ -237,6 +298,10 @@ List<WeatherSamplePoint> dedupeWeatherPointsByGrid(
 
 /// Точки для классификации покрытия: примерно каждые [stepM] метров, но не
 /// больше [maxPoints]. Для 40-километрового трека это ~1300 точек.
+///
+/// Время не проверяется: трек дистанции может быть с заглушкой вместо
+/// времени или вообще без него. Разрывы, паузы и GPS-телепорты отсекает
+/// только калибровка пользовательских треков.
 List<TrackSamplePoint> sampleTrackPoints(
   ParsedTrack parsed, {
   double stepM = 30,

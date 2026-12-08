@@ -53,6 +53,7 @@ class TrackMapScreen extends StatefulWidget {
     this.distanceResolver,
     this.snapResolver,
     this.pointInfoResolver,
+    this.onPointPicked,
     this.raceStart,
     this.positionSource,
     this.now,
@@ -92,6 +93,10 @@ class TrackMapScreen extends StatefulWidget {
 
   /// Сводка о точке трека для нижней панели. `null` — панель не показываем.
   final TrackMapPointInfo? Function(LatLng point)? pointInfoResolver;
+
+  /// Режим выбора точки: тап по карте отдаёт притянутую к треку координату
+  /// и не открывает карточку места. `null` — обычная карта.
+  final ValueChanged<LatLng>? onPointPicked;
 
   /// Дата и время старта гонки (локальные). Нужны, чтобы отличать день гонки
   /// от календарного и правильно считать лимиты после полуночи.
@@ -1253,6 +1258,11 @@ class _TrackMapScreenState extends State<TrackMapScreen>
   }
 
   void _handleMapTap(LatLng point) {
+    final onPicked = widget.onPointPicked;
+    if (onPicked != null && !_rulerActive && _pendingKind == null) {
+      onPicked(widget.snapResolver?.call(point) ?? point);
+      return;
+    }
     if (_rulerActive) {
       _handleRulerTap(point);
       return;
@@ -1737,6 +1747,13 @@ class _TrackMapScreenState extends State<TrackMapScreen>
               right: padding.right + 12,
               child: _buildRulerHint(),
             ),
+          if (widget.onPointPicked != null)
+            Positioned(
+              top: hintTop,
+              left: hintLeft,
+              right: padding.right + 12,
+              child: _buildPickPointHint(),
+            ),
           if (_pointInfo != null)
             Positioned(
               left: padding.left + (landscape ? panelWidth + 16 : 56),
@@ -1744,11 +1761,12 @@ class _TrackMapScreenState extends State<TrackMapScreen>
               bottom: padding.bottom + 8,
               child: _buildPointInfoPanel(),
             ),
-          Positioned(
-            left: padding.left + (landscape ? panelWidth + 16 : 12),
-            bottom: padding.bottom + (landscape ? 12 : 56),
-            child: _rulerButton(),
-          ),
+          if (widget.onPointPicked == null)
+            Positioned(
+              left: padding.left + (landscape ? panelWidth + 16 : 12),
+              bottom: padding.bottom + (landscape ? 12 : 56),
+              child: _rulerButton(),
+            ),
           if (landscape && _pointInfo == null)
             // В горизонтальном режиме легенда живёт справа, чтобы не
             // налезать на боковую панель.
@@ -3243,6 +3261,30 @@ class _TrackMapScreenState extends State<TrackMapScreen>
     );
   }
 
+  /// Подсказка режима выбора точки для сравнения погоды.
+  Widget _buildPickPointHint() {
+    return Material(
+      color: AppColors.surface.withValues(alpha: 0.94),
+      elevation: 6,
+      borderRadius: BorderRadius.circular(12),
+      child: const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            Icon(Icons.touch_app_outlined, size: 20),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                AppStrings.weatherComparisonMapHint,
+                style: TextStyle(fontSize: 13),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// Подпись к режиму «подъём» и «покрытие»: без неё цвета не читаются.
   Widget _buildProjectionLegend() {
     if (_display == MainTrackDisplay.color) return const SizedBox.shrink();
@@ -3360,6 +3402,27 @@ class _TrackColorDot extends StatelessWidget {
       decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
   }
+}
+
+/// Открывает карту в режиме выбора одной точки.
+///
+/// Возвращает координату, притянутую к треку, или `null`, если пользователь
+/// закрыл карту без выбора.
+Future<LatLng?> showTrackPointPicker(
+  BuildContext context, {
+  required TrackMapData data,
+  LatLng Function(LatLng point)? snapResolver,
+}) {
+  return Navigator.of(context, rootNavigator: true).push<LatLng>(
+    MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (routeContext) => TrackMapScreen(
+        data: data,
+        snapResolver: snapResolver,
+        onPointPicked: (point) => Navigator.pop(routeContext, point),
+      ),
+    ),
+  );
 }
 
 /// Открывает полноэкранную карту трека.

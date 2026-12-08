@@ -38,6 +38,20 @@ void main() {
       expect(restored.shoe, ShoeKind.road);
     });
 
+    test('MET Norway and meteoblue survive a JSON round trip', () {
+      for (final source in [WeatherSource.metNorway, WeatherSource.meteoblue]) {
+        final settings = EnvironmentSettings(
+          weatherSource: source,
+          startUtc: DateTime.utc(2026, 7, 24, 19, 3, 33),
+        );
+
+        final restored = EnvironmentSettings.tryFromJson(settings.toJson());
+
+        expect(restored.weatherSource, source);
+        expect(restored.startUtc, DateTime.utc(2026, 7, 24, 19, 3, 33));
+      }
+    });
+
     test('unknown or broken JSON reads as everything off', () {
       expect(EnvironmentSettings.tryFromJson(null).anyEnabled, isFalse);
       expect(EnvironmentSettings.tryFromJson('x').anyEnabled, isFalse);

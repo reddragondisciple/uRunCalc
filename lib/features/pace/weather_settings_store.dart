@@ -39,9 +39,14 @@ class WeatherQuota {
   }
 }
 
-/// Читает и сохраняет API-ключ Visual Crossing.
+/// Читает и сохраняет API-ключ погодного источника.
 class WeatherApiKeyStore {
-  static const String storageKey = 'visual_crossing_api_key_v1';
+  WeatherApiKeyStore({this.storageKey = visualCrossingStorageKey});
+
+  static const String visualCrossingStorageKey = 'visual_crossing_api_key_v1';
+  static const String meteoblueStorageKey = 'meteoblue_api_key_v1';
+
+  final String storageKey;
 
   Future<String?> read() async {
     try {
@@ -162,4 +167,93 @@ class WeatherQuotaStore implements WeatherQuotaSink {
     final date = day.day.toString().padLeft(2, '0');
     return '${day.year}-$month-$date';
   }
+}
+
+/// Годовая квота кредитов meteoblue.
+class MeteoblueQuota {
+  const MeteoblueQuota({
+    required this.used,
+    required this.limit,
+    required this.year,
+  });
+
+  final int used;
+  final int limit;
+
+  /// Год (UTC), к которому относится счётчик.
+  final int year;
+
+  int get remaining => math.max(0, limit - used);
+}
+
+/// Считает израсходованные кредиты meteoblue за текущий год.
+///
+/// Бесплатный тариф даёт 10 млн кредитов на год. Счётчик хранится отдельно от
+/// ключа и таблицы, поэтому переживает перезапуск и не попадает в экспорт.
+class MeteoblueQuotaStore implements WeatherQuotaSink {
+  MeteoblueQuotaStore({this.limit = defaultLimit, DateTime Function()? now})
+    : _now = now ?? DateTime.now;
+
+  static const String storageKey = 'meteoblue_quota_v1';
+  static const int defaultLimit = 10000000;
+  static Future<void> _writeQueue = Future<void>.value();
+
+  final int limit;
+  final DateTime Function() _now;
+
+  Future<MeteoblueQuota> read() async {
+    await _writeQueue;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return _read(prefs);
+    } catch (error) {
+      debugPrint('uRunCalc: не удалось прочитать квоту meteoblue: $error');
+      return _empty();
+    }
+  }
+
+  @override
+  Future<void> add(int credits) async {
+    if (credits <= 0) return;
+    _writeQueue = _writeQueue
+        .then((_) async {
+          final prefs = await SharedPreferences.getInstance();
+          final current = _read(prefs);
+          await prefs.setString(
+            storageKey,
+            jsonEncode({'year': current.year, 'used': current.used + credits}),
+          );
+        })
+        .catchError((Object error) {
+          debugPrint('uRunCalc: не удалось сохранить квоту meteoblue: $error');
+        });
+    await _writeQueue;
+  }
+
+  MeteoblueQuota _read(SharedPreferences prefs) {
+    final year = _now().toUtc().year;
+    final raw = prefs.getString(storageKey);
+    if (raw == null || raw.isEmpty) return _empty(year);
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return _empty(year);
+      final storedYear = decoded['year'];
+      final used = decoded['used'];
+      if (storedYear is! num ||
+          !storedYear.isFinite ||
+          used is! num ||
+          !used.isFinite ||
+          used < 0) {
+        return _empty(year);
+      }
+      if (storedYear.round() != year) return _empty(year);
+      return MeteoblueQuota(used: used.round(), limit: limit, year: year);
+    } catch (error) {
+      debugPrint('uRunCalc: повреждена квота meteoblue: $error');
+      return _empty(year);
+    }
+  }
+
+  MeteoblueQuota _empty([int? year]) =>
+      MeteoblueQuota(used: 0, limit: limit, year: year ?? _now().toUtc().year);
 }

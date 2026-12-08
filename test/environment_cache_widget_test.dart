@@ -53,6 +53,25 @@ class _CountingWeather implements WeatherProvider {
   }
 }
 
+/// Запоминает времена запросов погоды: по ним видно, на какой план их
+/// поставили.
+class _RecordingWeather implements WeatherProvider {
+  final List<WeatherQuery> queries = [];
+
+  @override
+  Future<WeatherFetchResult> fetch({
+    required List<WeatherQuery> queries,
+    required FactorProfile profile,
+  }) async {
+    this.queries.addAll(queries);
+    return const WeatherFetchResult(
+      samples: [],
+      mode: WeatherMode.forecast,
+      hasWeatherBand: true,
+    );
+  }
+}
+
 /// Растр даёт покрытие даже при пустом OSM — такого результата достаточно,
 /// чтобы сохранить его в кэш.
 class _GroundRaster implements RasterCoverageProvider {
@@ -151,9 +170,60 @@ Map<String, dynamic> _state({Map<String, dynamic>? environment}) => {
   },
 };
 
+/// Таблица с заполненными лимитами на 49 часов и пустым планом.
+///
+/// Так выглядит новая дистанция с готовыми лимитами: именно на эти времена
+/// должна запрашиваться погода, а не на плоский темп.
+Map<String, dynamic> _limitState({
+  required Map<String, dynamic> environment,
+}) => {
+  'events': [
+    {
+      'name': 'GRUT',
+      'distances': [
+        {'name': 'T100', 'checkpoints': 5},
+      ],
+    },
+  ],
+  'selectedEvent': 'GRUT',
+  'selectedDistance': 'T100',
+  'tables': {
+    'GRUT': {
+      'T100': {
+        'columns': 7,
+        'fitTable': true,
+        'tableTimes': ['0800', '1700', '0100', '0900', '1700', '0100', '0900'],
+        'tableDistances': [
+          '0.00',
+          '18.25',
+          '36.5',
+          '54.75',
+          '73',
+          '91.25',
+          '109.5',
+        ],
+        'planTimes': List.filled(7, ''),
+        'planPaces': List.filled(7, ''),
+        'notes': List.filled(7, ''),
+        'water': List.filled(7, ''),
+        'food': List.filled(7, ''),
+        'mountain': {
+          'enabled': true,
+          'tracks': {'active': 'primary', 'primary': _trackMeta()},
+        },
+        'environment': environment,
+      },
+    },
+  },
+};
+
 String _cacheKey() =>
     '${trackDistanceKey('GRUT', 'T100')}/primary/primary.gpx/1'
     '|worldcover-2021@1|1:0:0:0:openMeteo:0:-';
+
+/// Отпечаток времени прибытия для таблицы из [_state]: план пуст, лимиты
+/// заполнены не полностью — значит, остаётся плоский темп 6:00/км.
+const String _weatherArrivalKey = '0.00,11,18.8,30,70.2,94|flat:360';
 
 EnvironmentData _cachedEnvironment() => const EnvironmentData(
   settings: EnvironmentSettings(surfaceEnabled: true),
@@ -308,7 +378,8 @@ void main() {
     final cacheKey =
         '${trackDistanceKey('GRUT', 'T100')}/primary/primary.gpx/1'
         '|worldcover-2021@1|1:1:0:0:openMeteo:'
-        '${settings.startUtc!.millisecondsSinceEpoch}:-';
+        '${settings.startUtc!.millisecondsSinceEpoch}:-'
+        ':$_weatherArrivalKey';
 
     await _pumpApp(
       tester,
@@ -356,7 +427,8 @@ void main() {
     usePhoneSize(tester);
 
     final now = DateTime.now();
-    final start = DateTime(now.year, now.month, now.day + 1, 5);
+    // Время старта диалог берёт из первой колонки лимитов: 08:00.
+    final start = DateTime(now.year, now.month, now.day + 1, 8);
     const openMeteoSource = WeatherSource.openMeteo;
     final settings = EnvironmentSettings(
       surfaceEnabled: true,
@@ -372,7 +444,8 @@ void main() {
     String cacheKey(EnvironmentSettings value) =>
         '$trackKey|worldcover-2021@1|1:1:0:0:'
         '${value.weatherSource.name}:'
-        '${value.startUtc!.millisecondsSinceEpoch}:-';
+        '${value.startUtc!.millisecondsSinceEpoch}:-'
+        ':$_weatherArrivalKey';
 
     final openMeteoCached = EnvironmentData(
       settings: settings,
@@ -441,5 +514,48 @@ void main() {
     expect(osm.calls, 0);
 
     await tester.pump(const Duration(milliseconds: 600));
+  });
+
+  testWidgets('пустой план: погода берёт время прибытия из лимитов', (
+    tester,
+  ) async {
+    final weather = _RecordingWeather();
+    debugEnvironmentServiceOverride = EnvironmentService(
+      osm: _CountingOsm(),
+      weather: weather,
+      raster: const NoopRasterCoverageProvider(),
+    );
+    usePhoneSize(tester);
+
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day + 1, 8);
+    final settings = EnvironmentSettings(
+      weatherEnabled: true,
+      startUtc: start.toUtc(),
+    );
+    SharedPreferences.setMockInitialValues({
+      'app_mode_v1': 'simple',
+      'ultra_state_v1': jsonEncode(_limitState(environment: settings.toJson())),
+    });
+    debugParseTrackSynchronously = true;
+    debugTrackFileStoreOverride = _MemoryTrackStore({
+      '${trackDistanceKey('GRUT', 'T100')}/primary.gpx': File(
+        'test/fixtures/GRUT100 - T100.gpx',
+      ).readAsStringSync(),
+    });
+
+    await tester.pumpWidget(const CalculatorApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('mode-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ultra').last);
+    await tester.pumpAndSettle();
+
+    expect(weather.queries, isNotEmpty);
+    final last = weather.queries
+        .map((query) => query.timeUtc)
+        .reduce((a, b) => a.isAfter(b) ? a : b);
+    // Финиш по лимитам — через 49 часов. Плоский темп 6:00 дал бы ~11 ч.
+    expect(last.difference(start.toUtc()).inHours, inInclusiveRange(48, 49));
   });
 }

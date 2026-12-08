@@ -42,6 +42,82 @@ ParsedTrack _track({
 }
 
 void main() {
+  group('sampleTrackPoints', () {
+    test('разреженный трек с шагом времени 2 минуты не теряет точки', () {
+      final lats = <double>[];
+      final lons = <double>[];
+      final eles = <double>[];
+      final times = <double>[];
+      for (var i = 0; i < 10; i++) {
+        lats.add(56.0 + i * 0.001);
+        lons.add(38.0);
+        eles.add(100);
+        times.add(i * 120.0);
+      }
+
+      final track = GpxTrack(
+        lats: Float64List.fromList(lats),
+        lons: Float64List.fromList(lons),
+        eles: Float64List.fromList(eles),
+        timesSec: Float64List.fromList(times),
+        segmentStarts: const [0],
+        waypoints: const [],
+        droppedPoints: 0,
+      );
+      final metrics = computeTrackMetrics(track);
+      final parsed = ParsedTrack(
+        track: track,
+        metrics: metrics,
+        candidates: const [],
+        totalAscentM: 0,
+        totalDescentM: 0,
+      );
+
+      final points = sampleTrackPoints(parsed);
+
+      // Пауза в записи — не повод считать весь трек пустым.
+      expect(points, hasLength(10));
+      expect(points.first.index, 0);
+      expect(points.last.index, 9);
+    });
+
+    test('одинаковое время-заглушка не выбрасывает все точки', () {
+      final lats = <double>[];
+      final lons = <double>[];
+      final eles = <double>[];
+      final times = <double>[];
+      for (var i = 0; i < 10; i++) {
+        lats.add(56.0 + i * 0.001);
+        lons.add(38.0);
+        eles.add(100);
+        // Так выглядит GPX, где время заменено константой.
+        times.add(1.0);
+      }
+
+      final track = GpxTrack(
+        lats: Float64List.fromList(lats),
+        lons: Float64List.fromList(lons),
+        eles: Float64List.fromList(eles),
+        timesSec: Float64List.fromList(times),
+        segmentStarts: const [0],
+        waypoints: const [],
+        droppedPoints: 0,
+      );
+      final metrics = computeTrackMetrics(track);
+      final parsed = ParsedTrack(
+        track: track,
+        metrics: metrics,
+        candidates: const [],
+        totalAscentM: 0,
+        totalDescentM: 0,
+      );
+
+      final points = sampleTrackPoints(parsed);
+
+      expect(points, hasLength(10));
+    });
+  });
+
   group('selectWeatherPoints', () {
     test('always includes start and finish', () {
       final points = selectWeatherPoints(_track());

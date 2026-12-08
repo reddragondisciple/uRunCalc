@@ -562,10 +562,14 @@ void main() {
   test('weather source selects the matching provider and cache key', () async {
     final openMeteo = _CountingWeather();
     final visualCrossing = _CountingWeather();
+    final metNorway = _CountingWeather();
+    final meteoblue = _CountingWeather();
     final service = EnvironmentService(
       osm: const _TrackOsm(),
       weather: openMeteo,
       visualCrossing: visualCrossing,
+      metNorway: metNorway,
+      meteoblue: meteoblue,
     );
     final parsed = _track();
     final start = DateTime.utc(2026, 7, 24, 5);
@@ -584,14 +588,27 @@ void main() {
     await computeWith(WeatherSource.openMeteo);
     expect(openMeteo.calls, 1);
     expect(visualCrossing.calls, 0);
+    expect(metNorway.calls, 0);
+    expect(meteoblue.calls, 0);
 
     await computeWith(WeatherSource.visualCrossing);
     expect(openMeteo.calls, 1);
     expect(visualCrossing.calls, 1);
+    expect(metNorway.calls, 0);
+    expect(meteoblue.calls, 0);
+
+    await computeWith(WeatherSource.metNorway);
+    expect(metNorway.calls, 1);
+    expect(meteoblue.calls, 0);
+
+    await computeWith(WeatherSource.meteoblue);
+    expect(meteoblue.calls, 1);
 
     // Повторный расчёт того же источника берёт кэш.
-    await computeWith(WeatherSource.visualCrossing);
-    expect(visualCrossing.calls, 1);
+    await computeWith(WeatherSource.metNorway);
+    expect(metNorway.calls, 1);
+    await computeWith(WeatherSource.meteoblue);
+    expect(meteoblue.calls, 1);
   });
 
   test('OSM is fetched once and reused for the same track', () async {

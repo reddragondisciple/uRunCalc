@@ -780,7 +780,7 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
 
     final samples = fetched.samples.length == sortedQueries.length
         ? fetched.samples
-        : _interpolate(sortedQueries, fetched.samples);
+        : interpolateWeatherSamples(sortedQueries, fetched.samples);
     final warning = _warning(mode, warnings);
     return WeatherFetchResult(
       samples: samples,
@@ -1437,113 +1437,6 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
     );
   }
 
-  /// Восстанавливает пропущенные точки по расстоянию.
-  List<WeatherSample> _interpolate(
-    List<WeatherQuery> queries,
-    List<WeatherSample> fetched,
-  ) {
-    if (fetched.isEmpty) return const [];
-    final points = [...fetched]
-      ..sort((a, b) => a.distanceM.compareTo(b.distanceM));
-    final result = <WeatherSample>[];
-    for (final query in queries) {
-      final distance = query.point.distanceM;
-      final sample = _interpolatedAt(points, query, distance);
-      result.add(sample);
-    }
-    return result;
-  }
-
-  WeatherSample _interpolatedAt(
-    List<WeatherSample> points,
-    WeatherQuery query,
-    double distance,
-  ) {
-    if (points.length == 1 || distance <= points.first.distanceM) {
-      return _copyForQuery(points.first, query);
-    }
-    if (distance >= points.last.distanceM) {
-      return _copyForQuery(points.last, query);
-    }
-    var lower = points.first;
-    var upper = points.last;
-    for (var i = 0; i < points.length - 1; i++) {
-      if (distance >= points[i].distanceM &&
-          distance <= points[i + 1].distanceM) {
-        lower = points[i];
-        upper = points[i + 1];
-        break;
-      }
-    }
-    final span = upper.distanceM - lower.distanceM;
-    final t = span <= 0 ? 0.0 : (distance - lower.distanceM) / span;
-    double lerp(double a, double b) => a + (b - a) * t;
-    final freezingA = lower.freezingLevelM;
-    final freezingB = upper.freezingLevelM;
-    final freezing = freezingA == null || freezingB == null
-        ? (t < 0.5 ? freezingA : freezingB)
-        : lerp(freezingA, freezingB);
-
-    return WeatherSample(
-      distanceM: query.point.distanceM,
-      timeUtc: query.timeUtc,
-      lat: query.point.lat,
-      lon: query.point.lon,
-      elevationM: query.point.elevationM,
-      tempC: lerp(lower.tempC, upper.tempC),
-      apparentC: lerp(lower.apparentC, upper.apparentC),
-      humidityPct: lerp(lower.humidityPct, upper.humidityPct),
-      precipMm: lerp(lower.precipMm, upper.precipMm),
-      rainMm: lerp(lower.rainMm, upper.rainMm),
-      et0Mm: lerp(lower.et0Mm, upper.et0Mm),
-      windKmh: lerp(lower.windKmh, upper.windKmh),
-      snowfallCm: lerp(lower.snowfallCm, upper.snowfallCm),
-      snowDepthM: lerp(lower.snowDepthM, upper.snowDepthM),
-      soilMoistureTop: lerp(lower.soilMoistureTop, upper.soilMoistureTop),
-      soilMoistureDeep: lerp(lower.soilMoistureDeep, upper.soilMoistureDeep),
-      soilMoistureEff: lerp(lower.soilMoistureEff, upper.soilMoistureEff),
-      freezingLevelM: freezing,
-      mode: lower.mode,
-      windDirectionDeg: t < 0.5
-          ? lower.windDirectionDeg
-          : upper.windDirectionDeg,
-      weatherCode: t < 0.5 ? lower.weatherCode : upper.weatherCode,
-      avgTemp5C: lerp(lower.avgTemp5C, upper.avgTemp5C),
-      frozenDays: lerp(
-        lower.frozenDays.toDouble(),
-        upper.frozenDays.toDouble(),
-      ).round(),
-    );
-  }
-
-  WeatherSample _copyForQuery(WeatherSample sample, WeatherQuery query) {
-    return WeatherSample(
-      distanceM: query.point.distanceM,
-      timeUtc: query.timeUtc,
-      lat: query.point.lat,
-      lon: query.point.lon,
-      elevationM: query.point.elevationM,
-      tempC: sample.tempC,
-      apparentC: sample.apparentC,
-      humidityPct: sample.humidityPct,
-      precipMm: sample.precipMm,
-      rainMm: sample.rainMm,
-      et0Mm: sample.et0Mm,
-      windKmh: sample.windKmh,
-      snowfallCm: sample.snowfallCm,
-      snowDepthM: sample.snowDepthM,
-      soilMoistureTop: sample.soilMoistureTop,
-      soilMoistureDeep: sample.soilMoistureDeep,
-      soilMoistureEff: sample.soilMoistureEff,
-      freezingLevelM: sample.freezingLevelM,
-      mode: sample.mode,
-      windDirectionDeg: sample.windDirectionDeg,
-      weatherCode: sample.weatherCode,
-      avgTemp5C: sample.avgTemp5C,
-      frozenDays: sample.frozenDays,
-    );
-  }
-
   String? _warning(WeatherMode mode, List<String> warnings) {
     final base = switch (mode) {
       WeatherMode.forecast => null,
@@ -1791,6 +1684,118 @@ class _VcDay {
   final Map<dynamic, dynamic> raw;
   final DateTime dateUtc;
   final Map<int, Map<dynamic, dynamic>> hours;
+}
+
+/// Восстанавливает пропущенные точки по расстоянию.
+///
+/// Источники с тарификацией за точку (Visual Crossing, meteoblue) запрашивают
+/// только несколько опорных точек. Остальные значения линейно достраиваются,
+/// чтобы погодная полоса не распадалась на отдельные столбики.
+List<WeatherSample> interpolateWeatherSamples(
+  List<WeatherQuery> queries,
+  List<WeatherSample> fetched,
+) {
+  if (fetched.isEmpty) return const [];
+  final points = [...fetched]
+    ..sort((a, b) => a.distanceM.compareTo(b.distanceM));
+  final result = <WeatherSample>[];
+  for (final query in queries) {
+    final distance = query.point.distanceM;
+    result.add(_interpolatedWeatherSampleAt(points, query, distance));
+  }
+  return result;
+}
+
+WeatherSample _interpolatedWeatherSampleAt(
+  List<WeatherSample> points,
+  WeatherQuery query,
+  double distance,
+) {
+  if (points.length == 1 || distance <= points.first.distanceM) {
+    return copyWeatherSampleForQuery(points.first, query);
+  }
+  if (distance >= points.last.distanceM) {
+    return copyWeatherSampleForQuery(points.last, query);
+  }
+  var lower = points.first;
+  var upper = points.last;
+  for (var i = 0; i < points.length - 1; i++) {
+    if (distance >= points[i].distanceM &&
+        distance <= points[i + 1].distanceM) {
+      lower = points[i];
+      upper = points[i + 1];
+      break;
+    }
+  }
+  final span = upper.distanceM - lower.distanceM;
+  final t = span <= 0 ? 0.0 : (distance - lower.distanceM) / span;
+  double lerp(double a, double b) => a + (b - a) * t;
+  final freezingA = lower.freezingLevelM;
+  final freezingB = upper.freezingLevelM;
+  final freezing = freezingA == null || freezingB == null
+      ? (t < 0.5 ? freezingA : freezingB)
+      : lerp(freezingA, freezingB);
+
+  return WeatherSample(
+    distanceM: query.point.distanceM,
+    timeUtc: query.timeUtc,
+    lat: query.point.lat,
+    lon: query.point.lon,
+    elevationM: query.point.elevationM,
+    tempC: lerp(lower.tempC, upper.tempC),
+    apparentC: lerp(lower.apparentC, upper.apparentC),
+    humidityPct: lerp(lower.humidityPct, upper.humidityPct),
+    precipMm: lerp(lower.precipMm, upper.precipMm),
+    rainMm: lerp(lower.rainMm, upper.rainMm),
+    et0Mm: lerp(lower.et0Mm, upper.et0Mm),
+    windKmh: lerp(lower.windKmh, upper.windKmh),
+    snowfallCm: lerp(lower.snowfallCm, upper.snowfallCm),
+    snowDepthM: lerp(lower.snowDepthM, upper.snowDepthM),
+    soilMoistureTop: lerp(lower.soilMoistureTop, upper.soilMoistureTop),
+    soilMoistureDeep: lerp(lower.soilMoistureDeep, upper.soilMoistureDeep),
+    soilMoistureEff: lerp(lower.soilMoistureEff, upper.soilMoistureEff),
+    freezingLevelM: freezing,
+    mode: lower.mode,
+    windDirectionDeg: t < 0.5 ? lower.windDirectionDeg : upper.windDirectionDeg,
+    weatherCode: t < 0.5 ? lower.weatherCode : upper.weatherCode,
+    avgTemp5C: lerp(lower.avgTemp5C, upper.avgTemp5C),
+    frozenDays: lerp(
+      lower.frozenDays.toDouble(),
+      upper.frozenDays.toDouble(),
+    ).round(),
+  );
+}
+
+/// Копия сэмпла с координатами и временем запроса.
+WeatherSample copyWeatherSampleForQuery(
+  WeatherSample sample,
+  WeatherQuery query,
+) {
+  return WeatherSample(
+    distanceM: query.point.distanceM,
+    timeUtc: query.timeUtc,
+    lat: query.point.lat,
+    lon: query.point.lon,
+    elevationM: query.point.elevationM,
+    tempC: sample.tempC,
+    apparentC: sample.apparentC,
+    humidityPct: sample.humidityPct,
+    precipMm: sample.precipMm,
+    rainMm: sample.rainMm,
+    et0Mm: sample.et0Mm,
+    windKmh: sample.windKmh,
+    snowfallCm: sample.snowfallCm,
+    snowDepthM: sample.snowDepthM,
+    soilMoistureTop: sample.soilMoistureTop,
+    soilMoistureDeep: sample.soilMoistureDeep,
+    soilMoistureEff: sample.soilMoistureEff,
+    freezingLevelM: sample.freezingLevelM,
+    mode: sample.mode,
+    windDirectionDeg: sample.windDirectionDeg,
+    weatherCode: sample.weatherCode,
+    avgTemp5C: sample.avgTemp5C,
+    frozenDays: sample.frozenDays,
+  );
 }
 
 /// Тип для читаемости `hourly` в разборе.

@@ -457,6 +457,9 @@ extension _PacePlanPart on _PaceViewState {
           : (r.preview.totalSec! / 60).round();
       _applyPlanSchedule(movingPace.round(), totalMinutes: totalMinutes);
     });
+    // Погода запрашивалась на прежнее время прибытия — после нового плана
+    // её нужно пересчитать (или восстановить из кэша по новым временам).
+    _refreshEnvironmentForPlan();
     return true;
   }
 

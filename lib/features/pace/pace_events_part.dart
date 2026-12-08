@@ -532,15 +532,18 @@ extension _PaceEventsPart on _PaceViewState {
         }
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            return AlertDialog(
-              title: const Text(AppStrings.environmentSurfaceTitle),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            return Dialog.fullscreen(
+              child: Scaffold(
+                appBar: AppBar(
+                  title: const Text(AppStrings.environmentSurfaceTitle),
+                  leading: IconButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    icon: const Icon(Icons.close),
+                  ),
+                ),
+                body: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                   children: [
-                    const Text(AppStrings.environmentSurfaceHint),
-                    const SizedBox(height: 16),
                     Text(
                       AppStrings.environmentSurfaceSource,
                       style: Theme.of(context).textTheme.titleSmall,
@@ -588,32 +591,42 @@ extension _PaceEventsPart on _PaceViewState {
                       AppStrings.environmentSurfaceCompareHint,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
+                    const SizedBox(height: 24),
+                    const Text(AppStrings.environmentSurfaceHint),
                   ],
                 ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text(AppStrings.cancel),
-                ),
-                if (_environment.surfaceEnabled)
-                  TextButton(
-                    key: const ValueKey('environment-surface-disable'),
-                    onPressed: () => Navigator.pop(
-                      dialogContext,
-                      _SurfaceDialogResult(apply: false, source: selected),
+                bottomNavigationBar: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        if (_environment.surfaceEnabled)
+                          TextButton(
+                            key: const ValueKey('environment-surface-disable'),
+                            onPressed: () => Navigator.pop(
+                              dialogContext,
+                              _SurfaceDialogResult(
+                                apply: false,
+                                source: selected,
+                              ),
+                            ),
+                            child: const Text(AppStrings.environmentDisable),
+                          ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          key: const ValueKey('environment-surface-apply'),
+                          onPressed: () => Navigator.pop(
+                            dialogContext,
+                            _SurfaceDialogResult(apply: true, source: selected),
+                          ),
+                          child: const Text(AppStrings.apply),
+                        ),
+                      ],
                     ),
-                    child: const Text(AppStrings.environmentDisable),
                   ),
-                FilledButton(
-                  key: const ValueKey('environment-surface-apply'),
-                  onPressed: () => Navigator.pop(
-                    dialogContext,
-                    _SurfaceDialogResult(apply: true, source: selected),
-                  ),
-                  child: const Text(AppStrings.apply),
                 ),
-              ],
+              ),
             );
           },
         );
@@ -666,31 +679,69 @@ extension _PaceEventsPart on _PaceViewState {
     );
   }
 
-  /// Погода: источник, дата и время старта, ключ Visual Crossing и
-  /// переключатель укатанного снега.
+  /// Открывает сравнение трёх источников для точки трека. Дата и время
+  /// берутся из диалога погоды до нажатия «Применить», чтобы можно было
+  /// сравнить прогноз и передумать.
+  Future<void> _openWeatherComparison(
+    BuildContext context, {
+    required DateTime startLocal,
+  }) async {
+    final parsed = _loadedTrack;
+    if (parsed == null) return;
+    final profile = _factorProfile ??= await FactorProfileStore().load();
+    if (!context.mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => WeatherComparisonScreen(
+          parsed: parsed,
+          profile: profile,
+          startUtc: startLocal.toUtc(),
+          arrivalSecAt: _arrivalSecAt,
+        ),
+      ),
+    );
+  }
+
+  /// Погода: источник, дата старта, ключ Visual Crossing и переключатель
+  /// укатанного снега. Время старта не спрашиваем — оно берётся из лимитов.
   Future<void> _showWeatherDialog({bool tourMode = false}) async {
     if (!_requireTrackForEnvironment()) return;
 
-    final initial = _environmentStartLocal();
     var date = tourMode
         ? DateTime(2026, 7, 26)
         : _weatherDefaultDate(_environment.startUtc?.toLocal());
-    var time = tourMode
-        ? const TimeOfDay(hour: 5, minute: 0)
-        : TimeOfDay(hour: initial.hour, minute: initial.minute);
+    final startTime = tourMode
+        ? (time: const TimeOfDay(hour: 5, minute: 0), fromLimits: true)
+        : _weatherStartTime();
+    final time = startTime.time;
     var groomed = _environment.groomedSnow;
     var source = _environment.weatherSource;
 
     final keyStore = WeatherApiKeyStore();
     final quotaStore = WeatherQuotaStore();
+    final meteoblueKeyStore = WeatherApiKeyStore(
+      storageKey: WeatherApiKeyStore.meteoblueStorageKey,
+    );
+    final meteoblueQuotaStore = MeteoblueQuotaStore();
     final keyController = TextEditingController();
     var apiKey = '';
     var obscureKey = true;
     var clearKey = false;
     var validating = false;
     String? keyStatus;
-    WeatherQuota? quota;
+    String? quotaText;
+    var keyLoadId = 0;
     var loaded = false;
+
+    bool isKeyedSource(WeatherSource value) =>
+        value == WeatherSource.visualCrossing ||
+        value == WeatherSource.meteoblue;
+
+    WeatherApiKeyStore? keyStoreFor(WeatherSource value) => switch (value) {
+      WeatherSource.visualCrossing => keyStore,
+      WeatherSource.meteoblue => meteoblueKeyStore,
+      _ => null,
+    };
 
     final future = showDialog<_WeatherDialogResult>(
       context: context,
@@ -718,6 +769,7 @@ extension _PaceEventsPart on _PaceViewState {
             );
             return;
           }
+          final selected = source;
           setDialogState(() {
             validating = true;
             keyStatus = null;
@@ -730,18 +782,39 @@ extension _PaceEventsPart on _PaceViewState {
             final lon = track == null || track.track.length == 0
                 ? 0.0
                 : track.track.lons.first;
-            final provider = VisualCrossingProvider(
-              apiKeyProvider: () async => candidate,
-              quotaSink: quotaStore,
-            );
-            await provider.validateKey(lat: lat, lon: lon);
-            final updated = await quotaStore.read();
-            if (!dialogContext.mounted) return;
-            setDialogState(() {
-              validating = false;
-              keyStatus = AppStrings.environmentWeatherKeyValid;
-              quota = updated;
-            });
+            if (selected == WeatherSource.meteoblue) {
+              final provider = MeteoblueProvider(
+                apiKeyProvider: () async => candidate,
+                quotaSink: meteoblueQuotaStore,
+              );
+              await provider.validateKey(lat: lat, lon: lon);
+              final updated = await meteoblueQuotaStore.read();
+              if (!dialogContext.mounted) return;
+              setDialogState(() {
+                validating = false;
+                keyStatus = AppStrings.environmentWeatherKeyValid;
+                quotaText = AppStrings.environmentWeatherMeteoblueQuota(
+                  updated.used,
+                  updated.limit,
+                );
+              });
+            } else {
+              final provider = VisualCrossingProvider(
+                apiKeyProvider: () async => candidate,
+                quotaSink: quotaStore,
+              );
+              await provider.validateKey(lat: lat, lon: lon);
+              final updated = await quotaStore.read();
+              if (!dialogContext.mounted) return;
+              setDialogState(() {
+                validating = false;
+                keyStatus = AppStrings.environmentWeatherKeyValid;
+                quotaText = AppStrings.environmentWeatherQuota(
+                  updated.used,
+                  updated.limit,
+                );
+              });
+            }
           } catch (error) {
             if (!dialogContext.mounted) return;
             setDialogState(() {
@@ -755,29 +828,98 @@ extension _PaceEventsPart on _PaceViewState {
 
         return StatefulBuilder(
           builder: (context, setDialogState) {
+            Future<void> loadKey(WeatherSource value) async {
+              final request = ++keyLoadId;
+              final store = keyStoreFor(value);
+              final key = tourMode || store == null
+                  ? ''
+                  : (await store.read() ?? '');
+              String? quota;
+              if (!tourMode && value == WeatherSource.visualCrossing) {
+                final current = await quotaStore.read();
+                quota = AppStrings.environmentWeatherQuota(
+                  current.used,
+                  current.limit,
+                );
+              } else if (!tourMode && value == WeatherSource.meteoblue) {
+                final current = await meteoblueQuotaStore.read();
+                quota = AppStrings.environmentWeatherMeteoblueQuota(
+                  current.used,
+                  current.limit,
+                );
+              }
+              if (!dialogContext.mounted || request != keyLoadId) return;
+              setDialogState(() {
+                apiKey = key;
+                keyController.text = key;
+                quotaText = quota;
+                keyStatus = null;
+                clearKey = false;
+              });
+            }
+
             if (!loaded) {
               loaded = true;
-              unawaited(() async {
-                final key = tourMode ? '' : (await keyStore.read() ?? '');
-                final current = tourMode ? null : await quotaStore.read();
-                if (!dialogContext.mounted) return;
-                setDialogState(() {
-                  if (apiKey.isEmpty) {
-                    apiKey = key;
-                    keyController.text = key;
-                  }
-                  quota = current;
-                });
-              }());
+              unawaited(loadKey(source));
             }
-            return AlertDialog(
-              title: const Text(AppStrings.environmentWeatherTitle),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+            return Dialog.fullscreen(
+              child: Scaffold(
+                appBar: AppBar(
+                  title: const Text(AppStrings.environmentWeatherTitle),
+                  leading: IconButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    icon: const Icon(Icons.close),
+                  ),
+                ),
+                body: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                   children: [
-                    const Text(AppStrings.environmentWeatherHint),
+                    TourAnchor(
+                      id: 'environment-weather-date',
+                      child: ListTile(
+                        key: const ValueKey('environment-weather-date'),
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.event_outlined),
+                        title: const Text(AppStrings.environmentStartDate),
+                        subtitle: Text(_formatDate(date)),
+                        onTap: () async {
+                          final picked = await showDatePicker(
+                            context: dialogContext,
+                            initialDate: date,
+                            firstDate: DateTime(2000),
+                            lastDate: DateTime(2100),
+                          );
+                          if (picked != null) {
+                            setDialogState(() => date = picked);
+                          }
+                        },
+                      ),
+                    ),
+                    if (_beyondForecast(date, source))
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          AppStrings.environmentNoForecastHint,
+                          style: TextStyle(fontSize: 12, color: Colors.orange),
+                        ),
+                      ),
+                    TourAnchor(
+                      id: 'environment-weather-time',
+                      child: ListTile(
+                        key: const ValueKey('environment-weather-time'),
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.schedule_outlined),
+                        title: const Text(AppStrings.environmentStartTime),
+                        subtitle: Text(
+                          AppStrings.environmentStartTimeValue(
+                            _formatTime(time),
+                            startTime.fromLimits
+                                ? AppStrings.environmentStartTimeFromLimits
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 12),
                     Text(
                       AppStrings.environmentWeatherSource,
@@ -786,8 +928,16 @@ extension _PaceEventsPart on _PaceViewState {
                     RadioGroup<WeatherSource>(
                       groupValue: source,
                       onChanged: (value) {
-                        if (value == null) return;
-                        setDialogState(() => source = value);
+                        if (value == null || value == source) return;
+                        setDialogState(() {
+                          source = value;
+                          apiKey = '';
+                          keyStatus = null;
+                          quotaText = null;
+                          clearKey = false;
+                          validating = false;
+                        });
+                        unawaited(loadKey(value));
                       },
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -813,6 +963,26 @@ extension _PaceEventsPart on _PaceViewState {
                             ),
                             value: WeatherSource.visualCrossing,
                           ),
+                          RadioListTile<WeatherSource>(
+                            key: const ValueKey(
+                              'environment-weather-source-metNorway',
+                            ),
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              AppStrings.environmentWeatherSourceMetNorway,
+                            ),
+                            value: WeatherSource.metNorway,
+                          ),
+                          RadioListTile<WeatherSource>(
+                            key: const ValueKey(
+                              'environment-weather-source-meteoblue',
+                            ),
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              AppStrings.environmentWeatherSourceMeteoblue,
+                            ),
+                            value: WeatherSource.meteoblue,
+                          ),
                         ],
                       ),
                     ),
@@ -821,7 +991,41 @@ extension _PaceEventsPart on _PaceViewState {
                       AppStrings.environmentWeatherSourceHint,
                       style: TextStyle(fontSize: 12),
                     ),
-                    if (source == WeatherSource.visualCrossing) ...[
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        key: const ValueKey('environment-weather-compare'),
+                        onPressed: () => _openWeatherComparison(
+                          dialogContext,
+                          startLocal: DateTime(
+                            date.year,
+                            date.month,
+                            date.day,
+                            time.hour,
+                            time.minute,
+                          ),
+                        ),
+                        icon: const Icon(Icons.table_chart_outlined),
+                        label: const Text(AppStrings.environmentWeatherCompare),
+                      ),
+                    ),
+                    if (source == WeatherSource.metNorway)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          AppStrings.environmentWeatherMetNorwayHint,
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    if (source == WeatherSource.meteoblue)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          AppStrings.environmentWeatherMeteoblueHint,
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    if (isKeyedSource(source)) ...[
                       const SizedBox(height: 12),
                       TextField(
                         key: const ValueKey('environment-weather-key'),
@@ -835,8 +1039,12 @@ extension _PaceEventsPart on _PaceViewState {
                           keyStatus = null;
                         }),
                         decoration: InputDecoration(
-                          labelText: AppStrings.environmentWeatherApiKey,
-                          hintText: AppStrings.environmentWeatherApiKeyHint,
+                          labelText: source == WeatherSource.meteoblue
+                              ? AppStrings.environmentWeatherMeteoblueApiKey
+                              : AppStrings.environmentWeatherApiKey,
+                          hintText: source == WeatherSource.meteoblue
+                              ? AppStrings.environmentWeatherMeteoblueApiKeyHint
+                              : AppStrings.environmentWeatherApiKeyHint,
                           suffixIcon: IconButton(
                             tooltip: obscureKey
                                 ? AppStrings.environmentWeatherShowKey
@@ -893,6 +1101,14 @@ extension _PaceEventsPart on _PaceViewState {
                           ),
                         ],
                       ),
+                      if (source == WeatherSource.meteoblue)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 4),
+                          child: Text(
+                            AppStrings.environmentWeatherMeteoblueCheckHint,
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
                       if (keyStatus != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
@@ -908,67 +1124,16 @@ extension _PaceEventsPart on _PaceViewState {
                             ),
                           ),
                         ),
-                      if (quota != null)
+                      if (quotaText != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
                           child: Text(
-                            AppStrings.environmentWeatherQuota(
-                              quota!.used,
-                              quota!.limit,
-                            ),
+                            quotaText!,
                             style: const TextStyle(fontSize: 12),
                           ),
                         ),
                     ],
                     const SizedBox(height: 8),
-                    TourAnchor(
-                      id: 'environment-weather-date',
-                      child: ListTile(
-                        key: const ValueKey('environment-weather-date'),
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.event_outlined),
-                        title: const Text(AppStrings.environmentStartDate),
-                        subtitle: Text(_formatDate(date)),
-                        onTap: () async {
-                          final picked = await showDatePicker(
-                            context: dialogContext,
-                            initialDate: date,
-                            firstDate: DateTime(2000),
-                            lastDate: DateTime(2100),
-                          );
-                          if (picked != null) {
-                            setDialogState(() => date = picked);
-                          }
-                        },
-                      ),
-                    ),
-                    if (_beyondForecast(date, source))
-                      const Padding(
-                        padding: EdgeInsets.only(top: 4),
-                        child: Text(
-                          AppStrings.environmentNoForecastHint,
-                          style: TextStyle(fontSize: 12, color: Colors.orange),
-                        ),
-                      ),
-                    TourAnchor(
-                      id: 'environment-weather-time',
-                      child: ListTile(
-                        key: const ValueKey('environment-weather-time'),
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.schedule_outlined),
-                        title: const Text(AppStrings.environmentStartTime),
-                        subtitle: Text(_formatTime(time)),
-                        onTap: () async {
-                          final picked = await showTimePicker(
-                            context: dialogContext,
-                            initialTime: time,
-                          );
-                          if (picked != null) {
-                            setDialogState(() => time = picked);
-                          }
-                        },
-                      ),
-                    ),
                     SwitchListTile(
                       key: const ValueKey('environment-weather-groomed'),
                       contentPadding: EdgeInsets.zero,
@@ -980,39 +1145,50 @@ extension _PaceEventsPart on _PaceViewState {
                       onChanged: (value) =>
                           setDialogState(() => groomed = value),
                     ),
+                    const SizedBox(height: 24),
+                    const Text(AppStrings.environmentWeatherHint),
                   ],
                 ),
+                bottomNavigationBar: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        if (_environment.weatherEnabled)
+                          TextButton(
+                            key: const ValueKey('environment-weather-disable'),
+                            onPressed: () => Navigator.pop(
+                              dialogContext,
+                              const _WeatherDialogResult.disabled(),
+                            ),
+                            child: const Text(AppStrings.environmentDisable),
+                          ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          key: const ValueKey('environment-weather-apply'),
+                          onPressed: () => Navigator.pop(
+                            dialogContext,
+                            _WeatherDialogResult(
+                              date: date,
+                              time: time,
+                              groomed: groomed,
+                              source: source,
+                              apiKey:
+                                  isKeyedSource(source) &&
+                                      apiKey.trim().isNotEmpty
+                                  ? apiKey.trim()
+                                  : null,
+                              clearKey: isKeyedSource(source) && clearKey,
+                            ),
+                          ),
+                          child: const Text(AppStrings.apply),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text(AppStrings.cancel),
-                ),
-                if (_environment.weatherEnabled)
-                  TextButton(
-                    key: const ValueKey('environment-weather-disable'),
-                    onPressed: () => Navigator.pop(
-                      dialogContext,
-                      const _WeatherDialogResult.disabled(),
-                    ),
-                    child: const Text(AppStrings.environmentDisable),
-                  ),
-                FilledButton(
-                  key: const ValueKey('environment-weather-apply'),
-                  onPressed: () => Navigator.pop(
-                    dialogContext,
-                    _WeatherDialogResult(
-                      date: date,
-                      time: time,
-                      groomed: groomed,
-                      source: source,
-                      apiKey: apiKey.trim().isEmpty ? null : apiKey.trim(),
-                      clearKey: clearKey,
-                    ),
-                  ),
-                  child: const Text(AppStrings.apply),
-                ),
-              ],
             );
           },
         );
@@ -1038,10 +1214,17 @@ extension _PaceEventsPart on _PaceViewState {
       return;
     }
     if (!tourMode) {
-      if (result.clearKey) {
-        await keyStore.clear();
-      } else if (result.apiKey != null) {
-        await keyStore.save(result.apiKey!);
+      final selectedKeyStore = switch (result.source) {
+        WeatherSource.visualCrossing => keyStore,
+        WeatherSource.meteoblue => meteoblueKeyStore,
+        _ => null,
+      };
+      if (selectedKeyStore != null) {
+        if (result.clearKey) {
+          await selectedKeyStore.clear();
+        } else if (result.apiKey != null) {
+          await selectedKeyStore.save(result.apiKey!);
+        }
       }
       if (!mounted) return;
     }
@@ -1163,6 +1346,9 @@ extension _PaceEventsPart on _PaceViewState {
 
   /// Дальше горизонта прогноза источник отдаёт нормы или статистический
   /// прогноз: погодную полосу на графике не рисуем.
+  ///
+  /// У MET Norway собственный горизонт 9 дней, но недостающие дни закрывает
+  /// Open-Meteo, поэтому для него действует общий горизонт 16 дней.
   bool _beyondForecast(DateTime date, WeatherSource source) =>
       beyondForecastWindow(
         date,
@@ -1202,6 +1388,9 @@ extension _PaceEventsPart on _PaceViewState {
       current.weatherSource.name,
       '${current.startUtc?.millisecondsSinceEpoch ?? 0}',
       current.shoe?.name ?? '-',
+      // Сэмплы погоды стоят на плановом времени прибытия. После расчёта плана
+      // старые значения уже не соответствуют таблице.
+      if (current.weatherEnabled) _weatherArrivalKey(),
     ];
     return '${_currentTrackKey()}'
         '|${surfaceRasterFingerprint(current.surfaceRaster)}'
@@ -1230,6 +1419,7 @@ extension _PaceEventsPart on _PaceViewState {
     }
     _update(() {
       _environmentData = cached;
+      _environmentKey = key;
       _environmentReady = true;
       _environmentLoading = false;
     }, persist: false);
@@ -1247,6 +1437,7 @@ extension _PaceEventsPart on _PaceViewState {
       if (!mounted) return;
       _update(() {
         _environmentData = EnvironmentData(settings: settings);
+        _environmentKey = null;
         _environmentReady = false;
         _environmentLoading = false;
       }, persist: false);
@@ -1259,11 +1450,15 @@ extension _PaceEventsPart on _PaceViewState {
     _update(() => _environmentLoading = true, persist: false);
 
     try {
+      // Погоду запрашиваем на время прибытия из таблицы: план, иначе лимиты,
+      // иначе плоский темп. Плоский темп по всей дистанции игнорирует стоянки
+      // и рельеф, из-за чего многосуточная гонка сжималась до одной ночи.
       var data = await _environmentService.compute(
         parsed: parsed,
         settings: settings,
         profile: profile,
         flatPaceSecPerKm: _flatPaceForEnvironment(),
+        movingSecAt: _arrivalSecAt,
       );
       if (!mounted || request != _environmentRequest) return;
 
@@ -1295,6 +1490,7 @@ extension _PaceEventsPart on _PaceViewState {
 
       _update(() {
         _environmentData = data;
+        _environmentKey = cacheKey;
         _environmentReady = true;
         _environmentLoading = false;
       }, persist: false);
@@ -1314,6 +1510,7 @@ extension _PaceEventsPart on _PaceViewState {
           settings: settings,
           warning: 'Не удалось рассчитать окружение',
         );
+        _environmentKey = null;
         _environmentReady = false;
         _environmentLoading = false;
       }, persist: false);
@@ -1353,6 +1550,30 @@ extension _PaceEventsPart on _PaceViewState {
       previous = current;
     }
     return elapsedMinutes * 60.0;
+  }
+
+  /// Отпечаток планового времени прибытия для кэша окружения.
+  ///
+  /// Сэмплы погоды стоят на времени прибытия в точку. Если план пересчитали,
+  /// старые ответы провайдера уже не годятся: кэш должен промахнуться.
+  String _weatherArrivalKey() {
+    final timeline =
+        _elapsedTimeline(_planTimes) ?? _elapsedTimeline(_tableTimes);
+    final times = timeline == null
+        ? 'flat:${_flatPaceForEnvironment().round()}'
+        : timeline.map((value) => value.round()).join(',');
+    return '${_tableDistances.join(',')}|$times';
+  }
+
+  /// План изменился — пересчитать окружение, если времена прибытия сдвинулись.
+  ///
+  /// Ответы OSM и погоды кэшируются по точкам и времени, поэтому без сдвига
+  /// времён сеть не дёргается. Нужно после ручного расчёта плана и
+  /// автозаполнения: иначе погода остаётся на старых часах.
+  void _refreshEnvironmentForPlan() {
+    if (!_environment.weatherEnabled || _loadedTrack == null) return;
+    if (_environmentReady && _environmentKey == _environmentCacheKey()) return;
+    unawaited(_refreshEnvironment());
   }
 
   /// Секунды от старта до расстояния [distanceM]: план, иначе лимиты,
@@ -1420,6 +1641,35 @@ extension _PaceEventsPart on _PaceViewState {
       fallback.day,
       hours.clamp(0, 23),
       minutes.clamp(0, 59),
+    );
+  }
+
+  /// Время старта для погоды: первая колонка лимитов, затем плана, затем
+  /// введённое время старта, затем сохранённое/трековое. В диалоге время не
+  /// спрашиваем, чтобы оно совпадало с таблицей.
+  ({TimeOfDay time, bool fromLimits}) _weatherStartTime() {
+    for (final row in <List<String>>[_tableTimes, _planTimes]) {
+      if (row.isEmpty) continue;
+      final minutes = _parseTimeBuffer(row[0]);
+      if (minutes == null) continue;
+      return (
+        time: TimeOfDay(hour: (minutes ~/ 60) % 24, minute: minutes % 60),
+        fromLimits: true,
+      );
+    }
+    if (_startHours.trim().isNotEmpty || _startMinutes.trim().isNotEmpty) {
+      return (
+        time: TimeOfDay(
+          hour: (_startTimeMinutes ~/ 60) % 24,
+          minute: _startTimeMinutes % 60,
+        ),
+        fromLimits: false,
+      );
+    }
+    final initial = _environmentStartLocal();
+    return (
+      time: TimeOfDay(hour: initial.hour, minute: initial.minute),
+      fromLimits: false,
     );
   }
 

@@ -18,6 +18,8 @@ import 'environment_sampling.dart';
 import 'factor_profile.dart';
 import 'io_lulc_provider.dart';
 import 'jrc_water_provider.dart';
+import 'met_no_provider.dart';
+import 'meteoblue_provider.dart';
 import 'nasa_power_provider.dart';
 import 'osm_provider.dart';
 import 'raster_comparison.dart';
@@ -26,6 +28,7 @@ import 'raster_sources.dart';
 import 'weather_fallback_provider.dart';
 import 'weather_provider.dart';
 import 'weather_settings_store.dart';
+import 'weather_supplement_provider.dart';
 import 'worldcover_provider.dart';
 
 /// Короткое описание сетевой ошибки для предупреждения и logcat.
@@ -45,6 +48,8 @@ class EnvironmentService {
     OsmProvider? osm,
     WeatherProvider? weather,
     WeatherProvider? visualCrossing,
+    WeatherProvider? metNorway,
+    WeatherProvider? meteoblue,
     RasterCoverageProvider? raster,
     Map<SurfaceRasterSource, RasterCoverageProvider>? rasterProviders,
     JrcWaterProvider? water,
@@ -62,6 +67,8 @@ class EnvironmentService {
              fallback: NasaPowerProvider(),
            ),
        _visualCrossing = visualCrossing,
+       _metNorway = metNorway,
+       _meteoblue = meteoblue,
        _raster = raster ?? const NoopRasterCoverageProvider(),
        _rasterProviders = rasterProviders ?? const {},
        _water = water,
@@ -71,6 +78,10 @@ class EnvironmentService {
   factory EnvironmentService.withDefaultRasters() {
     final keyStore = WeatherApiKeyStore();
     final quotaStore = WeatherQuotaStore();
+    final meteoblueKeyStore = WeatherApiKeyStore(
+      storageKey: WeatherApiKeyStore.meteoblueStorageKey,
+    );
+    final meteoblueQuotaStore = MeteoblueQuotaStore();
     final openMeteo = FallbackWeatherProvider(
       primary: OpenMeteoProvider(),
       fallback: NasaPowerProvider(),
@@ -86,6 +97,21 @@ class EnvironmentService {
         primaryLabel: 'Visual Crossing',
         fallbackLabel: 'Open-Meteo',
         fallbackForForecast: true,
+      ),
+      metNorway: SupplementedWeatherProvider(
+        primary: MetNoProvider(),
+        supplement: openMeteo,
+        primaryLabel: 'MET Norway (yr.no)',
+        supplementLabel: 'Open-Meteo',
+      ),
+      meteoblue: SupplementedWeatherProvider(
+        primary: MeteoblueProvider(
+          apiKeyProvider: meteoblueKeyStore.read,
+          quotaSink: meteoblueQuotaStore,
+        ),
+        supplement: openMeteo,
+        primaryLabel: 'meteoblue',
+        supplementLabel: 'Open-Meteo',
       ),
       rasterProviders: {
         SurfaceRasterSource.worldCover2021: WorldCoverProvider(),
@@ -103,6 +129,12 @@ class EnvironmentService {
   /// Необязательный источник Visual Crossing. Если он не задан, таблица
   /// продолжает работать на Open-Meteo даже при выбранном Visual Crossing.
   final WeatherProvider? _visualCrossing;
+
+  /// MET Norway (yr.no) с дополнением снега и почвы из Open-Meteo.
+  final WeatherProvider? _metNorway;
+
+  /// meteoblue с дополнением снега и почвы из Open-Meteo.
+  final WeatherProvider? _meteoblue;
 
   /// Старый одиночный провайдер: используется тестами и как fallback, если
   /// в карте нет выбранного источника.
@@ -610,13 +642,15 @@ class EnvironmentService {
     return '$buffer|${source.name}|${jsonEncode(profile.toJson())}';
   }
 
-  /// Провайдер для выбранного источника. Visual Crossing без экземпляра
-  /// (тесты) откатывается на Open-Meteo.
+  /// Провайдер для выбранного источника. Visual Crossing и MET Norway без
+  /// экземпляра (тесты) откатываются на Open-Meteo.
   WeatherProvider _weatherProviderFor(EnvironmentSettings settings) {
-    if (settings.weatherSource == WeatherSource.visualCrossing) {
-      return _visualCrossing ?? _weather;
-    }
-    return _weather;
+    return switch (settings.weatherSource) {
+      WeatherSource.openMeteo => _weather,
+      WeatherSource.visualCrossing => _visualCrossing ?? _weather,
+      WeatherSource.metNorway => _metNorway ?? _weather,
+      WeatherSource.meteoblue => _meteoblue ?? _weather,
+    };
   }
 
   /// Прореживает дополнительные точки, если тарифицируемый провайдер

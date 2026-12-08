@@ -32,9 +32,13 @@ class WeatherGraph extends StatelessWidget {
     required this.touchKm,
     required this.onTouchKm,
     required this.onSwipeBack,
+    this.sourceLabel,
   });
 
   final EnvironmentData? environment;
+
+  /// Название источника погоды: подпись в углу панели температуры.
+  final String? sourceLabel;
   final double fromKm;
   final double toKm;
   final List<WeatherGraphCheckpoint> checkpoints;
@@ -83,6 +87,7 @@ class WeatherGraph extends StatelessWidget {
                     checkpoints: checkpoints,
                     touchKm: touchKm,
                     snowRuns: environment?.snow ?? const <SnowEstimate>[],
+                    sourceLabel: sourceLabel,
                   ),
                 ),
               ),
@@ -221,6 +226,7 @@ class WeatherGraphPainter extends CustomPainter {
     required this.checkpoints,
     required this.touchKm,
     this.snowRuns = const [],
+    this.sourceLabel,
   });
 
   final List<WeatherSample> samples;
@@ -231,6 +237,9 @@ class WeatherGraphPainter extends CustomPainter {
 
   /// Оценки снега по участкам: учитывают расчистку и укатку.
   final List<SnowEstimate> snowRuns;
+
+  /// Источник погоды: подпись в свободном углу панели температуры.
+  final String? sourceLabel;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -373,6 +382,27 @@ class WeatherGraphPainter extends CustomPainter {
         }
       },
     );
+
+    // Источник погоды подписываем в свободном углу панели температуры:
+    // сверху справа, а если линия там в верхней половине — снизу справа.
+    final source = sourceLabel;
+    if (source != null && source.isNotEmpty) {
+      final rightBand = toKm - (toKm - fromKm) * 0.15;
+      final highRight = visible.any(
+        (sample) =>
+            sample.distanceM / 1000 >= rightBand &&
+            tempAxis.fraction(math.max(sample.tempC, sample.apparentC)) > 0.5,
+      );
+      _text(
+        canvas,
+        source,
+        Offset(size.width - 4, highRight ? tempTop + tempH - 13 : tempTop + 2),
+        9,
+        Colors.white70,
+        align: TextAlign.right,
+        background: true,
+      );
+    }
 
     // --- осадки ---
     final barsList = precipitationBars(visible);
@@ -863,6 +893,7 @@ class WeatherGraphPainter extends CustomPainter {
       old.fromKm != fromKm ||
       old.toKm != toKm ||
       old.touchKm != touchKm ||
+      old.sourceLabel != sourceLabel ||
       !identical(old.samples, samples);
 }
 

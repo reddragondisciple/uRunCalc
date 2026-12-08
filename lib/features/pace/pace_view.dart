@@ -70,7 +70,9 @@ import 'pace_state_codec.dart';
 import 'pace_state_controller.dart';
 import 'pace_table_data.dart';
 import 'plan_source.dart';
+import 'meteoblue_provider.dart';
 import 'raster_comparison_screen.dart';
+import 'weather_comparison_screen.dart';
 import 'weather_provider.dart';
 import 'weather_settings_store.dart';
 
@@ -331,6 +333,12 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   /// [EnvironmentCacheStore] и не сбрасывается при переключении дистанций.
   EnvironmentData? _environmentData;
   bool _environmentLoading = false;
+
+  /// Ключ кэша, по которому получены `_environmentData`.
+  ///
+  /// Нужен, чтобы отличить «план изменился, погоду пора пересчитать» от
+  /// повторного открытия той же таблицы.
+  String? _environmentKey;
 
   /// Данные окружения готовы (посчитаны или восстановлены из кэша).
   /// Пока флаг сброшен, загрузка трека попробует кэш и сеть.

@@ -11,8 +11,9 @@ import 'raster_sources.dart';
 enum WeatherMode { forecast, normals, historical }
 
 /// Источник погодных данных. Open-Meteo работает без ключа и остаётся
-/// источником по умолчанию; Visual Crossing включается пользователем.
-enum WeatherSource { openMeteo, visualCrossing }
+/// источником по умолчанию; Visual Crossing и meteoblue включаются по ключу,
+/// MET Norway (yr.no) — бесплатный прогноз на 9 дней.
+enum WeatherSource { openMeteo, visualCrossing, metNorway, meteoblue }
 
 /// Тип покрытия. `unknown` при расчёте заменяется на `dirt`.
 enum SurfaceType {

@@ -129,6 +129,9 @@ extension _PaceTableStatePart on _PaceViewState {
           _planSource = _sourceFromPrediction(prediction);
           _recomputeMountainPlan();
         });
+        // Появились времена прибытия: погоду на плоском темпе больше не
+        // показываем, пересчитываем на новый план.
+        _refreshEnvironmentForPlan();
         return;
       }
       if (_mountainEnabled && !_trackLoadSettled) {
@@ -145,6 +148,7 @@ extension _PaceTableStatePart on _PaceViewState {
         _planSource = _sourceFromPrediction(prediction);
         _applyPlanSchedule(prediction.flatPaceSecPerKm.round());
       });
+      _refreshEnvironmentForPlan();
     } finally {
       _autofillRunning = false;
       if (_autofillQueued) {

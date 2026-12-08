@@ -274,4 +274,87 @@ void main() {
 
     expect(find.byKey(const ValueKey('environment-weather-key')), findsNothing);
   });
+
+  testWidgets('в диалоге погоды есть кнопка сравнения источников', (
+    tester,
+  ) async {
+    usePhoneSize(tester);
+    debugTrackFileStoreOverride = _MemoryTrackStore({
+      _key('GRUT', 'T100'): File('test/fixtures/hill.gpx').readAsStringSync(),
+    });
+
+    await _pumpApp(tester, _state(startLocal: _localNoonAfter(2)));
+    await _switchMode(tester, 'Ultra');
+    await _openWeatherDialog(tester);
+
+    final compare = find.byKey(const ValueKey('environment-weather-compare'));
+    expect(compare, findsOneWidget);
+    expect(find.text(AppStrings.environmentWeatherCompare), findsOneWidget);
+    expect(
+      find.text(
+        AppStrings.environmentStartTimeValue(
+          '08:00',
+          AppStrings.environmentStartTimeFromLimits,
+        ),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('meteoblue просит ключ и показывает подсказку', (tester) async {
+    usePhoneSize(tester);
+    debugTrackFileStoreOverride = _MemoryTrackStore({
+      _key('GRUT', 'T100'): File('test/fixtures/hill.gpx').readAsStringSync(),
+    });
+
+    await _pumpApp(tester, _state(startLocal: _localNoonAfter(2)));
+    await _switchMode(tester, 'Ultra');
+    await _openWeatherDialog(tester);
+
+    final meteoblue = find.byKey(
+      const ValueKey('environment-weather-source-meteoblue'),
+    );
+    await tester.ensureVisible(meteoblue);
+    await tester.tap(meteoblue);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(AppStrings.environmentWeatherMeteoblueHint),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('environment-weather-key')),
+      findsOneWidget,
+    );
+    expect(
+      find.text(AppStrings.environmentWeatherMeteoblueApiKey),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('MET Norway не просит ключ и показывает подсказку', (
+    tester,
+  ) async {
+    usePhoneSize(tester);
+    debugTrackFileStoreOverride = _MemoryTrackStore({
+      _key('GRUT', 'T100'): File('test/fixtures/hill.gpx').readAsStringSync(),
+    });
+
+    await _pumpApp(tester, _state(startLocal: _localNoonAfter(2)));
+    await _switchMode(tester, 'Ultra');
+    await _openWeatherDialog(tester);
+
+    final metNorway = find.byKey(
+      const ValueKey('environment-weather-source-metNorway'),
+    );
+    await tester.ensureVisible(metNorway);
+    await tester.tap(metNorway);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(AppStrings.environmentWeatherMetNorwayHint),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('environment-weather-key')), findsNothing);
+  });
 }

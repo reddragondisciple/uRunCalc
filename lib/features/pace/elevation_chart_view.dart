@@ -10,6 +10,7 @@ import '../tour/tour_anchor.dart';
 import '../tour/tour_controller.dart';
 import 'environment_data.dart';
 import 'weather_graph_view.dart';
+import 'weather_source_label.dart';
 import 'weather_summary.dart';
 import 'weather_wind_style.dart';
 
@@ -1263,6 +1264,9 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
       toKm: _toKm,
       flatPaceSecPerKm: data.flatPaceSecPerKm,
     );
+    final weatherSource = data.environment == null
+        ? null
+        : weatherSourceLabel(data.environment!.settings.weatherSource);
 
     final samples = data.environment?.weather ?? const <WeatherSample>[];
     final hasWeather = samples.isNotEmpty;
@@ -1449,21 +1453,6 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
             ],
           ),
         ),
-        if (!showGraph)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                AppStrings.elevationChartSummary(
-                  ascent: formatElevationMeters(data.totalAscentM),
-                  descent: formatElevationMeters(data.totalDescentM),
-                ),
-                key: const ValueKey('elevation-chart-summary'),
-                style: detailStyle,
-              ),
-            ),
-          ),
         if (weather != null && !showGraph)
           weatherLine(
             AppStrings.elevationChartWeather(
@@ -1471,6 +1460,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
               percent: formatAddedPercent(weather.percent).isEmpty
                   ? '+0%'
                   : formatAddedPercent(weather.percent),
+              source: weatherSource,
             ),
             key: const ValueKey('elevation-chart-weather'),
           ),
@@ -1536,6 +1526,21 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
               ),
             ),
           ),
+        if (!showGraph)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                AppStrings.elevationChartSummary(
+                  ascent: formatElevationMeters(data.totalAscentM),
+                  descent: formatElevationMeters(data.totalDescentM),
+                ),
+                key: const ValueKey('elevation-chart-summary'),
+                style: detailStyle,
+              ),
+            ),
+          ),
         if (shares.isNotEmpty && !showGraph)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -1594,6 +1599,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                       height: graphHeight,
                       child: WeatherGraph(
                         environment: data.environment,
+                        sourceLabel: weatherSource,
                         fromKm: _fromKm,
                         toKm: _toKm,
                         checkpoints: [
