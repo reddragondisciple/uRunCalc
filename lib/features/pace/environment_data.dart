@@ -62,6 +62,7 @@ class EnvironmentSettings {
     this.startWallMs,
     this.startOffsetMinutes,
     this.startZoneId,
+    this.startZonePointKey,
     this.startOffsetKey,
     this.shoe,
   });
@@ -100,7 +101,11 @@ class EnvironmentSettings {
   /// его вернул. Нужно для подписи, а не для расчёта.
   final String? startZoneId;
 
-  /// Ключ, для которого определено смещение: координаты старта и дата.
+  /// Координаты старта, для которых определён [startZoneId]. Если трек
+  /// заменили, ключ перестаёт совпадать и пояс запрашивается заново.
+  final String? startZonePointKey;
+
+  /// Ключ, для которого определено смещение: координаты старта, дата и время.
   /// Если трек или дата изменились, пояс запрашивается заново.
   final String? startOffsetKey;
 
@@ -139,6 +144,7 @@ class EnvironmentSettings {
     int? startWallMs,
     int? startOffsetMinutes,
     String? startZoneId,
+    String? startZonePointKey,
     String? startOffsetKey,
     ShoeKind? shoe,
     bool clearStart = false,
@@ -157,6 +163,9 @@ class EnvironmentSettings {
           ? null
           : (startOffsetMinutes ?? this.startOffsetMinutes),
       startZoneId: clearStart ? null : (startZoneId ?? this.startZoneId),
+      startZonePointKey: clearStart
+          ? null
+          : (startZonePointKey ?? this.startZonePointKey),
       startOffsetKey: clearStart
           ? null
           : (startOffsetKey ?? this.startOffsetKey),
@@ -175,6 +184,7 @@ class EnvironmentSettings {
     if (startWallMs != null) 'startWallMs': startWallMs,
     if (startOffsetMinutes != null) 'startOffsetMinutes': startOffsetMinutes,
     if (startZoneId != null) 'startZoneId': startZoneId,
+    if (startZonePointKey != null) 'startZonePointKey': startZonePointKey,
     if (startOffsetKey != null) 'startOffsetKey': startOffsetKey,
     if (shoe != null) 'shoe': shoe!.name,
   };
@@ -193,6 +203,7 @@ class EnvironmentSettings {
           startWallMs == other.startWallMs &&
           startOffsetMinutes == other.startOffsetMinutes &&
           startZoneId == other.startZoneId &&
+          startZonePointKey == other.startZonePointKey &&
           startOffsetKey == other.startOffsetKey &&
           shoe == other.shoe;
 
@@ -208,6 +219,7 @@ class EnvironmentSettings {
     startWallMs,
     startOffsetMinutes,
     startZoneId,
+    startZonePointKey,
     startOffsetKey,
     shoe,
   );
@@ -238,6 +250,9 @@ class EnvironmentSettings {
       startOffsetMinutes: _readInt(raw['startOffsetMinutes']),
       startZoneId: raw['startZoneId'] is String
           ? raw['startZoneId'] as String
+          : null,
+      startZonePointKey: raw['startZonePointKey'] is String
+          ? raw['startZonePointKey'] as String
           : null,
       startOffsetKey: raw['startOffsetKey'] is String
           ? raw['startOffsetKey'] as String

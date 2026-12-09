@@ -29,6 +29,7 @@ void main() {
         startWallMs: wallClockMs(wall),
         startOffsetMinutes: 180,
         startZoneId: 'Europe/Moscow',
+        startZonePointKey: '55.7500,37.6200',
         startOffsetKey: '55.7500,37.6200|2026-07-24',
         shoe: ShoeKind.road,
       );
@@ -44,6 +45,7 @@ void main() {
       expect(restored.startWallLocal, wall);
       expect(restored.startOffsetMinutes, 180);
       expect(restored.startZoneId, 'Europe/Moscow');
+      expect(restored.startZonePointKey, '55.7500,37.6200');
       expect(restored.startOffsetKey, '55.7500,37.6200|2026-07-24');
       expect(restored.shoe, ShoeKind.road);
     });

@@ -53,7 +53,38 @@ extension _PaceEnvironmentPart on _PaceViewState {
     final wall =
         settings.startWallLocal ??
         raceLocalFromUtc(settings.startUtc!, settings.startOffsetMinutes);
+    final pointKey = _startPointKey(point);
     final key = _startOffsetKey(point, wall);
+
+    // Пояс уже известен для этой точки: смещение на дату считаем сами, без
+    // сети. Так смена даты/времени не повторяет запрос к Open-Meteo.
+    final zoneId = settings.startZoneId;
+    if (zoneId != null &&
+        (settings.startZonePointKey == null ||
+            settings.startZonePointKey == pointKey)) {
+      final zoneUtc = raceUtcFromWallAtZone(wall, zoneId);
+      if (zoneUtc != null) {
+        final offset =
+            zoneOffsetMinutesAt(wall, zoneId) ?? settings.startOffsetMinutes;
+        if (settings.startOffsetKey != key ||
+            settings.startOffsetMinutes != offset ||
+            settings.startZonePointKey != pointKey) {
+          _update(() {
+            _environment = settings.copyWith(
+              startUtc: zoneUtc,
+              startWallMs: wallClockMs(wall),
+              startOffsetMinutes: offset,
+              startZoneId: zoneId,
+              startZonePointKey: pointKey,
+              startOffsetKey: key,
+            );
+            _environmentReady = false;
+          });
+        }
+        return;
+      }
+    }
+
     if (settings.startOffsetMinutes != null && settings.startOffsetKey == key) {
       return;
     }
@@ -79,14 +110,20 @@ extension _PaceEnvironmentPart on _PaceViewState {
       final currentWall = current.startWallLocal ?? wall;
       if (_startOffsetKey(currentPoint, currentWall) != key) return;
 
-      final utc = raceUtcFromLocal(currentWall, info.offsetMinutes);
+      // Open-Meteo отдаёт utc_offset_seconds на момент запроса, поэтому для
+      // даты гонки смещение считаем по IANA-имени пояса.
+      final zoneUtc = raceUtcFromWallAtZone(currentWall, info.zoneId);
+      final offset =
+          zoneOffsetMinutesAt(currentWall, info.zoneId) ?? info.offsetMinutes;
+      final utc = zoneUtc ?? raceUtcFromLocal(currentWall, offset);
       _startOffsetFailedKey = null;
       _update(() {
         _environment = current.copyWith(
           startUtc: utc,
           startWallMs: wallClockMs(currentWall),
-          startOffsetMinutes: info.offsetMinutes,
+          startOffsetMinutes: offset,
           startZoneId: info.zoneId,
+          startZonePointKey: _startPointKey(currentPoint),
           startOffsetKey: key,
         );
         _environmentReady = false;
@@ -99,11 +136,16 @@ extension _PaceEnvironmentPart on _PaceViewState {
     }
   }
 
+  String _startPointKey(WeatherSamplePoint point) =>
+      '${point.lat.toStringAsFixed(4)},${point.lon.toStringAsFixed(4)}';
+
   String _startOffsetKey(WeatherSamplePoint point, DateTime wall) {
     final month = wall.month.toString().padLeft(2, '0');
     final day = wall.day.toString().padLeft(2, '0');
-    return '${point.lat.toStringAsFixed(4)},'
-        '${point.lon.toStringAsFixed(4)}|${wall.year}-$month-$day';
+    final hour = wall.hour.toString().padLeft(2, '0');
+    final minute = wall.minute.toString().padLeft(2, '0');
+    return '${_startPointKey(point)}|'
+        '${wall.year}-$month-$day $hour:$minute';
   }
 
   /// Ключ кэша окружения: трек + источник + настройки, влияющие на результат.
@@ -426,22 +468,19 @@ extension _PaceEnvironmentPart on _PaceViewState {
       (first * 1000).round(),
       isUtc: true,
     );
-    return raceLocalFromUtc(utc, _environment.startOffsetMinutes);
+    return raceLocalFromUtc(
+      utc,
+      _environment.startOffsetMinutes,
+      zoneId: _environment.startZoneId,
+    );
   }
 
-  /// Дата по умолчанию в диалоге погоды.
+  /// Дата по умолчанию, если старт ещё не задан: завтрашняя.
   ///
-  /// Сохранённый старт сегодня или в будущем — это дата забега, её оставляем.
-  /// Прошедшую дату (а также её отсутствие) заменяем на завтрашнюю: время в
-  /// GPX часто осталось от старого забега, и листать календарь до актуального
-  /// диапазона неудобно.
-  DateTime _weatherDefaultDate(DateTime? saved) {
+  /// Явно сохранённую дату, даже прошедшую, не заменяем: пользователь мог
+  /// открыть историческую гонку или проверять погоду за прошлый год.
+  DateTime _weatherDefaultDate() {
     final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    if (saved != null) {
-      final day = DateTime(saved.year, saved.month, saved.day);
-      if (!day.isBefore(today)) return day;
-    }
     return DateTime(now.year, now.month, now.day + 1);
   }
 

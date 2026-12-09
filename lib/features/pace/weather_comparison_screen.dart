@@ -36,6 +36,7 @@ class WeatherComparisonScreen extends StatefulWidget {
     required this.profile,
     required this.startUtc,
     this.startOffsetMinutes,
+    this.startZoneId,
     this.arrivalSecAt,
     this.loader,
   });
@@ -48,6 +49,9 @@ class WeatherComparisonScreen extends StatefulWidget {
 
   /// Смещение пояса старта. `null` — пояс устройства.
   final int? startOffsetMinutes;
+
+  /// IANA-имя пояса старта: учитывает переход на летнее время.
+  final String? startZoneId;
 
   /// Секунды от старта до расстояния по треку. `null` — плоский темп
   /// 6:00/км.
@@ -97,6 +101,7 @@ class _WeatherComparisonScreenState extends State<WeatherComparisonScreen> {
     final startLocal = raceLocalFromUtc(
       widget.startUtc,
       widget.startOffsetMinutes,
+      zoneId: widget.startZoneId,
     );
     _date = DateTime(startLocal.year, startLocal.month, startLocal.day);
     _point = weatherPointAtDistance(widget.parsed, 0);
@@ -117,6 +122,7 @@ class _WeatherComparisonScreenState extends State<WeatherComparisonScreen> {
     final startLocal = raceLocalFromUtc(
       widget.startUtc,
       widget.startOffsetMinutes,
+      zoneId: widget.startZoneId,
     );
     final startWall = DateTime(
       _date.year,
@@ -125,10 +131,11 @@ class _WeatherComparisonScreenState extends State<WeatherComparisonScreen> {
       startLocal.hour,
       startLocal.minute,
     ).add(Duration(seconds: seconds.round()));
-    return raceUtcFromLocal(
-      startWall,
-      widget.startOffsetMinutes ?? startWall.timeZoneOffset.inMinutes,
-    );
+    return raceUtcFromWallAtZone(startWall, widget.startZoneId) ??
+        raceUtcFromLocal(
+          startWall,
+          widget.startOffsetMinutes ?? startWall.timeZoneOffset.inMinutes,
+        );
   }
 
   Future<void> _load() async {

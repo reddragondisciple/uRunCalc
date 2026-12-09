@@ -200,6 +200,7 @@ extension _PaceSurfacePart on _PaceViewState {
                 startLocal.timeZoneOffset.inMinutes,
           ),
           startOffsetMinutes: _environment.startOffsetMinutes,
+          startZoneId: _environment.startZoneId,
           arrivalSecAt: _arrivalSecAt,
         ),
       ),

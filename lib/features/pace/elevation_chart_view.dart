@@ -300,6 +300,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
     DateTime? rangeEndLocal;
     final startUtc = data.environment?.settings.startUtc;
     final offsetMinutes = data.environment?.settings.startOffsetMinutes;
+    final zoneId = data.environment?.settings.startZoneId;
     if (startUtc != null &&
         segmentIndex != null &&
         segmentIndex + 1 < data.boundariesPlanSeconds.length) {
@@ -311,10 +312,12 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
         rangeStartLocal = raceLocalFromUtc(
           startUtc.add(Duration(milliseconds: (fromSeconds * 1000).round())),
           offsetMinutes,
+          zoneId: zoneId,
         );
         rangeEndLocal = raceLocalFromUtc(
           startUtc.add(Duration(milliseconds: (toSeconds * 1000).round())),
           offsetMinutes,
+          zoneId: zoneId,
         );
       }
     }
@@ -328,7 +331,11 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
         rangeStartLocal?.hour ??
         (rangeReading?.timeUtc == null
             ? null
-            : raceLocalFromUtc(rangeReading!.timeUtc!, offsetMinutes).hour) ??
+            : raceLocalFromUtc(
+                rangeReading!.timeUtc!,
+                offsetMinutes,
+                zoneId: zoneId,
+              ).hour) ??
         (rangeSamples.isEmpty
             ? null
             : raceLocalFromUtc(rangeSamples.first.timeUtc, offsetMinutes).hour);
@@ -344,7 +351,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
     final outlook = data.environment?.outlook;
     final startDate = startUtc == null
         ? null
-        : raceLocalFromUtc(startUtc, offsetMinutes);
+        : raceLocalFromUtc(startUtc, offsetMinutes, zoneId: zoneId);
     final previousDayLines = [
       for (final day in outlook?.previousDays ?? const <WeatherDaySummary>[])
         (text: weatherPreviousDayLine(day), windKmh: day.summary.windMaxKmh),
@@ -677,6 +684,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                       toKm: _toKm,
                       offsetMinutes:
                           data.environment?.settings.startOffsetMinutes,
+                      zoneId: data.environment?.settings.startZoneId,
                     ),
                   ],
                 );

@@ -196,7 +196,7 @@ void main() {
     expect(find.text(_ddmmyyyy(start)), findsOneWidget);
   });
 
-  testWidgets('прошедшая дата заменяется на завтрашнюю', (tester) async {
+  testWidgets('явно сохранённая прошедшая дата не заменяется', (tester) async {
     usePhoneSize(tester);
     debugTrackFileStoreOverride = _MemoryTrackStore({
       _key('GRUT', 'T100'): File('test/fixtures/hill.gpx').readAsStringSync(),
@@ -207,8 +207,8 @@ void main() {
     await _switchMode(tester, 'Ultra');
     await _openWeatherDialog(tester);
 
-    expect(find.text(_ddmmyyyy(tomorrow)), findsOneWidget);
-    expect(find.text('18.12.2023'), findsNothing);
+    expect(find.text('18.12.2023'), findsOneWidget);
+    expect(find.text(_ddmmyyyy(tomorrow)), findsNothing);
   });
 
   testWidgets('кроссовки по умолчанию трейловые и применяются без модели', (

@@ -432,9 +432,12 @@ flutter test test/sprint2_mountain_test.dart test/pace_state_controller_test.dar
 - [x] **Часовой пояс мероприятия:** время старта хранится и вводится как
       стенное время по месту старта. Пояс определяется один раз по координатам
       стартовой точки через Open-Meteo (`timezone=auto`), сохраняется вместе со
-      смещением и именем пояса и повторно не запрашивается. Таблица и печать
+      смещением и именем пояса и повторно не запрашивается. Смещение на дату
+      гонки считается по IANA-имени через `timezone`, поэтому летнее время
+      учитывается; смена даты пересчитывает его без сети. Таблица и печать
       остаются стенным временем; погода, профиль и live-панель считаются по
-      поясу старта, включая трассы через несколько поясов.
+      поясу старта, включая трассы через несколько поясов. Явно сохранённая
+      прошедшая дата больше не заменяется завтрашней.
 - [ ] **Английская локализация** или явное решение оставить только русскую
       (строки уже централизованы в `AppStrings`).
 - [ ] **Screen reader: строки таблицы целиком** («ПП 45 км, лимит, план,
@@ -452,7 +455,7 @@ flutter test test/sprint2_mountain_test.dart test/pace_state_controller_test.dar
 - [x] `dart format --output=none --set-exit-if-changed lib test integration_test`
       — чисто.
 - [x] `flutter analyze` — 0 замечаний (включая `info`).
-- [x] `flutter test` — 1104 теста, все проходят; `integration_test` — 2 сценария.
+- [x] `flutter test` — 1107 тестов, все проходят; `integration_test` — 2 сценария.
 - [x] `docs/architecture.md` и `README.md` обновлены: резервные копии,
       повреждённый JSON, новая версия Flutter.
 
@@ -2145,7 +2148,11 @@ deprecated `material.dart`).
 5. Тесты: `race_time_test`, `start_time_zone_resolver_test`, новые поля в
    `environment_data_test` и сценарий в `environment_cache_widget_test`
    («пояс определяется один раз и сохраняется»).
-6. `flutter analyze` чист, `flutter test` — 1104 теста.
+6. Проверено на CPH2581 для UTMB 177: Open-Meteo отдаёт offset на момент
+   запроса (для июля — зимний `+01`), поэтому смещение на дату считается по
+   IANA-имени пояса через `timezone`. На устройстве июль показывает
+   `Europe/Paris · UTC+02:00`, дата после перезапуска сохраняется.
+7. `flutter analyze` чист, `flutter test` — 1107 тестов.
 
 **Дальше по спринту 6:** экспорт плана в GPX/CSV, сценарии A/B, английская
 локализация и семантика строк для screen reader. Крупнейшие оставшиеся
@@ -2163,7 +2170,7 @@ deprecated `material.dart`).
    ```bash
    git status
    dart format --output=none --set-exit-if-changed lib test integration_test
-   flutter analyze && flutter test   # ожидается 1104 теста
+   flutter analyze && flutter test   # ожидается 1107 тестов
    ```
 
 3. Спринты 1–4 закрыты. В спринте 5 остались отдельные UI-тесты диалогов

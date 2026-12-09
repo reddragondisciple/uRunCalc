@@ -8,9 +8,12 @@ extension _PaceWeatherPart on _PaceViewState {
 
     final savedStart =
         _environment.startWallLocal ?? _environment.startUtc?.toLocal();
+    final savedDate = savedStart == null
+        ? null
+        : DateTime(savedStart.year, savedStart.month, savedStart.day);
     var date = tourMode
         ? DateTime(2026, 7, 26)
-        : _weatherDefaultDate(savedStart);
+        : (savedDate ?? _weatherDefaultDate());
     final startTime = tourMode
         ? (time: const TimeOfDay(hour: 5, minute: 0), fromLimits: true)
         : _weatherStartTime();
@@ -549,7 +552,12 @@ extension _PaceWeatherPart on _PaceViewState {
     );
     final offset =
         _environment.startOffsetMinutes ?? startWall.timeZoneOffset.inMinutes;
-    final startUtc = raceUtcFromLocal(startWall, offset);
+    final zoneUtc = raceUtcFromWallAtZone(startWall, _environment.startZoneId);
+    final resolvedOffset = zoneUtc == null
+        ? offset
+        : ((wallClockMs(startWall) - zoneUtc.millisecondsSinceEpoch) / 60000)
+              .round();
+    final startUtc = zoneUtc ?? raceUtcFromLocal(startWall, resolvedOffset);
     if (tourMode) {
       _applyTourEnvironment(
         _environment.copyWith(
@@ -558,6 +566,9 @@ extension _PaceWeatherPart on _PaceViewState {
           weatherSource: result.source,
           startUtc: startUtc,
           startWallMs: wallClockMs(startWall),
+          startOffsetMinutes: zoneUtc == null
+              ? _environment.startOffsetMinutes
+              : resolvedOffset,
         ),
         shiftWeatherToUtc: startUtc,
       );
@@ -572,6 +583,9 @@ extension _PaceWeatherPart on _PaceViewState {
         weatherSource: result.source,
         startUtc: startUtc,
         startWallMs: wallClockMs(startWall),
+        startOffsetMinutes: zoneUtc == null
+            ? _environment.startOffsetMinutes
+            : resolvedOffset,
       );
       if (sourceChanged) _environmentReady = false;
     });

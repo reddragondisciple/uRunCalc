@@ -42,6 +42,25 @@ void main() {
     );
   });
 
+  test('zone rules respect daylight saving on the race date', () {
+    // Женева/Париж: летом +02, зимой +01.
+    expect(zoneOffsetMinutesAt(DateTime(2026, 7, 26, 5), 'Europe/Zurich'), 120);
+    expect(zoneOffsetMinutesAt(DateTime(2026, 12, 10, 5), 'Europe/Zurich'), 60);
+    expect(
+      raceUtcFromWallAtZone(DateTime(2026, 7, 26, 5), 'Europe/Paris'),
+      DateTime.utc(2026, 7, 26, 3),
+    );
+    expect(raceUtcFromWallAtZone(DateTime(2026, 7, 26, 5), 'No/Such'), isNull);
+  });
+
+  test('StartTimeZone localizes with the zone when it is known', () {
+    final zone = StartTimeZone()..zoneId = 'Europe/Paris';
+    expect(
+      zone.toLocal(DateTime.utc(2026, 7, 26, 3)),
+      DateTime(2026, 7, 26, 5),
+    );
+  });
+
   test('formats UTC offsets', () {
     expect(formatUtcOffset(180), 'UTC+03:00');
     expect(formatUtcOffset(330), 'UTC+05:30');

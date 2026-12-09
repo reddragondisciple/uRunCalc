@@ -9,6 +9,7 @@ import 'core/app_reload.dart';
 import 'core/log_file.dart';
 import 'features/calculator/calculator_page.dart';
 import 'features/pace/environment_disk_cache.dart';
+import 'features/pace/race_time.dart';
 import 'features/tour/tour_config.dart';
 import 'features/tour/tour_overlay.dart';
 import 'theme/app_colors.dart';
@@ -42,6 +43,7 @@ Future<void> main() async {
       configureLogFile(null);
     }
   }
+  ensureTimeZones();
   AppLog.info('uRunCalc запущен: ${kIsWeb ? 'web' : 'нативное приложение'}');
   runApp(const CalculatorApp());
 }
