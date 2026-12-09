@@ -46,6 +46,7 @@ PaceSettingsActions _actions({
   VoidCallback? onImportGpx,
   VoidCallback? onTrackSlot,
   VoidCallback? onBackup,
+  VoidCallback? onCache,
   VoidCallback? onTour,
   void Function(bool enabled)? onMountain,
 }) {
@@ -100,6 +101,11 @@ PaceSettingsActions _actions({
         ? null
         : () async {
             onBackup.call();
+          },
+    onCache: onCache == null
+        ? null
+        : () async {
+            onCache.call();
           },
     onTour: onTour == null
         ? null
@@ -422,6 +428,21 @@ void main() {
     final backupItem = find.byKey(const ValueKey('pace-settings-backup'));
     await tester.ensureVisible(backupItem);
     await tester.tap(backupItem);
+    await tester.pumpAndSettle();
+    expect(opened, isTrue);
+  });
+
+  testWidgets('cache settings open from the gear menu', (tester) async {
+    var opened = false;
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(onCache: () => opened = true),
+    );
+
+    final cacheItem = find.byKey(const ValueKey('pace-settings-cache'));
+    await tester.ensureVisible(cacheItem);
+    await tester.tap(cacheItem);
     await tester.pumpAndSettle();
     expect(opened, isTrue);
   });

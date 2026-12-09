@@ -191,6 +191,18 @@ class PaceSettingsMenu {
             ),
             const Divider(),
             SimpleDialogOption(
+              key: const ValueKey('pace-settings-cache'),
+              onPressed: () =>
+                  Navigator.pop(dialogContext, PaceSettingsChoice.cache),
+              child: const Row(
+                children: [
+                  Icon(Icons.storage_outlined),
+                  SizedBox(width: 8),
+                  Expanded(child: Text(AppStrings.paceSettingsCache)),
+                ],
+              ),
+            ),
+            SimpleDialogOption(
               key: const ValueKey('pace-settings-backup'),
               onPressed: () =>
                   Navigator.pop(dialogContext, PaceSettingsChoice.backup),
@@ -255,6 +267,8 @@ class PaceSettingsMenu {
         await actions.onCalibration();
       case PaceSettingsChoice.nutrition:
         await actions.onNutrition();
+      case PaceSettingsChoice.cache:
+        await actions.onCache?.call();
       case PaceSettingsChoice.backup:
         await actions.onBackup?.call();
       case PaceSettingsChoice.tour:
@@ -301,6 +315,7 @@ enum PaceSettingsChoice {
   factors,
   calibration,
   nutrition,
+  cache,
   backup,
   tour,
 }
@@ -344,6 +359,7 @@ class PaceSettingsActions {
     this.onLoadCheckpoints,
     this.onLoadPlaces,
     this.onBackup,
+    this.onCache,
     this.onTour,
   });
 
@@ -367,6 +383,9 @@ class PaceSettingsActions {
 
   /// Резервная копия. Необязательна: меню используют и без неё.
   final Future<void> Function()? onBackup;
+
+  /// Настройки кэша. Необязательны: меню используют и без них.
+  final Future<void> Function()? onCache;
 
   /// Запуск обучающего тура. Необязателен: меню используют и без него.
   final Future<void> Function()? onTour;

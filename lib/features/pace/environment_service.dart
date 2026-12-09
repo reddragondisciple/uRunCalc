@@ -9,7 +9,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../../core/cancellable_http_client.dart';
 import '../gpx/parsed_track.dart';
+import 'cog_tile_reader.dart';
 import 'copernicus_lc100_provider.dart';
 import 'environment_data.dart';
 import 'environment_disk_cache.dart';
@@ -54,6 +56,7 @@ class EnvironmentService {
     Map<SurfaceRasterSource, RasterCoverageProvider>? rasterProviders,
     this._water,
     EnvironmentDiskCache? diskCache,
+    this.httpClient,
   }) : _osm =
            osm ??
            FallbackOsmProvider(
@@ -72,6 +75,7 @@ class EnvironmentService {
 
   /// Сервис с реальными сетевыми источниками для приложения.
   factory EnvironmentService.withDefaultRasters() {
+    final http = CancellableHttpClient();
     final keyStore = WeatherApiKeyStore();
     final quotaStore = WeatherQuotaStore();
     final meteoblueKeyStore = WeatherApiKeyStore(
@@ -79,15 +83,21 @@ class EnvironmentService {
     );
     final meteoblueQuotaStore = MeteoblueQuotaStore();
     final openMeteo = FallbackWeatherProvider(
-      primary: OpenMeteoProvider(),
-      fallback: NasaPowerProvider(),
+      primary: OpenMeteoProvider(client: http),
+      fallback: NasaPowerProvider(client: http),
     );
     return EnvironmentService(
+      httpClient: http,
+      osm: FallbackOsmProvider(
+        primary: OverpassOsmProvider(client: http),
+        fallback: OsmApiProvider(client: http),
+      ),
       weather: openMeteo,
       visualCrossing: FallbackWeatherProvider(
         primary: VisualCrossingProvider(
           apiKeyProvider: keyStore.read,
           quotaSink: quotaStore,
+          client: http,
         ),
         fallback: openMeteo,
         primaryLabel: 'Visual Crossing',
@@ -95,7 +105,7 @@ class EnvironmentService {
         fallbackForForecast: true,
       ),
       metNorway: SupplementedWeatherProvider(
-        primary: MetNoProvider(),
+        primary: MetNoProvider(client: http),
         supplement: openMeteo,
         primaryLabel: 'MET Norway (yr.no)',
         supplementLabel: 'Open-Meteo',
@@ -104,20 +114,35 @@ class EnvironmentService {
         primary: MeteoblueProvider(
           apiKeyProvider: meteoblueKeyStore.read,
           quotaSink: meteoblueQuotaStore,
+          client: http,
         ),
         supplement: openMeteo,
         primaryLabel: 'meteoblue',
         supplementLabel: 'Open-Meteo',
       ),
       rasterProviders: {
-        SurfaceRasterSource.worldCover2021: WorldCoverProvider(),
-        SurfaceRasterSource.ioLulc2021: IoLulcProvider(),
-        SurfaceRasterSource.copernicusLc1002019: CopernicusLc100Provider(),
+        SurfaceRasterSource.worldCover2021: WorldCoverProvider(
+          reader: CogWorldCoverTileReader(client: http),
+        ),
+        SurfaceRasterSource.ioLulc2021: IoLulcProvider(
+          reader: CogIoLulcTileReader(reader: CogTileReader(client: http)),
+        ),
+        SurfaceRasterSource.copernicusLc1002019: CopernicusLc100Provider(
+          reader: CogCopernicusLc100TileReader(
+            reader: CogTileReader(client: http),
+          ),
+        ),
       },
-      water: JrcWaterProvider(),
+      water: JrcWaterProvider(
+        reader: CogJrcWaterTileReader(reader: CogTileReader(client: http)),
+      ),
       diskCache: createEnvironmentDiskCache(),
     );
   }
+
+  /// Общий отменяемый клиент сетевых провайдеров. `null` — провайдеры
+  /// используют собственные клиенты (тесты и точечные сервисы).
+  final CancellableHttpClient? httpClient;
 
   final OsmProvider _osm;
   final WeatherProvider _weather;
@@ -167,6 +192,15 @@ class EnvironmentService {
   /// Ключ трека/растра, для которого растр уже не ответил.
   String? _rasterFailedKey;
   String? _rasterFailedReason;
+
+  /// Прерывает сетевые запросы незавершённого расчёта.
+  ///
+  /// Результат отменённого расчёта уже не относится к текущему треку; сервис
+  /// при этом остаётся рабочим — следующий вызов создаст новый клиент.
+  void cancelPending() => httpClient?.cancelPending();
+
+  /// Закрывает HTTP-клиент. После этого сервис использовать нельзя.
+  void dispose() => httpClient?.close();
 
   Future<EnvironmentData> compute({
     required ParsedTrack parsed,

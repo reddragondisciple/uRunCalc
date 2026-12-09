@@ -18,6 +18,7 @@ import '../../print_table.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/blinking_cursor.dart';
 import '../backup/backup_dialog.dart';
+import '../cache/cache_dialog.dart';
 import '../gpx/checkpoint_matching.dart';
 import '../gpx/elevation_format.dart';
 import '../gpx/elevation_profile.dart';
@@ -566,6 +567,8 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
     widget.splitPrintController?.clear();
     widget.optionsController?.clear();
     _store.dispose();
+    _ownedEnvironmentService.cancelPending();
+    _ownedEnvironmentService.dispose();
     super.dispose();
   }
 

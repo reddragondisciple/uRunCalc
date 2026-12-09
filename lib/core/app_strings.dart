@@ -224,6 +224,7 @@ class AppStrings {
   static const String paceSettingsCalibration = 'Калибровка по трекам';
   static const String paceSettingsNutrition = 'Расчёт воды/гелей';
   static const String paceSettingsBackup = 'Данные и резервная копия';
+  static const String paceSettingsCache = 'Кэш и память';
 
   // Резервная копия.
   static const String backupTitle = 'Данные и резервная копия';
@@ -264,6 +265,27 @@ class AppStrings {
 
   static String backupSafetyCopySaved(String path) =>
       'Страховочная копия прежних данных: $path';
+
+  // Кэш и память.
+  static const String cacheTitle = 'Кэш и память';
+  static const String cacheDescription =
+      'Кэш можно очистить: таблицы, мероприятия, настройки и GPX-треки '
+      'не пострадают. Данные скачаются заново при следующем расчёте.';
+  static const String cacheMapTitle = 'Тайлы карты';
+  static const String cacheEnvironmentTitle = 'Ответы OSM и растров';
+  static const String cacheClear = 'Очистить';
+  static const String cacheUnsupported =
+      'Файловые кэши недоступны в web-версии.';
+  static const String cacheClearFailed = 'Не удалось очистить кэш.';
+  static const String cacheMapKeepsRegion =
+      'Сохранённый район карты останется выбранным: его тайлы скачаются '
+      'заново.';
+
+  static String cacheLimit(String size) => 'из $size';
+
+  static String cacheFiles(int files) => 'файлов: $files';
+
+  static String cacheFreed(String size) => 'Освобождено: $size.';
 
   // Диагностика и ошибки интерфейса.
   static const String diagnosticsTitle = 'Диагностика';

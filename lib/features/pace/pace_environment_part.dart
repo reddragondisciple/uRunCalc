@@ -26,6 +26,10 @@ extension _PaceEnvironmentPart on _PaceViewState {
   /// галочку. Сначала пробуем сохранённый результат: переключение дистанций
   /// и запуск приложения не должны каждый раз ждать сеть.
   void _refreshEnvironmentIfEnabled() {
+    // Смена дистанции, трека или настроек делает прежний расчёт ненужным:
+    // прерываем его запросы, а не ждём ответа впустую.
+    _environmentRequest++;
+    _environmentService.cancelPending();
     if (!_environment.anyEnabled) return;
     unawaited(_restoreEnvironmentOrRefresh());
   }
@@ -87,6 +91,7 @@ extension _PaceEnvironmentPart on _PaceViewState {
   /// долго, поэтому показываем индикатор и не блокируем ввод.
   Future<void> _refreshEnvironment() async {
     final request = ++_environmentRequest;
+    _environmentService.cancelPending();
     final parsed = _loadedTrack;
     final settings = _environment;
     final cacheKey = _environmentCacheKey(settings);

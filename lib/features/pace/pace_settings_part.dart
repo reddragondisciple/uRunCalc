@@ -34,6 +34,7 @@ extension _PaceSettingsPart on _PaceViewState {
         onCalibration: _showCalibration,
         onNutrition: _showNutritionSettings,
         onBackup: () => showBackupDialog(context),
+        onCache: () => showCacheDialog(context),
         onTour: _startUltraTour,
       ),
     );
