@@ -45,7 +45,17 @@
 - `pace_input_part.dart` — ввод с клавиатуры, фокус, прокрутка к активной
   ячейке;
 - `pace_calculator_part.dart` — верхний калькулятор Pace и таблица сплита;
-- `pace_events_part.dart` — мероприятия, дистанции и диалоги условий;
+- `pace_events_part.dart` — мероприятия, дистанции и правка клеток;
+- `pace_settings_part.dart` — шестерёнка, вода и гели, коэффициенты,
+  калибровка, кроссовки, колонки и фиксация строк;
+- `pace_surface_part.dart` — диалог покрытия и переход к сравнению растров;
+- `pace_weather_part.dart` — диалог погоды, ключи и переключение источников;
+- `pace_environment_part.dart` — кэш окружения, время прибытия, даты и текст
+  состояния на панели;
+- `pace_toolbar_part.dart`, `pace_print_part.dart` — кнопки панели и печать;
+- `elevation_chart_view.dart` — экран профиля трассы, `ElevationChartData` и
+  открытие окна; модели и подписи — `elevation_chart_models.dart`, отрисовка —
+  `elevation_profile_painter.dart`;
 - `pace_mountain_part.dart` — горный режим, высоты и профиль;
 - `pace_gels_part.dart`, `pace_gel_dialogs.dart` — гели и питание;
 - `pace_nutrition_part.dart`, `pace_nutrition_dialog.dart` — расчёт воды и
@@ -161,7 +171,12 @@
 - `track_map_screen.dart` — полноэкранная карта, слои, подписи ПП, ручные
   метки, панель сведений о точке трека и линейка (по треку/по прямой);
   статические полилинии и маркеры кэшируются, live-слой и панель обновляет
-  отдельный `ChangeNotifier`, а не `setState` всего экрана;
+  отдельный `ChangeNotifier`, а не `setState` всего экрана. Логика разложена
+  по part-файлам: `track_map_live_part.dart` — GPS, история и панель сервиса,
+  `track_map_layers_part.dart` — подложки, кэш тайлов, треки мероприятия и
+  сохранение района, `track_map_markers_part.dart` — маркеры, подписи и их
+  раскладка, `track_map_interaction_part.dart` — ручные метки, линейка и
+  карточка точки, `track_map_panels_part.dart` — верхняя и боковая панели;
 - `live_checkpoint.dart` — выбор целевого ПП, требуемые и фактические пейсы,
   ETA, форматирование и надпись бейджа цели (номер ПП, `С`/`Ф`);
 - `live_position_source.dart` — абстракция GPS и реализация на `geolocator`
@@ -203,14 +218,17 @@
   и отпечаток планового времени прибытия (дистанции ПП + план или лимиты),
   поэтому возврат к ранее использованному источнику восстанавливается без
   сети, а после расчёта плана старые сэмплы не подставляются;
-- `weather_provider.dart`, `weather_fallback_provider.dart`,
+- `weather_provider.dart` — фасад провайдеров погоды; общие типы, исключение и
+  интерполяция — `weather_core.dart`, Open-Meteo — `open_meteo_provider.dart`,
+  Visual Crossing — `visual_crossing_provider.dart` (прореживает точки и
+  считает `queryCost`);
+- `weather_fallback_provider.dart`,
   `weather_supplement_provider.dart`, `met_no_provider.dart`,
-  `meteoblue_provider.dart`, `weather_summary.dart` — Open-Meteo, Visual
-  Crossing, MET Norway (yr.no) и meteoblue, резервные данные, дополнение снега
-  и почвы из Open-Meteo, сводки, подробная сводка из уже загруженного
-  часового ряда, направление ветра и интерполяция погоды по соседним сэмплам;
-  Visual Crossing прореживает точки и считает `queryCost`, meteoblue —
-  кредиты `MB-Credits-Accounted`;
+  `meteoblue_provider.dart`, `weather_summary.dart` — резервные данные,
+  дополнение снега и почвы из Open-Meteo, MET Norway (yr.no) и meteoblue,
+  сводки, подробная сводка из уже загруженного часового ряда, направление
+  ветра и интерполяция погоды по соседним сэмплам; meteoblue считает кредиты
+  `MB-Credits-Accounted`;
 - `weather_comparison.dart`, `weather_comparison_screen.dart` — разовое
   сравнение источников для одной точки: сервис параллельно опрашивает
   провайдеров, экран показывает таблицу «показатель + источник», точку можно

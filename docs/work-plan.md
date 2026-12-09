@@ -405,10 +405,20 @@ flutter test test/sprint2_mountain_test.dart test/pace_state_controller_test.dar
 
 ### 6.4. Архитектура и поддерживаемость
 
-- [ ] **Разбить `track_map_screen.dart`** (3463 строки) по образцу
-      `pace_view`: GPS/live, метки/линейка, слои/подложка, панели/топбар.
-- [ ] **Декомпозировать** `pace_events_part.dart` (2289),
-      `weather_provider.dart` (1819), `elevation_chart_view.dart` (1772).
+- [x] **Разбить `track_map_screen.dart`**: экран 3458 → 613 строк, логика в
+      part-файлах `track_map_live_part` (GPS и история), `track_map_layers_part`
+      (подложки, кэш, треки, район), `track_map_markers_part` (маркеры и
+      подписи), `track_map_interaction_part` (метки, линейка, точка),
+      `track_map_panels_part` (панели и кнопки). `setState` вызывается через
+      `_rebuild`, статические константы не дублируются.
+- [x] **Декомпозировать** `pace_events_part` (2289 → 412): настройки
+      (`pace_settings_part`), покрытие (`pace_surface_part`), погода
+      (`pace_weather_part`), окружение (`pace_environment_part`), панель
+      (`pace_toolbar_part`) и печать (`pace_print_part`); `weather_provider`
+      (1816 → фасад) разделён на `weather_core`, `open_meteo_provider` и
+      `visual_crossing_provider`; `elevation_chart_view` (1771 → 779)
+      разделён на модели (`elevation_chart_models`) и отрисовку
+      (`elevation_profile_painter`).
 - [ ] **Разделить `docs/work-plan.md`** на план и журнал сессий: документ
       вырос до 1883 строк и плохо читается.
 - [ ] **Глобальная обработка ошибок интерфейса** (пересекается с 6.1).
@@ -2061,10 +2071,40 @@ deprecated `material.dart`).
 **Проверка.** `dart format`, `flutter analyze` — чисто; `flutter test` —
 1081 тест.
 
-**Дальше по спринту 6:** декомпозиция `track_map_screen.dart` и других
-крупных файлов, экспорт плана в GPX/CSV, сценарии A/B, часовой пояс,
-английская локализация, семантика строк для screen reader, настройки кэша,
-отмена устаревших HTTP-запросов.
+**Декомпозиция крупных файлов.**
+
+1. `track_map_screen.dart` 3458 → 613 строк. Вынесены:
+   `track_map_live_part.dart` (GPS, история, live-панель, маркер),
+   `track_map_layers_part.dart` (подложки, кэш тайлов, треки мероприятия,
+   bounds, сохранение района, шторка слоёв),
+   `track_map_markers_part.dart` (группы ПП, подписи и их раскладка,
+   второстепенные треки, знаковые места),
+   `track_map_interaction_part.dart` (ручные метки, линейка, карточка точки),
+   `track_map_panels_part.dart` (верхняя/боковая панели, кнопки, подсказки).
+   В основной библиотеке остались поля, `initState`, `dispose`, `build`,
+   `_buildMap` и общие помощники. `setState` из частей вызывается через
+   `_rebuild`; константы и статические методы квалифицируются.
+2. `pace_events_part.dart` 2299 → 412 (правка клеток, мероприятия и
+   дистанции). Новые части: `pace_settings_part` (шестерёнка, питание,
+   коэффициенты, калибровка, кроссовки, колонки, фиксация),
+   `pace_surface_part` (покрытие и сравнение), `pace_weather_part` (диалог
+   погоды), `pace_environment_part` (кэш окружения, время прибытия, даты,
+   статус панели), `pace_toolbar_part` (панель), `pace_print_part` (печать).
+3. `weather_provider.dart` 1816 → фасад с `export`. Общие типы, исключение и
+   интерполяция — `weather_core.dart`; сетевые реализации —
+   `open_meteo_provider.dart` (604) и `visual_crossing_provider.dart` (1042).
+   Все прежние импорты `weather_provider.dart` продолжают работать.
+4. `elevation_chart_view.dart` 1771 → 779: модели и подписи —
+   `elevation_chart_models.dart` (555), отрисовка —
+   `elevation_profile_painter.dart` (469); публичные имена реэкспортируются,
+   поэтому экраны и тесты не менялись.
+5. Поведение не менялось: `flutter analyze` чист, `flutter test` — 1081 тест.
+
+**Дальше по спринту 6:** экспорт плана в GPX/CSV, сценарии A/B, часовой
+пояс, английская локализация, семантика строк для screen reader, настройки
+кэша, отмена устаревших HTTP-запросов. Крупнейшие оставшиеся файлы —
+`pace_mountain_part.dart` (1668), `pace_table_part.dart` (1296) и
+`weather_graph_view.dart` (1025); в план они не входили и не трогались.
 
 ---
 

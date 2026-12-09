@@ -78,17 +78,23 @@ import 'weather_provider.dart';
 import 'weather_settings_store.dart';
 
 part 'pace_calculator_part.dart';
+part 'pace_environment_part.dart';
 part 'pace_events_part.dart';
 part 'pace_gels_part.dart';
 part 'pace_input_part.dart';
 part 'pace_mountain_part.dart';
 part 'pace_nutrition_part.dart';
 part 'pace_plan_part.dart';
+part 'pace_print_part.dart';
+part 'pace_settings_part.dart';
+part 'pace_surface_part.dart';
 part 'pace_table_state_part.dart';
 part 'pace_table_cells_part.dart';
 part 'pace_table_part.dart';
+part 'pace_toolbar_part.dart';
 part 'pace_tour_part.dart';
 part 'pace_values_part.dart';
+part 'pace_weather_part.dart';
 
 /// Тестовая подмена автозапуска тура: `true` — запустить сразу,
 /// `false` — не запускать. `null` — обычное поведение приложения.
