@@ -20,6 +20,5 @@ void main() {
 
   test('mentions long press for clear keys', () {
     expect(semanticKeyLabel('C'), AppStrings.keyClearHistory);
-    expect(semanticKeyLabel('angle'), AppStrings.keyAngleToggle);
   });
 }

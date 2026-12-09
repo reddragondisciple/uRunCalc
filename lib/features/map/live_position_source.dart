@@ -117,9 +117,8 @@ class GeolocatorPositionSource implements LivePositionSource {
   @override
   Stream<LivePosition> get positions {
     if (!isSupported) return const Stream<LivePosition>.empty();
-    return Geolocator.getPositionStream(
-      locationSettings: _settings,
-    ).map(_convert);
+    return Geolocator.getPositionStream(locationSettings: _settings)
+        .map(_convert);
   }
 
   LivePosition _convert(Position position) {

@@ -77,9 +77,8 @@ extension _PaceEventsPart on _PaceViewState {
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _showEventMenu() async {
@@ -443,6 +442,7 @@ extension _PaceEventsPart on _PaceViewState {
         onFactors: _showFactorProfileEditor,
         onCalibration: _showCalibration,
         onNutrition: _showNutritionSettings,
+        onBackup: () => showBackupDialog(context),
         onTour: _startUltraTour,
       ),
     );
@@ -554,25 +554,32 @@ extension _PaceEventsPart on _PaceViewState {
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 4),
-                    for (final source in SurfaceRasterSource.values)
-                      TourAnchor(
-                        id: 'environment-surface-source-${source.id}',
-                        child: RadioListTile<SurfaceRasterSource>(
-                          key: ValueKey(
-                            'environment-surface-source-${source.id}',
-                          ),
-                          value: source,
-                          groupValue: selected,
-                          contentPadding: EdgeInsets.zero,
-                          dense: true,
-                          onChanged: (value) {
-                            if (value == null) return;
-                            setDialogState(() => selected = value);
-                          },
-                          title: Text(source.label),
-                          subtitle: Text(source.classesHint),
-                        ),
+                    RadioGroup<SurfaceRasterSource>(
+                      groupValue: selected,
+                      onChanged: (value) {
+                        if (value == null) return;
+                        setDialogState(() => selected = value);
+                      },
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final source in SurfaceRasterSource.values)
+                            TourAnchor(
+                              id: 'environment-surface-source-${source.id}',
+                              child: RadioListTile<SurfaceRasterSource>(
+                                key: ValueKey(
+                                  'environment-surface-source-${source.id}',
+                                ),
+                                value: source,
+                                contentPadding: EdgeInsets.zero,
+                                dense: true,
+                                title: Text(source.label),
+                                subtitle: Text(source.classesHint),
+                              ),
+                            ),
+                        ],
                       ),
+                    ),
                     const SizedBox(height: 8),
                     TextButton.icon(
                       key: const ValueKey('environment-surface-compare'),
@@ -1220,10 +1227,14 @@ extension _PaceEventsPart on _PaceViewState {
         _ => null,
       };
       if (selectedKeyStore != null) {
+        var keySaved = true;
         if (result.clearKey) {
-          await selectedKeyStore.clear();
+          keySaved = await selectedKeyStore.clear();
         } else if (result.apiKey != null) {
-          await selectedKeyStore.save(result.apiKey!);
+          keySaved = await selectedKeyStore.save(result.apiKey!);
+        }
+        if (!keySaved) {
+          _showMessage(AppStrings.environmentWeatherKeyStorageError);
         }
       }
       if (!mounted) return;
@@ -1498,9 +1509,8 @@ extension _PaceEventsPart on _PaceViewState {
       await _environmentCache.write(cacheKey, data);
       if (!mounted || request != _environmentRequest) return;
       if (data.warning != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(data.warning!)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(data.warning!)));
       }
     } catch (error) {
       debugPrint('uRunCalc: окружение не рассчитано: $error');

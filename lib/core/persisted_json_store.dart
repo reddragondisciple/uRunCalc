@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'data_health.dart';
+
 typedef JsonSnapshotBuilder = Map<String, dynamic> Function();
 
 /// Хранит JSON-состояние в `SharedPreferences`.
@@ -34,13 +36,14 @@ class PersistedJsonStore {
       _prefs ??= SharedPreferences.getInstance();
 
   /// Читает состояние. Повреждённые данные не роняют приложение: возвращается
-  /// `null`, а ошибка пишется в лог.
+  /// `null`, а исходная строка сохраняется под `<key>_corrupt`, чтобы её можно
+  /// было восстановить вручную.
   Future<Map<String, dynamic>?> load() async {
     try {
       final prefs = await _prefsInstance;
       final data =
-          _decode(prefs.getString(storageKey)) ??
-          _decode(prefs.getString(legacyStorageKey ?? ''));
+          await _decodeOrPreserve(prefs, storageKey) ??
+          await _decodeOrPreserve(prefs, legacyStorageKey);
       if (data == null) return null;
       return _migrate(data);
     } catch (error) {
@@ -103,15 +106,52 @@ class PersistedJsonStore {
     await _writeQueue;
   }
 
-  Map<String, dynamic>? _decode(String? raw) {
+  Future<Map<String, dynamic>?> _decodeOrPreserve(
+    SharedPreferences prefs,
+    String? key,
+  ) async {
+    if (key == null || key.isEmpty) return null;
+    final raw = prefs.getString(key);
     if (raw == null || raw.isEmpty) return null;
     try {
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic>) return decoded;
+      debugPrint('uRunCalc: неожиданный формат $key');
+      await _preserveCorrupt(prefs, key, raw);
     } catch (error) {
-      debugPrint('uRunCalc: повреждённые данные $storageKey: $error');
+      debugPrint('uRunCalc: повреждённые данные $key: $error');
+      await _preserveCorrupt(prefs, key, raw);
     }
     return null;
+  }
+
+  /// Сохраняет исходную строку рядом с рабочим ключом. Одинаковые
+  /// повреждённые данные не перезаписываются при каждом запуске.
+  Future<void> _preserveCorrupt(
+    SharedPreferences prefs,
+    String key,
+    String raw,
+  ) async {
+    // Больше двух мегабайт в prefs не кладём: это уже не «спасательная
+    // копия», а риск раздуть хранилище.
+    const maxChars = 2 * 1024 * 1024;
+    if (raw.length > maxChars) {
+      debugPrint('uRunCalc: повреждённые данные $key слишком велики');
+      return;
+    }
+    final backupKey = '${key}_corrupt';
+    try {
+      if (prefs.getString(backupKey) == raw) return;
+      final saved = await prefs.setString(backupKey, raw);
+      if (!saved) return;
+      await prefs.setString(
+        '${key}_corrupt_at',
+        DateTime.now().toUtc().toIso8601String(),
+      );
+      DataHealth.reportCorruptStore(key);
+    } catch (error) {
+      debugPrint('uRunCalc: не удалось сохранить копию $key: $error');
+    }
   }
 
   /// Точка расширения для будущих миграций схемы. Сейчас старые записи

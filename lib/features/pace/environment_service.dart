@@ -47,12 +47,12 @@ class EnvironmentService {
   EnvironmentService({
     OsmProvider? osm,
     WeatherProvider? weather,
-    WeatherProvider? visualCrossing,
-    WeatherProvider? metNorway,
-    WeatherProvider? meteoblue,
+    this._visualCrossing,
+    this._metNorway,
+    this._meteoblue,
     RasterCoverageProvider? raster,
     Map<SurfaceRasterSource, RasterCoverageProvider>? rasterProviders,
-    JrcWaterProvider? water,
+    this._water,
     EnvironmentDiskCache? diskCache,
   }) : _osm =
            osm ??
@@ -66,12 +66,8 @@ class EnvironmentService {
              primary: OpenMeteoProvider(),
              fallback: NasaPowerProvider(),
            ),
-       _visualCrossing = visualCrossing,
-       _metNorway = metNorway,
-       _meteoblue = meteoblue,
        _raster = raster ?? const NoopRasterCoverageProvider(),
        _rasterProviders = rasterProviders ?? const {},
-       _water = water,
        _diskCache = diskCache ?? const NoopEnvironmentDiskCache();
 
   /// Сервис с реальными сетевыми источниками для приложения.
@@ -256,9 +252,8 @@ class EnvironmentService {
           rasterOk = false;
         } else {
           try {
-            final rasterResult = await _rasterFor(
-              source,
-            ).sample(points: surfacePoints);
+            final rasterResult = await _rasterFor(source)
+                .sample(points: surfacePoints);
             rasterSamples = rasterResult.candidates;
             if (rasterResult.warning != null) {
               warning.add(rasterResult.warning!);

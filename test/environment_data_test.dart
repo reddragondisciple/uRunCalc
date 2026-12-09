@@ -70,9 +70,8 @@ void main() {
         isNull,
       );
       expect(
-        EnvironmentSettings.tryFromJson({
-          'weatherSource': 'unknown',
-        }).weatherSource,
+        EnvironmentSettings.tryFromJson({'weatherSource': 'unknown'})
+            .weatherSource,
         WeatherSource.openMeteo,
       );
     });

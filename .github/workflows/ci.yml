@@ -15,7 +15,8 @@ jobs:
         with:
           # Фиксируем версию, чтобы `dart format` и анализатор не «плавали»
           # между релизами Flutter. Обновлять осознанно, вместе с переформатом.
-          flutter-version: '3.47.7'
+          # Одна версия для проверок и сборок: 3.50.1.
+          flutter-version: '3.50.1'
           channel: stable
           cache: true
 
@@ -23,13 +24,27 @@ jobs:
         run: flutter pub get
 
       - name: Check formatting
-        run: dart format --output=none --set-exit-if-changed lib test
+        run: dart format --output=none --set-exit-if-changed lib test integration_test
 
       - name: Analyze
         run: flutter analyze
 
-      - name: Test
-        run: flutter test
+      - name: Test with coverage
+        run: flutter test --coverage
+
+      - name: Check coverage
+        run: |
+          test -s coverage/lcov.info
+          pct=$(awk -F'[:,]' '/^LF:/{lf+=$2} /^LH:/{lh+=$2} END{printf "%.2f", lh*100/lf}' coverage/lcov.info)
+          echo "Coverage: $pct%"
+          awk -v p="$pct" 'BEGIN { exit (p < 80) }'
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/lcov.info
+          if-no-files-found: error
 
   build-linux-packages:
     # Ubuntu 22.04 даёт низкую базу glibc (2.35), поэтому пакеты
@@ -48,7 +63,13 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev xvfb
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Integration smoke test
+        run: xvfb-run -a flutter test integration_test/app_smoke_test.dart -d linux
 
       - name: Build Flutter Linux bundle
         run: flutter build linux --release

@@ -24,6 +24,8 @@ overrides:
       - libpango-1.0-0
       - libcairo2
       - libblkid1
+      # Защищённое хранилище API-ключей (flutter_secure_storage).
+      - libsecret-1-0
       # EGL/GLES грузятся движком Flutter динамически, в ldd их не видно.
       - libegl1
       - libgles2
@@ -36,6 +38,7 @@ overrides:
       - pango
       - cairo
       - libblkid
+      - libsecret
       - mesa-libEGL
       - mesa-libGLES
 

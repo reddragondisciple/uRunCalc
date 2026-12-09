@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -51,7 +52,7 @@ Map<String, dynamic> _day(
     'snowdepth': snowdepth,
     'windspeed': 10,
     'preciptype': null,
-    if (hours != null) 'hours': hours,
+    'hours': ?hours,
   };
 }
 
@@ -390,6 +391,7 @@ void main() {
   group('WeatherQuotaStore', () {
     setUp(() {
       SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
     });
 
     test('накапливает записи и сбрасывается на следующий день', () async {

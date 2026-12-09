@@ -5,7 +5,7 @@ library;
 
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_strings.dart';
 import '../gpx/elevation_profile.dart';
@@ -372,9 +372,8 @@ class WeatherGraphPainter extends CustomPainter {
               _y(tempAxis, b.apparentC, tempTop, tempH),
             ),
             Paint()
-              ..color = temperatureLineColor(
-                (a.apparentC + b.apparentC) / 2,
-              ).withValues(alpha: 0.85)
+              ..color = temperatureLineColor((a.apparentC + b.apparentC) / 2)
+                  .withValues(alpha: 0.85)
               ..strokeWidth = 1.4,
             dash: 4,
             gap: 3,

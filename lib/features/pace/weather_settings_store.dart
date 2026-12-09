@@ -9,9 +9,40 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'weather_provider.dart';
+
+/// Минимальный интерфейс защищённого хранилища ключей.
+///
+/// Отдельный интерфейс нужен, чтобы тесты не зависели от платформенного
+/// плагина и могли проверить отказ хранилища.
+abstract class SecureKeyStorage {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+  Future<void> delete(String key);
+}
+
+/// Реализация на `flutter_secure_storage`.
+///
+/// Android — Keystore, iOS/macOS — Keychain, Windows — Credential Manager,
+/// Linux — libsecret/gnome-keyring, web — зашифрованное хранилище браузера.
+class FlutterSecureKeyStorage implements SecureKeyStorage {
+  const FlutterSecureKeyStorage([this.storage = const FlutterSecureStorage()]);
+
+  final FlutterSecureStorage storage;
+
+  @override
+  Future<String?> read(String key) => storage.read(key: key);
+
+  @override
+  Future<void> write(String key, String value) =>
+      storage.write(key: key, value: value);
+
+  @override
+  Future<void> delete(String key) => storage.delete(key: key);
+}
 
 /// Состояние дневной квоты Visual Crossing.
 class WeatherQuota {
@@ -40,45 +71,98 @@ class WeatherQuota {
 }
 
 /// Читает и сохраняет API-ключ погодного источника.
+///
+/// Ключ живёт в защищённом хранилище платформы. Значения из старых версий,
+/// лежавшие в `SharedPreferences`, переносятся при первом чтении и удаляются
+/// из открытого хранилища.
 class WeatherApiKeyStore {
-  WeatherApiKeyStore({this.storageKey = visualCrossingStorageKey});
+  WeatherApiKeyStore({
+    this.storageKey = visualCrossingStorageKey,
+    SecureKeyStorage? storage,
+  }) : _storage = storage ?? const FlutterSecureKeyStorage();
 
   static const String visualCrossingStorageKey = 'visual_crossing_api_key_v1';
   static const String meteoblueStorageKey = 'meteoblue_api_key_v1';
 
   final String storageKey;
+  final SecureKeyStorage _storage;
 
   Future<String?> read() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final value = prefs.getString(storageKey)?.trim();
-      return value == null || value.isEmpty ? null : value;
+      final value = (await _storage.read(storageKey))?.trim();
+      if (value != null && value.isNotEmpty) {
+        // Подчищаем ключ, оставшийся от старой версии или неудачного переноса.
+        await _removeLegacyKey();
+        return value;
+      }
     } catch (error) {
-      debugPrint('uRunCalc: не удалось прочитать ключ погоды: $error');
+      debugPrint('uRunCalc: защищённое хранилище недоступно: $error');
+    }
+    return _readLegacyKey();
+  }
+
+  /// `false` — записать ключ не удалось, интерфейс должен сообщить об ошибке.
+  Future<bool> save(String key) async {
+    final value = key.trim();
+    if (value.isEmpty) return clear();
+    try {
+      await _storage.write(storageKey, value);
+      await _removeLegacyKey();
+      return true;
+    } catch (error) {
+      debugPrint(
+        'uRunCalc: не удалось сохранить ключ в защищённом хранилище: $error',
+      );
+      return false;
+    }
+  }
+
+  /// `false` — ключ мог остаться в защищённом хранилище.
+  Future<bool> clear() async {
+    var ok = true;
+    try {
+      await _storage.delete(storageKey);
+    } catch (error) {
+      ok = false;
+      debugPrint(
+        'uRunCalc: не удалось удалить ключ из защищённого хранилища: $error',
+      );
+    }
+    await _removeLegacyKey();
+    return ok;
+  }
+
+  /// Переносит ключ старой версии. Если защищённое хранилище недоступно,
+  /// возвращает значение, чтобы текущая сессия продолжила работать; ключ
+  /// останется в `SharedPreferences` до следующей попытки.
+  Future<String?> _readLegacyKey() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final legacy = prefs.getString(storageKey)?.trim();
+      if (legacy == null || legacy.isEmpty) return null;
+      try {
+        await _storage.write(storageKey, legacy);
+        await prefs.remove(storageKey);
+      } catch (error) {
+        debugPrint(
+          'uRunCalc: не удалось перенести ключ в защищённое хранилище: $error',
+        );
+      }
+      return legacy;
+    } catch (error) {
+      debugPrint('uRunCalc: не удалось прочитать старый ключ: $error');
       return null;
     }
   }
 
-  Future<void> save(String key) async {
-    final value = key.trim();
-    if (value.isEmpty) {
-      await clear();
-      return;
-    }
+  Future<void> _removeLegacyKey() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(storageKey, value);
+      if (prefs.containsKey(storageKey)) {
+        await prefs.remove(storageKey);
+      }
     } catch (error) {
-      debugPrint('uRunCalc: не удалось сохранить ключ погоды: $error');
-    }
-  }
-
-  Future<void> clear() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(storageKey);
-    } catch (error) {
-      debugPrint('uRunCalc: не удалось удалить ключ погоды: $error');
+      debugPrint('uRunCalc: не удалось удалить старый ключ: $error');
     }
   }
 }

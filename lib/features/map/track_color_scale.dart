@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Цвета треков мероприятия зависят от длины: самый длинный — красный, дальше
 /// оранжевый, жёлтый, зелёный, циановый, синий и фиолетовый.

@@ -4,7 +4,7 @@
 /// формулы живут в `live_checkpoint.dart`, экран карты собирает данные.
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_strings.dart';
 import '../../theme/app_colors.dart';

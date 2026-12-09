@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ultra_run_calc/core/app_strings.dart';
 import 'package:ultra_run_calc/features/gpx/track_parse.dart';

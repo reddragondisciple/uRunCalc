@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/key_labels.dart';
 import '../../theme/app_colors.dart';
@@ -17,7 +17,6 @@ class CalculatorKeypad extends StatelessWidget {
     required this.onClearHistory,
     this.simpleMode = false,
     this.redKeys = const <String>{},
-    this.angleInDegrees = true,
   });
 
   final List<String> keys;
@@ -26,7 +25,6 @@ class CalculatorKeypad extends StatelessWidget {
   final VoidCallback onClearHistory;
   final bool simpleMode;
   final Set<String> redKeys;
-  final bool angleInDegrees;
 
   @override
   Widget build(BuildContext context) {
@@ -66,7 +64,7 @@ class CalculatorKeypad extends StatelessWidget {
       );
     }
 
-    final label = _keyLabel(key);
+    final label = key;
     final isEquals = key == '=';
     final isRed = redKeys.contains(key);
 
@@ -121,10 +119,5 @@ class CalculatorKeypad extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  String _keyLabel(String key) {
-    if (key == 'angle') return angleInDegrees ? 'DEG' : 'RAD';
-    return key;
   }
 }

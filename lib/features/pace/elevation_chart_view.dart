@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_strings.dart';
 import '../gpx/elevation_format.dart';
@@ -708,9 +708,8 @@ class ElevationProfilePainter extends CustomPainter {
       final right = math.min(toKm, (km + nextKm) / 2);
       if (right <= left) continue;
       final paint = Paint()
-        ..color = apparentTemperatureColor(
-          sample.apparentC,
-        ).withValues(alpha: 0.35);
+        ..color = apparentTemperatureColor(sample.apparentC)
+            .withValues(alpha: 0.35);
       canvas.drawRect(
         Rect.fromLTRB(xOf(left), 0, xOf(right), bandHeight),
         paint,

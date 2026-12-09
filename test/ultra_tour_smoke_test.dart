@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ultra_run_calc/core/app_strings.dart';
@@ -71,9 +71,8 @@ Future<void> _pumpTour(WidgetTester tester) async {
   usePhoneSize(tester);
   // rootBundle в тестах не успевает за виртуальным временем: отдаём тур
   // тот же трек, что лежит в ассетах, напрямую.
-  debugUltraTourGpxContent = File(
-    'assets/tour/grut_t100.gpx',
-  ).readAsStringSync();
+  debugUltraTourGpxContent = File('assets/tour/grut_t100.gpx')
+      .readAsStringSync();
   SharedPreferences.setMockInitialValues({
     'ultra_state_v1': jsonEncode({
       'tables': {

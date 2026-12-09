@@ -1325,6 +1325,7 @@ extension _PaceMountainPart on _PaceViewState {
       ],
     );
 
+    if (!mounted) return;
     if (tourMode) _enterTourPhase(_TourPhase.mapSave);
     await showTrackMap(
       context,

@@ -679,19 +679,17 @@ class OpenMeteoProvider implements WeatherProvider {
 /// по расстоянию, чтобы полоса погоды на графике не распадалась.
 class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
   VisualCrossingProvider({
-    required Future<String?> Function() apiKeyProvider,
+    required this._apiKeyProvider,
     http.Client? client,
     DateTime Function()? now,
     DateTime Function(DateTime utc)? toLocal,
-    this.baseUrl =
-        'https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services',
+    this.baseUrl = 'https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services',
     this.maxPoints = 20,
     this.concurrency = 4,
     this.timeout = const Duration(seconds: 20),
     this.totalBudget = const Duration(seconds: 45),
     this.quotaSink,
-  }) : _apiKeyProvider = apiKeyProvider,
-       _client = client ?? http.Client(),
+  }) : _client = client ?? http.Client(),
        _now = now ?? DateTime.now,
        _toLocal = toLocal ?? _defaultLocalTime;
 
@@ -1376,9 +1374,8 @@ class VisualCrossingProvider implements WeatherProvider, WeatherPointLimit {
     final wind = _num(selected?['windspeed']) ?? 0;
     final windDirection = _num(selected?['winddir']) ?? _num(day?['winddir']);
     final apparent = _num(selected?['feelslike']) ?? temp;
-    final types = _strings(
-      selected?['preciptype'],
-    ).map((type) => type.toLowerCase());
+    final types = _strings(selected?['preciptype'])
+        .map((type) => type.toLowerCase());
     final isSnow = types.any((type) => type.contains('snow'));
     final isRain = types.any(
       (type) => type.contains('rain') || type.contains('drizzle'),

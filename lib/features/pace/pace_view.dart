@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show kIsWeb, listEquals;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
@@ -17,6 +17,7 @@ import '../../core/time_math.dart';
 import '../../print_table.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/blinking_cursor.dart';
+import '../backup/backup_dialog.dart';
 import '../gpx/checkpoint_matching.dart';
 import '../gpx/elevation_format.dart';
 import '../gpx/elevation_profile.dart';

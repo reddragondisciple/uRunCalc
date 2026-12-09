@@ -25,18 +25,6 @@ String semanticKeyLabel(String key) {
     '=' => AppStrings.keyEquals,
     '(' => AppStrings.keyOpenParen,
     ')' => AppStrings.keyCloseParen,
-    'sin' => AppStrings.keySine,
-    'cos' => AppStrings.keyCosine,
-    'tan' => AppStrings.keyTangent,
-    'ln' => AppStrings.keyNaturalLog,
-    'log' => AppStrings.keyDecimalLog,
-    'π' => AppStrings.keyPi,
-    'e' => AppStrings.keyExponent,
-    'x²' => AppStrings.keySquare,
-    '1/x' => AppStrings.keyReciprocal,
-    'n!' => AppStrings.keyFactorial,
-    'angle' => AppStrings.keyAngleToggle,
-    'Ans' => AppStrings.keyPreviousResult,
     _ => key,
   };
 }

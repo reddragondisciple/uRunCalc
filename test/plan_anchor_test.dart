@@ -274,29 +274,26 @@ void recomputeTests() {
       );
     });
 
-    test(
-      'сдвиг границы: p_flat сохраняется, сегмент пересчитывается по новому GAP',
-      () {
-        // Сегмент 1 стал длиннее при том же плоском темпе p_flat.
-        const before = PlanSegment(distanceKm: 10, gapFactor: 1.3);
-        const after = PlanSegment(distanceKm: 12, gapFactor: 1.3);
-        final pFlat = 360.0;
-        final p1 = recomputePlan(
-          anchor: PlanAnchorMode.flat,
-          segments: const [before],
-          stopsSec: const [0, 0],
-          flatPaceSec: pFlat,
-        )!;
-        final p2 = recomputePlan(
-          anchor: PlanAnchorMode.flat,
-          segments: const [after],
-          stopsSec: const [0, 0],
-          flatPaceSec: pFlat,
-        )!;
-        expect(p1.paceSec[1], closeTo(p2.paceSec[1], 1e-9));
-        expect(p2.arrivalSec.last, closeTo(p1.arrivalSec.last * 1.2, 1e-6));
-      },
-    );
+    test('сдвиг границы: p_flat сохраняется, сегмент пересчитывается по новому GAP', () {
+      // Сегмент 1 стал длиннее при том же плоском темпе p_flat.
+      const before = PlanSegment(distanceKm: 10, gapFactor: 1.3);
+      const after = PlanSegment(distanceKm: 12, gapFactor: 1.3);
+      final pFlat = 360.0;
+      final p1 = recomputePlan(
+        anchor: PlanAnchorMode.flat,
+        segments: const [before],
+        stopsSec: const [0, 0],
+        flatPaceSec: pFlat,
+      )!;
+      final p2 = recomputePlan(
+        anchor: PlanAnchorMode.flat,
+        segments: const [after],
+        stopsSec: const [0, 0],
+        flatPaceSec: pFlat,
+      )!;
+      expect(p1.paceSec[1], closeTo(p2.paceSec[1], 1e-9));
+      expect(p2.arrivalSec.last, closeTo(p1.arrivalSec.last * 1.2, 1e-6));
+    });
   });
 }
 

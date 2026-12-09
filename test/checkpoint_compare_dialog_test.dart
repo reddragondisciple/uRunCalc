@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ultra_run_calc/core/app_strings.dart';
 import 'package:ultra_run_calc/features/gpx/checkpoint_matching.dart';
@@ -61,7 +61,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('open')));
     await tester.pumpAndSettle();
 
-    expect(tester.getSize(find.byType(Dialog)), tester.binding.renderView.size);
+    expect(
+      tester.getSize(find.byType(Dialog)),
+      tester.view.physicalSize / tester.view.devicePixelRatio,
+    );
     expect(
       find.byKey(const ValueKey('gpx-compare-choice-START')),
       findsOneWidget,

@@ -4,7 +4,7 @@
 /// маршрута или коснуться карты; время берётся из плана, если он есть.
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -397,9 +397,8 @@ class _WeatherComparisonScreenState extends State<WeatherComparisonScreen> {
           ] else if (_requestError != null)
             Text(
               _requestError!,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: AppColors.danger),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: AppColors.danger),
             ),
         ],
       ),

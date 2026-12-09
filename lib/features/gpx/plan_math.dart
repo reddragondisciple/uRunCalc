@@ -223,9 +223,8 @@ List<double> distributeStops({
   final intermediate = columns - 2;
   if (intermediate <= 0 || totalSec <= 0) return result;
 
-  final currentSum = [
-    for (var i = 1; i < columns - 1; i++) _stopAt(current, i),
-  ].fold<double>(0, (a, b) => a + b);
+  final currentSum = [for (var i = 1; i < columns - 1; i++) _stopAt(current, i)]
+      .fold<double>(0, (a, b) => a + b);
 
   if (currentSum <= 0) {
     final share = (totalSec / intermediate).floorToDouble();

@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/app_strings.dart';
+import '../../core/data_health.dart';
 import '../../core/expression_parser.dart';
+import '../../core/log_file.dart';
 import '../../core/rational.dart';
 import '../../core/value_format.dart';
 import '../../widgets/lazy_indexed_stack.dart';
@@ -68,7 +70,6 @@ class _CalculatorPageState extends State<CalculatorPage>
   bool _resultShowsFraction = false;
 
   CalculatorMode _mode = CalculatorMode.ultra;
-  bool _angleInDegrees = true;
   bool _modeRestored = false;
   bool _modeTouched = false;
 
@@ -86,7 +87,20 @@ class _CalculatorPageState extends State<CalculatorPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    DataHealth.corruptStore.addListener(_showCorruptDataNotice);
     _restoreMode();
+  }
+
+  void _showCorruptDataNotice() {
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text(AppStrings.dataCorruptNotice)),
+        );
+    });
   }
 
   Future<void> _restoreMode() async {
@@ -125,12 +139,14 @@ class _CalculatorPageState extends State<CalculatorPage>
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       _rememberMode();
+      unawaited(flushLogFile());
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    DataHealth.corruptStore.removeListener(_showCorruptDataNotice);
     _flashTimer?.cancel();
     _environmentStatus.dispose();
     _splitPrint.dispose();
@@ -176,10 +192,7 @@ class _CalculatorPageState extends State<CalculatorPage>
     }
 
     try {
-      final result = ExpressionParser(
-        _expression,
-        degrees: _angleInDegrees,
-      ).parseResult();
+      final result = ExpressionParser(_expression).parseResult();
       final value = result.value;
       return '${decimalSymbol(value, result.approximate)} '
           '${formatDecimal(value.toDisplayString())}';
@@ -278,7 +291,6 @@ class _CalculatorPageState extends State<CalculatorPage>
           onPressed: _press,
           onClearHistory: _clearHistory,
           redKeys: _redKeys,
-          angleInDegrees: _angleInDegrees,
         );
 
         if (isWide) {

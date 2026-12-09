@@ -47,6 +47,12 @@ class AppStrings {
   static const String infoAuthor = 'Автор проекта';
   static const String infoCopyHint = 'Нажмите на ссылку, чтобы скопировать её';
   static const String infoLinkCopied = 'Ссылка скопирована';
+  static const String repositoryUrl =
+      'https://github.com/reddragondisciple/uRunCalc';
+  static const String infoDiagnostics = 'Диагностика и журнал';
+  static const String infoDiagnosticsHint =
+      'Журнал хранится только на устройстве и никуда не отправляется '
+      'автоматически.';
 
   // Time.
   static const String timeTabDifference = 'Разница';
@@ -217,6 +223,62 @@ class AppStrings {
   static const String paceSettingsFactors = 'Коэффициенты окружения';
   static const String paceSettingsCalibration = 'Калибровка по трекам';
   static const String paceSettingsNutrition = 'Расчёт воды/гелей';
+  static const String paceSettingsBackup = 'Данные и резервная копия';
+
+  // Резервная копия.
+  static const String backupTitle = 'Данные и резервная копия';
+  static const String backupDescription =
+      'Копия включает таблицы, мероприятия, настройки, калибровку и '
+      'GPX-треки. Кэши погоды и карты не сохраняются.';
+  static const String backupExport = 'Сохранить копию…';
+  static const String backupImport = 'Восстановить из копии…';
+  static const String backupUnsupported =
+      'Резервные копии недоступны в web-версии.';
+  static const String backupExported = 'Копия сохранена.';
+  static const String backupSaveCancelled = 'Сохранение отменено.';
+  static const String backupExportFailed =
+      'Не удалось создать резервную копию.';
+  static const String backupInvalid =
+      'Файл не является резервной копией uRunCalc.';
+  static const String backupNewerVersion =
+      'Копия создана более новой версией приложения.';
+  static const String backupTooLarge = 'Резервная копия слишком большая.';
+  static const String backupReadFailed = 'Не удалось прочитать файл.';
+  static const String backupConfirmTitle = 'Восстановить данные?';
+  static const String backupConfirmBody =
+      'Текущие таблицы, мероприятия, настройки и треки будут заменены. '
+      'Перед продолжением сохраните копию, если она нужна.';
+  static const String backupConfirmAction = 'Восстановить';
+  static const String backupRestoredTitle = 'Данные восстановлены';
+  static const String backupRestoreFailed = 'Не удалось восстановить данные.';
+  static const String backupShareTitle = 'Резервная копия uRunCalc';
+  static const String dataCorruptNotice =
+      'Часть сохранённых данных повреждена; старая копия сохранена.';
+
+  static String backupRestoredDetails(int preferences, int tracks) =>
+      'Восстановлено настроек: $preferences, файлов треков: $tracks. '
+      'Данные будут перезагружены.';
+
+  // Диагностика и ошибки интерфейса.
+  static const String diagnosticsTitle = 'Диагностика';
+  static const String diagnosticsHint =
+      'Проверьте текст перед отправкой: в журнале могут быть имена треков '
+      'и пути к файлам.';
+  static const String diagnosticsLoading = 'Собираем отчёт…';
+  static const String diagnosticsEmpty = 'Журнал пока пуст.';
+  static const String diagnosticsCopy = 'Копировать';
+  static const String diagnosticsOpenIssue = 'Открыть GitHub';
+  static const String diagnosticsCopied = 'Отчёт скопирован.';
+  static const String diagnosticsCopyFailed = 'Не удалось скопировать отчёт.';
+  static const String diagnosticsOpenFailed = 'Не удалось открыть браузер.';
+  static const String diagnosticsBuildFailed = 'Не удалось собрать отчёт.';
+  static const String errorViewTitle = 'Что-то пошло не так';
+  static const String errorViewBody =
+      'Экран не смог отрисоваться. Данные на устройстве сохранены; '
+      'попробуйте перезапустить интерфейс.';
+  static const String errorViewRestart = 'Перезапустить';
+  static const String errorViewCopy = 'Скопировать ошибку';
+  static const String errorViewCopied = 'Текст ошибки скопирован.';
   static const String nutritionTitle = 'Расчёт воды и гелей';
   static const String nutritionModeLabel = 'Что считаем';
   static const String nutritionModeRecommendation = 'Рекомендация';
@@ -386,10 +448,14 @@ class AppStrings {
       'пяти точек, а остальные значения достраивает интерполяцией.';
   static const String environmentWeatherApiKey = 'API-ключ Visual Crossing';
   static const String environmentWeatherApiKeyHint =
-      'Ключ хранится только на этом устройстве и не попадает в таблицу.';
+      'Ключ хранится в защищённом хранилище устройства и не попадает '
+      'в таблицу.';
   static const String environmentWeatherMeteoblueApiKey = 'API-ключ meteoblue';
   static const String environmentWeatherMeteoblueApiKeyHint =
-      'Ключ хранится только на этом устройстве и не попадает в таблицу.';
+      'Ключ хранится в защищённом хранилище устройства и не попадает '
+      'в таблицу.';
+  static const String environmentWeatherKeyStorageError =
+      'Не удалось обновить ключ в защищённом хранилище устройства.';
   static const String environmentWeatherMeteoblueCheckHint =
       'Проверка ключа спишет 4000 кредитов meteoblue.';
   static String environmentWeatherMeteoblueQuota(int used, int limit) =>
@@ -633,8 +699,8 @@ class AppStrings {
     required String conditions,
   }) {
     final parts = <String>[
-      if (dayPart != null) dayPart,
-      if (nightPart != null) nightPart,
+      ?dayPart,
+      ?nightPart,
       if (conditions.isNotEmpty) conditions,
     ];
     return '$date - ${parts.join(', ')}';
@@ -1117,18 +1183,6 @@ class AppStrings {
   static const String keyEquals = 'Равно';
   static const String keyOpenParen = 'Открывающая скобка';
   static const String keyCloseParen = 'Закрывающая скобка';
-  static const String keySine = 'Синус';
-  static const String keyCosine = 'Косинус';
-  static const String keyTangent = 'Тангенс';
-  static const String keyNaturalLog = 'Натуральный логарифм';
-  static const String keyDecimalLog = 'Десятичный логарифм';
-  static const String keyPi = 'Число пи';
-  static const String keyExponent = 'Экспонента';
-  static const String keySquare = 'Квадрат';
-  static const String keyReciprocal = 'Обратное число';
-  static const String keyFactorial = 'Факториал';
-  static const String keyAngleToggle = 'Переключить градусы и радианы';
-  static const String keyPreviousResult = 'Предыдущий результат';
 
   // PDF-таблица.
   static const String printPlanTitle = 'uRunCalc — таблица плана';

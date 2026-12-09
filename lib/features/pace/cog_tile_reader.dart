@@ -38,6 +38,8 @@ class CogTileSpec {
   const CogTileSpec({
     required this.uriForTile,
     required this.targetGroundM,
+    this.targetPageWidth,
+    this.patchPlanarConfiguration = true,
     this.fallbackBounds,
   });
 
@@ -46,6 +48,14 @@ class CogTileSpec {
   /// Целевой размер пикселя в метрах. Выбирается ближайший обзорный уровень
   /// не мельче этого значения, чтобы Range-запросы оставались небольшими.
   final double targetGroundM;
+
+  /// Явная ширина страницы для источников с фиксированной сеткой обзоров,
+  /// например WorldCover. Имеет приоритет над [targetGroundM].
+  final int? targetPageWidth;
+
+  /// Искать и патчить PlanarConfiguration=2. Нужно LC100; остальным
+  /// источникам это лишние Range-запросы.
+  final bool patchPlanarConfiguration;
 
   /// Нужен только если в файле нет ModelPixelScale/ModelTiepoint.
   final CogGeoBounds? fallbackBounds;
@@ -68,7 +78,11 @@ class CogTileReader {
   }) async {
     if (points.isEmpty) return const [];
     final uri = spec.uriForTile(tile);
-    final source = await _openSource(uri, tile);
+    final source = await _openSource(
+      uri,
+      tile,
+      patchPlanar: spec.patchPlanarConfiguration,
+    );
     final document = await TiffDecoder.decodeAsync(source);
     try {
       final images = document.images;
@@ -160,10 +174,16 @@ class CogTileReader {
     List<TrackSamplePoint> points,
   ) {
     if (images.length == 1) return images.first;
-    final nativeM = _nativeGroundM(full, geo, spec, points);
-    if (nativeM == null || nativeM <= 0) return images.last;
-    final targetWidth = (full.metadata.width * nativeM / spec.targetGroundM)
-        .round();
+    final int targetWidth;
+    final explicitWidth = spec.targetPageWidth;
+    if (explicitWidth != null) {
+      targetWidth = explicitWidth;
+    } else {
+      final nativeM = _nativeGroundM(full, geo, spec, points);
+      if (nativeM == null || nativeM <= 0) return images.last;
+      targetWidth = (full.metadata.width * nativeM / spec.targetGroundM)
+          .round();
+    }
     if (targetWidth >= full.metadata.width) return full;
 
     TiffImage? best;
@@ -230,7 +250,11 @@ class CogTileReader {
     );
   }
 
-  Future<TiffAsyncByteSource> _openSource(Uri uri, String tile) async {
+  Future<TiffAsyncByteSource> _openSource(
+    Uri uri,
+    String tile, {
+    required bool patchPlanar,
+  }) async {
     int? length;
     try {
       final head = await _client.head(uri).timeout(timeout);
@@ -277,7 +301,9 @@ class CogTileReader {
     // Некоторые одноканальные COG (например, LC100) помечают данные как
     // planar=2. package:tiff такой файл не декодирует, хотя для одного
     // канала это равносильно chunky. Подменяем тег на лету, не трогая файл.
-    final patches = await _planarPatches(fetch, length);
+    final patches = patchPlanar
+        ? await _planarPatches(fetch, length)
+        : const <_TagPatch>[];
 
     return TiffAsyncByteSource.fromCallback(length, (offset, count) async {
       final bytes = await fetch(offset, count);

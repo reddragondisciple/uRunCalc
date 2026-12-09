@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ultra_run_calc/core/app_strings.dart';
@@ -17,6 +17,7 @@ void main() {
     expect(find.text(AppStrings.infoAuthor), findsOneWidget);
     expect(find.byKey(const ValueKey('info-github-link')), findsOneWidget);
     expect(find.text(AppStrings.infoCopyHint), findsOneWidget);
+    expect(find.byKey(const ValueKey('info-diagnostics')), findsOneWidget);
   });
 
   testWidgets('тап по ссылке копирует её и показывает сообщение', (

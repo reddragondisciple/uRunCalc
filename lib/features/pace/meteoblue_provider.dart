@@ -35,7 +35,7 @@ const int meteoblueCreditsPerHourlyCall = 8000;
 /// Провайдер meteoblue Packages API.
 class MeteoblueProvider implements WeatherProvider, WeatherPointLimit {
   MeteoblueProvider({
-    required Future<String?> Function() apiKeyProvider,
+    required this._apiKeyProvider,
     http.Client? client,
     DateTime Function()? now,
     this.baseUrl = 'https://my.meteoblue.com/packages',
@@ -44,8 +44,7 @@ class MeteoblueProvider implements WeatherProvider, WeatherPointLimit {
     this.timeout = const Duration(seconds: 25),
     this.totalBudget = const Duration(seconds: 45),
     this.quotaSink,
-  }) : _apiKeyProvider = apiKeyProvider,
-       _client = client ?? http.Client(),
+  }) : _client = client ?? http.Client(),
        _now = now ?? DateTime.now;
 
   final Future<String?> Function() _apiKeyProvider;

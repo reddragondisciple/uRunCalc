@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ultra_run_calc/features/pace/pace_nutrition.dart';
 import 'package:ultra_run_calc/features/pace/pace_nutrition_dialog.dart';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_strings.dart';
 import '../tour/tour_anchor.dart';
@@ -190,6 +190,19 @@ class PaceSettingsMenu {
               ),
             ),
             const Divider(),
+            SimpleDialogOption(
+              key: const ValueKey('pace-settings-backup'),
+              onPressed: () =>
+                  Navigator.pop(dialogContext, PaceSettingsChoice.backup),
+              child: const Row(
+                children: [
+                  Icon(Icons.inventory_2_outlined),
+                  SizedBox(width: 8),
+                  Expanded(child: Text(AppStrings.paceSettingsBackup)),
+                ],
+              ),
+            ),
+            const Divider(),
             TourAnchor(
               id: 'settings-tour',
               child: SimpleDialogOption(
@@ -242,6 +255,8 @@ class PaceSettingsMenu {
         await actions.onCalibration();
       case PaceSettingsChoice.nutrition:
         await actions.onNutrition();
+      case PaceSettingsChoice.backup:
+        await actions.onBackup?.call();
       case PaceSettingsChoice.tour:
         await actions.onTour?.call();
     }
@@ -286,6 +301,7 @@ enum PaceSettingsChoice {
   factors,
   calibration,
   nutrition,
+  backup,
   tour,
 }
 
@@ -327,6 +343,7 @@ class PaceSettingsActions {
     required this.onNutrition,
     this.onLoadCheckpoints,
     this.onLoadPlaces,
+    this.onBackup,
     this.onTour,
   });
 
@@ -347,6 +364,9 @@ class PaceSettingsActions {
   /// меню (и тесты) продолжали работать без правок.
   final Future<void> Function()? onLoadCheckpoints;
   final Future<void> Function()? onLoadPlaces;
+
+  /// Резервная копия. Необязательна: меню используют и без неё.
+  final Future<void> Function()? onBackup;
 
   /// Запуск обучающего тура. Необязателен: меню используют и без него.
   final Future<void> Function()? onTour;

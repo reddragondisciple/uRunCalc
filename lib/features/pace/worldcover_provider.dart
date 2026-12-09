@@ -6,11 +6,10 @@
 library;
 
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
-import 'package:tiff/tiff.dart';
 
+import 'cog_tile_reader.dart';
 import 'environment_data.dart';
 import 'environment_sampling.dart';
 import 'raster_coverage.dart';
@@ -180,133 +179,44 @@ class WorldCoverProvider implements RasterCoverageProvider {
 }
 
 /// Читает WorldCover из COG на S3 через HTTP Range.
+///
+/// Вся работа с Range-запросами, TIFF и GeoTIFF живёт в [CogTileReader]:
+/// WorldCover отличается только URL, целевым разрешением и границами
+/// 3-градусного тайла.
 class CogWorldCoverTileReader implements WorldCoverTileReader {
   CogWorldCoverTileReader({
+    CogTileReader? reader,
     http.Client? client,
     this.baseUrl = _defaultBaseUrl,
-    this.targetPageWidth = 4500,
-    this.timeout = const Duration(seconds: 8),
-  }) : _client = client ?? http.Client();
+    Duration timeout = const Duration(seconds: 8),
+  }) : _reader = reader ?? CogTileReader(client: client, timeout: timeout);
 
-  final http.Client _client;
+  final CogTileReader _reader;
   final String baseUrl;
-
-  /// 4500 px на 3° — это ≈74 м/пиксель. Для 30-метровых точек трека
-  /// достаточно, а Range-запросы остаются небольшими.
-  final int targetPageWidth;
-  final Duration timeout;
 
   @override
   Future<List<int?>> readTile({
     required String tile,
     required List<TrackSamplePoint> points,
-  }) async {
-    if (points.isEmpty) return const [];
-    final uri = Uri.parse('$baseUrl$tile');
-    final source = await _openSource(uri);
-    final document = await TiffDecoder.decodeAsync(source);
-    try {
-      final images = document.images;
-      if (images.isEmpty) return List<int?>.filled(points.length, null);
-      final full = images.first;
-      final page = _pickPage(images);
-      final pageWidth = page.metadata.width;
-      final pageHeight = page.metadata.height;
-      final geo = full.metadata.geoTiff;
-      final scale = geo?.modelPixelScale;
-      final tiepoint = geo != null && geo.modelTiepoints.isNotEmpty
-          ? geo.modelTiepoints.first
-          : null;
-
-      final latOrigin = (points.first.lat / 3).floor() * 3.0;
-      final lonOrigin = (points.first.lon / 3).floor() * 3.0;
-
-      final xs = <int>[];
-      final ys = <int>[];
-      for (final point in points) {
-        final double fullX;
-        final double fullY;
-        if (scale != null && tiepoint != null) {
-          fullX = tiepoint.rasterX + (point.lon - tiepoint.modelX) / scale[0];
-          fullY = tiepoint.rasterY - (point.lat - tiepoint.modelY) / scale[1];
-        } else {
-          fullX = (point.lon - lonOrigin) / 3 * full.metadata.width;
-          fullY = (latOrigin + 3 - point.lat) / 3 * full.metadata.height;
-        }
-        final x = (fullX * pageWidth / full.metadata.width).floor();
-        final y = (fullY * pageHeight / full.metadata.height).floor();
-        xs.add(x.clamp(0, pageWidth - 1).toInt());
-        ys.add(y.clamp(0, pageHeight - 1).toInt());
-      }
-
-      final minX = xs.reduce((a, b) => a < b ? a : b);
-      final maxX = xs.reduce((a, b) => a > b ? a : b);
-      final minY = ys.reduce((a, b) => a < b ? a : b);
-      final maxY = ys.reduce((a, b) => a > b ? a : b);
-      final region = TiffRegion(
-        x: minX,
-        y: minY,
-        width: maxX - minX + 1,
-        height: maxY - minY + 1,
-      );
-      final raster = await page.decodeRegionAsync(region);
-
-      return [
-        for (var i = 0; i < points.length; i++)
-          raster.sampleAt(xs[i] - minX, ys[i] - minY, 0).toInt(),
-      ];
-    } finally {
-      document.close();
-    }
-  }
-
-  TiffImage _pickPage(List<TiffImage> images) {
-    if (images.length == 1) return images.first;
-    TiffImage? best;
-    for (final image in images.skip(1)) {
-      final width = image.metadata.width;
-      if (width <= targetPageWidth &&
-          (best == null || width > best.metadata.width)) {
-        best = image;
-      }
-    }
-    return best ?? images.last;
-  }
-
-  Future<TiffAsyncByteSource> _openSource(Uri uri) async {
-    int? length;
-    try {
-      final head = await _client.head(uri).timeout(timeout);
-      if (head.statusCode >= 200 && head.statusCode < 300) {
-        length = int.tryParse(head.headers['content-length'] ?? '');
-      }
-    } catch (_) {
-      // Некоторые серверы не любят HEAD — ниже пробуем Range.
-    }
-    if (length == null || length <= 0) {
-      final probe = await _client
-          .get(uri, headers: const {'Range': 'bytes=0-0'})
-          .timeout(timeout);
-      final range = probe.headers['content-range'];
-      length = int.tryParse(range?.split('/').last ?? '');
-    }
-    if (length == null || length <= 0) {
-      throw const RasterCoverageException(
-        'WorldCover: не удалось узнать размер тайла',
-      );
-    }
-
-    return TiffAsyncByteSource.fromCallback(length, (offset, count) async {
-      if (count <= 0) return Uint8List(0);
-      final response = await _client
-          .get(uri, headers: {'Range': 'bytes=$offset-${offset + count - 1}'})
-          .timeout(timeout);
-      if (response.statusCode != 206) {
-        throw RasterCoverageException(
-          'WorldCover: Range вернул ${response.statusCode}',
-        );
-      }
-      return response.bodyBytes;
-    });
+  }) {
+    if (points.isEmpty) return Future.value(const <int?>[]);
+    final latOrigin = (points.first.lat / 3).floor() * 3.0;
+    final lonOrigin = (points.first.lon / 3).floor() * 3.0;
+    return _reader.readTile(
+      spec: CogTileSpec(
+        uriForTile: (name) => Uri.parse('$baseUrl$name'),
+        targetGroundM: 74,
+        targetPageWidth: 4500,
+        patchPlanarConfiguration: false,
+        fallbackBounds: CogGeoBounds(
+          west: lonOrigin,
+          south: latOrigin,
+          east: lonOrigin + 3,
+          north: latOrigin + 3,
+        ),
+      ),
+      tile: tile,
+      points: points,
+    );
   }
 }

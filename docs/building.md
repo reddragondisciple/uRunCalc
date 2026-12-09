@@ -8,8 +8,9 @@ Android — в [releasing.md](releasing.md).
 
 Десктопная поддержка включена по умолчанию
 (`flutter config --enable-linux-desktop`). Нужны `clang`, `cmake`, `ninja`,
-`pkg-config` и `libgtk-3-dev`; проверить окружение можно командой
-`flutter doctor`.
+`pkg-config`, `libgtk-3-dev` и `libsecret-1-dev`; проверить окружение можно
+командой `flutter doctor`. Для защищённого хранилища ключей во время работы
+нужен `gnome-keyring` или `kwalletmanager`.
 
 ```bash
 flutter build linux --release

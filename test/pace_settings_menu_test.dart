@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ultra_run_calc/core/app_strings.dart';
 import 'package:ultra_run_calc/features/pace/pace_settings_menu.dart';
@@ -45,6 +45,7 @@ PaceSettingsActions _actions({
   VoidCallback? onColumns,
   VoidCallback? onImportGpx,
   VoidCallback? onTrackSlot,
+  VoidCallback? onBackup,
   VoidCallback? onTour,
   void Function(bool enabled)? onMountain,
 }) {
@@ -94,6 +95,11 @@ PaceSettingsActions _actions({
         ? null
         : () async {
             onLoadPlaces.call();
+          },
+    onBackup: onBackup == null
+        ? null
+        : () async {
+            onBackup.call();
           },
     onTour: onTour == null
         ? null
@@ -403,6 +409,21 @@ void main() {
     await tester.tap(slotItem);
     await tester.pumpAndSettle();
     expect(slot, isTrue);
+  });
+
+  testWidgets('backup opens from the gear menu', (tester) async {
+    var opened = false;
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(onBackup: () => opened = true),
+    );
+
+    final backupItem = find.byKey(const ValueKey('pace-settings-backup'));
+    await tester.ensureVisible(backupItem);
+    await tester.tap(backupItem);
+    await tester.pumpAndSettle();
+    expect(opened, isTrue);
   });
 
   testWidgets('training tour starts from the gear menu', (tester) async {

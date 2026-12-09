@@ -238,9 +238,14 @@
 - `raster_sources.dart` — реестр источников (id, версия, вес, атрибуция),
   выбор хранится в настройках дистанции;
 - `cog_tile_reader.dart` — общее чтение COG по HTTP Range, выбор обзорного
-  уровня и пересчёт WGS84 → UTM;
+  уровня и пересчёт WGS84 → UTM; им пользуются IO LULC, JRC и LC100.
+  Тесты `cog_tile_reader_test` собирают маленький GeoTIFF
+  (`test/support/tiff_builder.dart`) и отдают его через Range-клиент
+  (`test/support/range_http_client.dart`), включая обзоры, UTM и
+  planar-патч;
 - `worldcover_provider.dart`, `io_lulc_provider.dart`, `io_lulc_tile.dart` —
-  ESA WorldCover 2021 и IO LULC 2021;
+  ESA WorldCover 2021 и IO LULC 2021; WorldCover использует общий
+  `CogTileReader` с границами 3-градусного тайла;
 - `copernicus_lc100_provider.dart` — LC100 2019 с Zenodo, третий источник
   только по явному выбору (`defaultComparisonSources` его не содержит);
 - `jrc_water_provider.dart`, `jrc_water_tile.dart` — водный слой JRC GSW
@@ -266,7 +271,10 @@
 - `lib/core/expression_parser.dart` — `ExpressionParser` и `EvalResult`,
   инженерные функции;
 - `lib/core/persisted_json_store.dart` — сохранение состояния с debounce,
-  последовательной записью и версией схемы;
+  последовательной записью и версией схемы; повреждённая строка сохраняется
+  рядом как `<key>_corrupt`;
+- `lib/core/app_reload.dart` — пересоздание дерева экранов после
+  восстановления данных;
 - `lib/core/app_strings.dart` — словарь текстов интерфейса с русскими
   значениями по умолчанию;
 - `lib/core/time_math.dart` — форматирование и разбор времени, длительности
@@ -293,12 +301,62 @@
   `<каталог поддержки>/environment_network_cache/{osm,raster}/` по хешу
   сигнатуры точек; кэш не зависит от времени старта.
 - Профиль коэффициентов — `environment_profile_v1`.
+- API-ключи Visual Crossing и meteoblue — `flutter_secure_storage`:
+  Android Keystore, iOS/macOS Keychain, Windows Credential Manager,
+  Linux libsecret, web — зашифрованное хранилище браузера. Ключи из старых
+  версий (`*_api_key_v1` в `SharedPreferences`) переносятся при первом чтении;
+  если защищённое хранилище недоступно, ключ остаётся в старом месте, чтобы
+  текущая сессия продолжила работать.
 - Выбор подложки карты — `map_basemap_v1`; защищённый район — манифест
   `pinned_region.json` в каталоге `map_cache/<sourceId>/<z>/<x>/<y>.png`.
 - На web файловое хранилище треков и карты недоступно; импорт GPX на web
   отключён.
+- Повреждённый JSON не затирается: `PersistedJsonStore` кладёт исходную
+  строку в `<key>_corrupt`, отметку времени — в `<key>_corrupt_at` и
+  показывает уведомление через `DataHealth`. Одинаковые повреждённые данные
+  повторно не копируются.
+
+## Резервная копия
+
+- `lib/features/backup/backup_archive.dart` — формат ZIP: `manifest.json`,
+  `preferences.json` и `tracks/...`. Версия формата — 1; архив новее
+  приложения отклоняется. Проверяются имена файлов (без `..`, абсолютных
+  путей и двоеточий) и распакованный размер (не больше 200 МБ).
+- `lib/features/backup/backup_service_io.dart` — чтение и запись
+  пользовательских данных. В копию входят все ключи `SharedPreferences`,
+  кроме кэшей `environment_cache_v4_*`, `map_cache_last_prune_v1` и
+  `*_api_key_v1` (ключи погоды), и все файлы каталога `tracks/`. При
+  восстановлении лишние пользовательские ключи удаляются, кэши остаются.
+- `lib/features/backup/backup_transfer_io.dart` — выбор ZIP через
+  `file_selector`; на Android/iOS сохранение идёт через системное
+  «Поделиться» (`share_plus`), на десктопе — через диалог сохранения.
+- `lib/features/backup/backup_dialog.dart` — меню «Данные и резервная
+  копия» в шестерёнке Pace/Ultra: экспорт, импорт, подтверждение
+  перезаписи и перезагрузка экранов.
+- На web кнопки резервной копии недоступны: там нет каталога приложения и
+  файлового хранилища.
+
+## Диагностика
+
+- `lib/core/app_log.dart` — кольцевой журнал в памяти на 300 записей:
+  уровни, отчёт, подписка для файлового приёмника. Журнал не уходит в сеть.
+- `lib/core/log_file_io.dart` — файл `<каталог поддержки>/logs/uruncalc.log`
+  с ротацией в `.1` при 512 КБ; на web остаётся только память.
+- `lib/main.dart` ставит `FlutterError.onError`,
+  `PlatformDispatcher.onError`, перехватывает `debugPrint` и подменяет
+  `ErrorWidget.builder` на `AppErrorView`.
+- `lib/widgets/app_error_view.dart` — понятный экран ошибки с кнопками
+  «Перезапустить» и «Скопировать ошибку» вместо серого прямоугольника.
+- `lib/features/diagnostics/` — сборка отчёта (версия, платформа, ошибки
+  сессии, хвост журнала) и диалог «Диагностика и журнал» на экране Info:
+  скопировать текст или открыть GitHub issue. Автоматической отправки нет,
+  текст перед отправкой видит пользователь.
 
 ## Тесты
+
+`flutter test --coverage` в CI держит общий порог 80 % и публикует
+`lcov.info` артефактом. Отдельно есть golden-тесты плотной таблицы и
+`integration_test` smoke-сценарии на Linux (`xvfb-run`).
 
 Тесты сгруппированы по слоям:
 
@@ -306,13 +364,18 @@
   `key_labels_test`.
 - **Калькулятор и UI**: `widget_test`, `ui_widgets_test`,
   `lazy_indexed_stack_test`, `blinking_cursor_test`.
+- **Данные и резервные копии**: `persisted_json_store_test`,
+  `backup_archive_test`, `backup_service_test`, `backup_dialog_test`.
+- **Диагностика**: `app_log_test`, `log_file_test`,
+  `diagnostics_report_test`, `diagnostics_dialog_test`,
+  `app_error_view_test`.
 - **Pace/Ultra**: `pace_table_data_test`, `pace_state_codec_test`,
   `pace_catalog_test`, `pace_state_controller_test`,
   `pace_calculations_test`, `pace_normatives_test`, `pace_gels_test`,
   `pace_nutrition_test`, `pace_nutrition_dialog_test`,
   `pace_settings_menu_test`, `pace_weather_dialog_test`,
   `plan_anchor_test`, `plan_input_dialog_test`, `plan_input_flow_test`,
-  `sprint2_mountain_test`.
+  `pace_gpx_import_flow_test`, `sprint2_mountain_test`.
 - **GPX и высоты**: `gpx_parser_test`, `gpx_import_test`,
   `gpx_metrics_test`, `checkpoint_matching_test`, `elevation_profile_test`,
   `elevation_format_test`, `elevation_cell_text_test`,
@@ -323,8 +386,12 @@
   `plan_math_test`.
 - **Карта**: `map_basemap_test`, `track_map_data_test`,
   `map_tile_cache_test`, `track_map_screen_test`, `track_color_scale_test`,
-  `manual_coverage_mark_test`, `manual_coverage_overlay_test`,
-  `live_checkpoint_test`, `live_location_screen_test`.
+  `main_track_style_test`, `live_location_store_test`,
+  `live_position_source_test`, `manual_coverage_mark_test`,
+  `manual_coverage_overlay_test`, `live_checkpoint_test`,
+  `live_location_screen_test`.
+- **Вёрстка и интеграция**: `table_golden_test` (портрет, альбом,
+  `textScale 2.0`) и `integration_test/app_smoke_test.dart`.
 - **Погода, покрытие, калибровка**: `environment_data_test`,
   `environment_factors_test`, `environment_sampling_test`,
   `environment_service_test`, `environment_status_test`,
@@ -333,7 +400,8 @@
   `weather_provider_test`, `weather_fallback_test`, `met_no_provider_test`,
   `weather_supplement_test`, `weather_summary_test`, `weather_chart_test`,
   `nasa_power_provider_test`, `osm_provider_test`, `osm_api_provider_test`,
-  `osm_network_test`, `worldcover_provider_test`, `raster_sources_test`,
+  `osm_network_test`, `worldcover_provider_test`, `worldcover_cog_test`,
+  `cog_tile_reader_test`, `raster_sources_test`,
   `raster_source_selection_test`,
   `track_location_provider_test`,
   `calibration_test`, `calibration_screen_test`,

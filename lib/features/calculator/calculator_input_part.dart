@@ -161,13 +161,6 @@ extension _CalculatorInputPart on _CalculatorPageState {
       '%' => _insertPercent(),
       '√' => _insertSquareRoot(),
       '000' => _insertTripleZeros(),
-      'sin' || 'cos' || 'tan' || 'ln' || 'log' => _insertFunction(key),
-      'π' || 'e' => _insertConstant(key),
-      'x²' => _insertSquare(),
-      '1/x' => _insertReciprocal(),
-      'n!' => _insertFactorial(),
-      'angle' => _toggleAngle(),
-      'Ans' => _insertAnswer(),
       _ => false,
     };
 
@@ -389,105 +382,6 @@ extension _CalculatorInputPart on _CalculatorPageState {
     return true;
   }
 
-  bool _insertFunction(String name) {
-    _rebuild(() {
-      if (_endsWithOperand) {
-        _expression += '*';
-      }
-      _expression += '$name(';
-      _message = null;
-    });
-
-    return true;
-  }
-
-  bool _insertConstant(String symbol) {
-    _rebuild(() {
-      if (_endsWithOperand) {
-        _expression += '*';
-      }
-      _expression += symbol;
-      _message = null;
-    });
-
-    return true;
-  }
-
-  bool _insertSquare() {
-    if (!_endsWithOperand) return false;
-
-    _rebuild(() {
-      _expression = _parenthesizeTrailingFraction(_expression);
-      _expression += '^2';
-      _message = null;
-    });
-
-    return true;
-  }
-
-  bool _insertFactorial() {
-    if (!_endsWithOperand || _expression.endsWith('!')) return false;
-
-    _rebuild(() {
-      _expression += '!';
-      _message = null;
-    });
-
-    return true;
-  }
-
-  bool _insertReciprocal() {
-    if (!_endsWithOperand) {
-      _rebuild(() {
-        if (_expression.isNotEmpty &&
-            !_isOperator(_expression[_expression.length - 1]) &&
-            !_expression.endsWith('(')) {
-          _expression += '*';
-        }
-        _expression += '1/(';
-        _message = null;
-      });
-
-      return true;
-    }
-
-    final start = _lastAdditiveTermStart(_expression);
-    final term = _expression.substring(start);
-    final wrapped = term.startsWith('(') && term.endsWith(')')
-        ? term
-        : '($term)';
-
-    _rebuild(() {
-      _expression = '${_expression.substring(0, start)}1/$wrapped';
-      _message = null;
-    });
-
-    return true;
-  }
-
-  bool _insertAnswer() {
-    if (_history.isEmpty) return false;
-
-    _rebuild(() {
-      if (_endsWithOperand) {
-        _expression += '*';
-      }
-      _expression += _encodeRational(_history.last.value);
-      _message = null;
-    });
-
-    return true;
-  }
-
-  bool _toggleAngle() {
-    _rebuild(() {
-      _angleInDegrees = !_angleInDegrees;
-      _message = null;
-    });
-
-    return true;
-  }
-
   void _calculate() {
     if (_expression.isEmpty) {
       _rebuild(() {
@@ -499,10 +393,7 @@ extension _CalculatorInputPart on _CalculatorPageState {
     if (_justEvaluated) return;
 
     try {
-      final result = ExpressionParser(
-        _expression,
-        degrees: _angleInDegrees,
-      ).parseResult();
+      final result = ExpressionParser(_expression).parseResult();
       final value = result.value;
       final showsFraction = !result.approximate && value.isDisplayableFraction;
       final entry = _HistoryEntry(

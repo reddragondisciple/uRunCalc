@@ -4,9 +4,9 @@
 и чекбоксы по мере выполнения, чтобы следующая сессия начиналась без повторного
 анализа.
 
-- Дата аудита: 2026-11-06
+- Дата аудита: 2026-11-06; повторный аудит — 2026-12-08 (спринт 6)
 - Базовая точка: `master` @ `a3a2690`
-- Окружение: Flutter 3.47.7 stable, Dart 3.13.5
+- Окружение: Flutter 3.50.1 stable, Dart 3.14.0 (обновлено в спринте 6)
 - Легенда: `[x]` — сделано и проверено, `[ ]` — не сделано, `[~]` — в работе.
 
 ---
@@ -335,6 +335,107 @@ flutter test test/sprint2_mountain_test.dart test/pace_state_controller_test.dar
 - [ ] Проверить гели, диалоги и макеты печати на устройстве.
 - [ ] Отдельные UI-тесты диалогов гелей (сейчас — сквозные в
       `test/widget_test.dart`).
+
+---
+
+## Спринт 6. Улучшения после аудита 2026-12-08
+
+**Статус: в работе.** Итоги аудита: 991 тест проходит за ~1:23,
+`flutter analyze` — 0 ошибок и предупреждений, 72 `info`, покрытие 85,2 %.
+Порядок пунктов — по приоритету: сначала сохранность данных, затем
+инструменты, тесты и архитектура.
+
+### 6.1. Данные и надёжность
+
+- [x] **Резервная копия.** Экспорт и импорт ZIP с таблицами, мероприятиями,
+      настройками и GPX-треками; версия формата, защита от path traversal,
+      лимит размера, подтверждение перезаписи и перезагрузка состояния после
+      восстановления. Причина: `allowBackup="false"`, облака нет, переустановка
+      уничтожает все пользовательские данные.
+- [x] **Сохранение повреждённого JSON.** `PersistedJsonStore` теперь кладёт
+      исходную строку под `<key>_corrupt`, отметку времени — под
+      `<key>_corrupt_at`, а экран показывает ненавязчивое уведомление.
+- [x] **API-ключи вне открытого текста.** Visual Crossing и meteoblue
+      переведены на `flutter_secure_storage`; старые ключи из
+      `SharedPreferences` переносятся при первом чтении. Добавлены Linux-
+      зависимости, macOS entitlement, миграция и тесты на отказ хранилища.
+- [x] **Диагностика.** `FlutterError.onError`, `PlatformDispatcher.onError`,
+      `ErrorWidget.builder`, кольцевой журнал в памяти и файле, экран
+      восстановления и отчёт «Диагностика» в Info — с копированием или
+      открытием GitHub issue. Автоматической отправки и crash reporting нет.
+- [ ] **Автоматическая страховочная копия** перед восстановлением из архива.
+
+### 6.2. Инструменты и CI
+
+- [x] **Убрать 72 замечания анализатора.** `dart fix --apply` сделал
+      64 правки; основное — переход с deprecated `package:flutter/material.dart`
+      на `package:material_ui/material_ui.dart`. Дополнительно исправлены
+      `RadioGroup`, атрибуция `flutter_map` и `renderView` в тесте.
+      `flutter analyze` — «No issues found».
+- [x] **Исправить `use_build_context_synchronously`** в
+      `lib/features/pace/pace_mountain_part.dart`: перед `showTrackMap`
+      добавлена проверка `mounted`.
+- [x] **Единая версия Flutter.** Проверки и сборки на `3.50.1` (analyze/test
+      переведены с `3.47.7`).
+- [x] **Обновить зависимости:** `flutter_map 8.4.0`, `geolocator 14.2.0`,
+      `proj4dart 3.0.1`, `xml 7.2.0`, `file_selector 1.1.0`, `material_ui
+      1.13.0`; транзитивные обновлены через `flutter pub upgrade`.
+- [x] **Dependabot** для `pub` и GitHub Actions (`.github/dependabot.yml`).
+
+### 6.3. Тесты и покрытие
+
+- [x] **`integration_test`:** два smoke-сценария на Linux —
+      запуск/переключение режимов/диагностика и открытие меню резервной
+      копии. Запускаются в CI через `xvfb-run` на Ubuntu.
+- [x] **Golden-тесты** плотной таблицы: портрет, альбом и `textScale 2.0`
+      с длинными заметками и красным/жёлтым статусами. Шрифты DejaVu и
+      MaterialIcons загружаются явно; тесты включены только на Linux.
+- [x] **Закрыть провалы покрытия.** `main_track_style.dart` 98 %,
+      `live_location_store.dart` 100 %, `weather_wind_style.dart` 100 %,
+      `live_position_source.dart` 28 % (обёртка над плагином),
+      `pace_mountain_part.dart` 54 % (сквозные сценарии импорта GPX),
+      `calculator_input_part.dart` 68 %,
+      `worldcover_provider.dart` 100 %, `cog_tile_reader.dart` 89 %.
+      Общее покрытие — 87,0 %.
+- [x] **Покрытие в CI:** `flutter test --coverage`, порог 80 % и артефакт
+      `coverage/lcov.info`. Сейчас 85,5 %.
+
+### 6.4. Архитектура и поддерживаемость
+
+- [ ] **Разбить `track_map_screen.dart`** (3463 строки) по образцу
+      `pace_view`: GPS/live, метки/линейка, слои/подложка, панели/топбар.
+- [ ] **Декомпозировать** `pace_events_part.dart` (2289),
+      `weather_provider.dart` (1819), `elevation_chart_view.dart` (1772).
+- [ ] **Разделить `docs/work-plan.md`** на план и журнал сессий: документ
+      вырос до 1883 строк и плохо читается.
+- [ ] **Глобальная обработка ошибок интерфейса** (пересекается с 6.1).
+
+### 6.5. UX, доступность и продукт
+
+- [ ] **Экспорт плана в GPX/CSV:** waypoint'ы с именем ПП, лимитом и планом
+      для часов/Excel. Сейчас GPX только импортируется.
+- [ ] **Сравнение сценариев A/B** (оптимистичный/пессимистичный план) — одна
+      из частых потребностей на ультрамарафонах.
+- [ ] **Часовой пояс мероприятия:** сейчас время старта хранится как UTC,
+      полученное из локального времени устройства; при перелёте в другой пояс
+      абсолютное время может съехать.
+- [ ] **Английская локализация** или явное решение оставить только русскую
+      (строки уже централизованы в `AppStrings`).
+- [ ] **Screen reader: строки таблицы целиком** («ПП 45 км, лимит, план,
+      статус») и текстовые/значковые маркеры статуса для дальтоников.
+- [ ] **Настройки кэша:** показать размер и кнопку очистки (тайлы до 250 МБ,
+      кэш окружения).
+- [ ] **Отмена устаревших HTTP-запросов** при смене трека, чтобы старые
+      Overpass/COG-запросы не дочитывались впустую.
+
+### Definition of Done для спринта 6
+
+- [x] `dart format --output=none --set-exit-if-changed lib test integration_test`
+      — чисто.
+- [x] `flutter analyze` — 0 замечаний (включая `info`).
+- [x] `flutter test` — 1075 тестов, все проходят; `integration_test` — 2 сценария.
+- [x] `docs/architecture.md` и `README.md` обновлены: резервные копии,
+      повреждённый JSON, новая версия Flutter.
 
 ---
 
@@ -1852,6 +1953,88 @@ Visual Crossing и MET Norway для одной точки, не меняя ра
 
 **Тесты.** 991 тест; `format` и `analyze` чисты (кроме info Flutter о
 deprecated `material.dart`).
+
+---
+
+## Журнал сессии 2026-12-08. Спринт 6: резервные копии и обновление
+
+**Сделано.**
+
+1. **Резервная копия.** Новый пакет `lib/features/backup/`:
+   - `backup_archive.dart` — ZIP с `manifest.json`, `preferences.json` и
+     `tracks/...`; версия формата, проверка путей и лимит 200 МБ;
+   - `backup_service_io.dart` — чтение `SharedPreferences` без кэшей и
+     каталога `tracks/`, восстановление с удалением лишних пользовательских
+     ключей;
+   - `backup_transfer_io.dart` — `file_selector` для выбора, `share_plus` на
+     Android/iOS и диалог сохранения на десктопе;
+   - `backup_dialog.dart` — пункт «Данные и резервная копия» в шестерёнке
+     Pace/Ultra, подтверждение перезаписи и перезагрузка экранов через
+     `AppReload`.
+   Web показывает ограничение: файловой системы и каталога приложения там
+   нет.
+2. **Повреждённый JSON не теряется.** `PersistedJsonStore` сохраняет
+   исходную строку в `<key>_corrupt`, время — в `<key>_corrupt_at`, а
+   `CalculatorPage` показывает уведомление через `DataHealth`.
+3. **Зависимости и Flutter.** Проверки переведены на `3.50.1`; обновлены
+   `file_selector 1.1.0`, `flutter_map 8.4.0`, `geolocator 14.2.0`,
+   `proj4dart 3.0.1`, `xml 7.2.0`; Material вынесен в `material_ui 1.13.0`.
+   Добавлены `archive 4.7.1` и `share_plus 13.3.1`.
+4. **Анализатор чист.** Исправлены 72 замечания: deprecated `material.dart`,
+   `RadioGroup`, атрибуция `flutter_map`, `renderView` в тесте и
+   `use_build_context_synchronously` в `pace_mountain_part.dart`.
+5. **Dependabot** для `pub` и GitHub Actions.
+6. **API-ключи в защищённом хранилище.** `WeatherApiKeyStore` использует
+   `flutter_secure_storage` через интерфейс `SecureKeyStorage`. Ключи старой
+   версии переносятся из `SharedPreferences` при первом чтении; при
+   недоступном хранилище чтение продолжает работать, а запись сообщает
+   ошибку. Linux-сборка требует `libsecret-1-dev`, пакет — `libsecret`;
+   macOS получил `keychain-access-groups`. API-ключи не попадают в резервную
+   копию.
+7. **Диагностика.** `AppLog` хранит 300 записей в памяти и пишет
+   `logs/uruncalc.log` с ротацией 512 КБ; `debugPrint`,
+   `FlutterError.onError` и `PlatformDispatcher.onError` попадают в журнал.
+   `ErrorWidget.builder` показывает `AppErrorView` с перезапуском и
+   копированием ошибки. В Info появился диалог «Диагностика и журнал»:
+   версия, платформа, ошибки сессии и хвост журнала; можно скопировать текст
+   или открыть GitHub issue. Автоматической отправки нет.
+8. **Golden-тесты и integration smoke.** Три golden-снимка Ultra:
+   портрет, альбом и `textScale 2.0`; шрифты DejaVu и MaterialIcons
+   загружаются явно. `integration_test/app_smoke_test.dart` проверяет
+   запуск приложения, смену режимов, диалог диагностики и меню резервной
+   копии на Linux. CI запускает их через `xvfb-run`.
+9. **Покрытие.** `flutter test --coverage` + порог 80 % + артефакт.
+   Добавлены тесты `main_track_style` (98 %), `live_location_store` (100 %),
+   `weather_wind_style` (100 %), `live_position_source` (28 %) и
+   `backup_transfer`.
+10. **Импорт GPX и чистка калькулятора.** Новый
+    `pace_gpx_import_flow_test`: основной трек, резервный слот с
+    переключением, замена с подтверждением и битый GPX. Покрытие
+    `pace_mountain_part` 42 → 54 %. Удалены остатки научной раскладки:
+    недостижимые обработчики в `calculator_input_part`, подписи
+    `sin/π/angle/...`, `angleInDegrees` в клавиатуре.
+11. **COG-ридеры.** Добавлены `test/support/tiff_builder.dart` и
+    `range_http_client.dart`, тесты `cog_tile_reader_test`: геопривязка,
+    UTM (север/юг), fallback bounds, обзорные уровни, planar-патч,
+    404/Range-ошибки. `CogWorldCoverTileReader` сведён к обёртке над
+    `CogTileReader`; добавлен `worldcover_cog_test`.
+    `cog_tile_reader` 1 → 89 %, `worldcover_provider` 55 → 100 %.
+    Общее покрытие — 87,0 %.
+
+**Тесты.** 1075 тестов, `flutter analyze` — без замечаний; 2 integration-
+сценария на Linux. Новые наборы: `backup_archive_test`,
+`backup_service_test`, `backup_dialog_test`, `backup_transfer_test`,
+`weather_api_key_store_test`, `app_log_test`, `log_file_test`,
+`diagnostics_report_test`, `diagnostics_dialog_test`,
+`app_error_view_test`, `table_golden_test`, `main_track_style_test`,
+`live_location_store_test`, `live_position_source_test`,
+`pace_gpx_import_flow_test`, `cog_tile_reader_test`,
+`worldcover_cog_test`; в `persisted_json_store_test` проверяется
+сохранение повреждённой копии.
+
+**Осталось по спринту 6:** декомпозиция больших файлов, экспорт GPX/CSV,
+сценарии A/B, часовой пояс, английская локализация, семантика строк
+таблицы, настройки кэша и отмена устаревших HTTP-запросов.
 
 ---
 

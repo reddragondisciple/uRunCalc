@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
@@ -1848,12 +1848,8 @@ class _TrackMapScreenState extends State<TrackMapScreen>
           },
         ),
         if (_basemap.hasTiles)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: RichAttributionWidget(
-              showFlutterMapAttribution: false,
-              attributions: [TextSourceAttribution(_basemap.attribution)],
-            ),
+          SimpleAttributionLayer(
+            builder: (context) => Text(_basemap.attribution),
           ),
       ],
     );
@@ -3381,9 +3377,8 @@ class _SectionLabel extends StatelessWidget {
       padding: const EdgeInsets.only(top: 4, bottom: 2),
       child: Text(
         text,
-        style: Theme.of(
-          context,
-        ).textTheme.labelLarge?.copyWith(color: AppColors.result),
+        style: Theme.of(context).textTheme.labelLarge
+            ?.copyWith(color: AppColors.result),
       ),
     );
   }

@@ -9,7 +9,7 @@
 /// [endDistanceM], а покрытие между точками меняется на выбранный тип.
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_strings.dart';
 import '../pace/environment_data.dart';

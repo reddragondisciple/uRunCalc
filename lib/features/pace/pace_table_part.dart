@@ -1109,11 +1109,16 @@ extension _PaceTablePart on _PaceViewState {
             Expanded(
               child: showPlaceholder
                   ? Center(
-                      child: Text(
-                        title,
-                        style: TextStyle(
-                          color: Colors.grey.shade600,
-                          fontSize: 11,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            color: Colors.grey.shade600,
+                            fontSize: 11,
+                          ),
                         ),
                       ),
                     )

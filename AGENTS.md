@@ -10,9 +10,9 @@ uRunCalc (`ultra_run_calc`) — Flutter-приложение для трейло
 ультрамарафонов: калькулятор темпа, таблицы чекпойнтов, GPX, профиль высот,
 карта, погода и покрытие, PDF-печать. Android, iOS, Linux, Windows, macOS, Web.
 
-- Flutter stable, Dart `^3.9.0`.
-- CI фиксирует Flutter `3.47.7` (format/analyze/test) и `3.50.1` (сборки).
-  Версии не «плавают»; менять только осознанно и вместе с переформатом.
+- Flutter stable, Dart `^3.14.0`.
+- CI фиксирует Flutter `3.50.1` для format/analyze/test и сборок.
+  Версия не «плавает»; менять только осознанно и вместе с переформатом.
 
 ## Быстрый старт
 
@@ -24,9 +24,9 @@ flutter run -d linux          # linux | windows | macos | chrome | android
 ## Проверки перед коммитом (как в CI)
 
 ```bash
-dart format --output=none --set-exit-if-changed lib test
+dart format --output=none --set-exit-if-changed lib test integration_test
 flutter analyze
-flutter test
+flutter test --coverage
 ```
 
 Точечно:

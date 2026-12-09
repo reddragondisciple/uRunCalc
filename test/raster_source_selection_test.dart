@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ultra_run_calc/core/app_strings.dart';
@@ -175,8 +175,8 @@ void main() {
 
     await _openSurfaceDialog(tester);
     final selected = tester
-        .widget<RadioListTile<SurfaceRasterSource>>(
-          find.byKey(const ValueKey('environment-surface-source-io-lulc-2021')),
+        .widget<RadioGroup<SurfaceRasterSource>>(
+          find.byType(RadioGroup<SurfaceRasterSource>),
         )
         .groupValue;
     expect(selected, SurfaceRasterSource.ioLulc2021);
@@ -216,7 +216,9 @@ void main() {
 
     await _openSurfaceDialog(tester);
     final selected = tester
-        .widget<RadioListTile<SurfaceRasterSource>>(option)
+        .widget<RadioGroup<SurfaceRasterSource>>(
+          find.byType(RadioGroup<SurfaceRasterSource>),
+        )
         .groupValue;
     expect(selected, SurfaceRasterSource.copernicusLc1002019);
 

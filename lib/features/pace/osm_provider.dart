@@ -347,9 +347,8 @@ class OsmApiProvider implements OsmProvider {
       }
 
       requests++;
-      final uri = Uri.parse(
-        endpoint,
-      ).replace(queryParameters: {'bbox': bounds.osmApi});
+      final uri = Uri.parse(endpoint)
+          .replace(queryParameters: {'bbox': bounds.osmApi});
       http.Response response;
       try {
         response = await _client

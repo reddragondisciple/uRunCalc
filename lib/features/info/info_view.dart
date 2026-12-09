@@ -1,16 +1,17 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/app_strings.dart';
 import '../../theme/app_colors.dart';
+import '../diagnostics/diagnostics_dialog.dart';
 
 class InfoView extends StatelessWidget {
   const InfoView({super.key});
 
-  static const String _url = 'https://github.com/reddragondisciple/uRunCalc';
-
   Future<void> _copyLink(BuildContext context) async {
-    await Clipboard.setData(const ClipboardData(text: _url));
+    await Clipboard.setData(
+      const ClipboardData(text: AppStrings.repositoryUrl),
+    );
     if (!context.mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -58,7 +59,7 @@ class InfoView extends StatelessWidget {
               child: const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 child: Text(
-                  _url,
+                  AppStrings.repositoryUrl,
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Color(0xFF64B5F6),
@@ -72,6 +73,19 @@ class InfoView extends StatelessWidget {
             const SizedBox(height: 8),
             const Text(
               AppStrings.infoCopyHint,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white38, fontSize: 12),
+            ),
+            const SizedBox(height: 28),
+            OutlinedButton.icon(
+              key: const ValueKey('info-diagnostics'),
+              onPressed: () => showDiagnosticsDialog(context),
+              icon: const Icon(Icons.article_outlined),
+              label: const Text(AppStrings.infoDiagnostics),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              AppStrings.infoDiagnosticsHint,
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.white38, fontSize: 12),
             ),

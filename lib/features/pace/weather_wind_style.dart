@@ -4,7 +4,7 @@
 /// только к части строки с ветром, а не ко всей погодной строке.
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Цвет для скорости ветра. `null` — обычный цвет текста.
 Color? windSpeedColor(double? kmh) {

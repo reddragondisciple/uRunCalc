@@ -16,12 +16,12 @@ import 'raster_coverage.dart';
 /// `String.hashCode` и версии Dart.
 class FileEnvironmentDiskCache implements EnvironmentDiskCache {
   FileEnvironmentDiskCache({
-    Directory? root,
+    this._root,
     this.maxEntriesPerFolder = 48,
     this.osmTtl = const Duration(days: 30),
     this.rasterTtl = const Duration(days: 180),
     this.maxFileBytes = 16 * 1024 * 1024,
-  }) : _root = root;
+  });
 
   final Directory? _root;
 
