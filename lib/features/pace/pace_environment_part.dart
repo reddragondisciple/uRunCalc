@@ -34,6 +34,78 @@ extension _PaceEnvironmentPart on _PaceViewState {
     unawaited(_restoreEnvironmentOrRefresh());
   }
 
+  /// Определяет пояс старта один раз на координаты и дату.
+  ///
+  /// Результат сохраняется в настройках дистанции: при следующем расчёте
+  /// запроса за поясом уже нет. 90% сценариев — это Open-Meteo, который
+  /// отдаёт пояс вместе с прогнозом; остальные источники получают уже
+  /// сохранённое смещение.
+  Future<void> _ensureStartOffset({bool retry = false}) async {
+    // Тур работает на сохранённых данных и не должен ходить в сеть.
+    if (UltraTourController.instance.active) return;
+    final parsed = _loadedTrack;
+    final settings = _environment;
+    if (!settings.weatherEnabled || settings.startUtc == null) return;
+    if (parsed == null) return;
+    final point = weatherPointAtDistance(parsed, 0);
+    if (point == null) return;
+
+    final wall =
+        settings.startWallLocal ??
+        raceLocalFromUtc(settings.startUtc!, settings.startOffsetMinutes);
+    final key = _startOffsetKey(point, wall);
+    if (settings.startOffsetMinutes != null && settings.startOffsetKey == key) {
+      return;
+    }
+    if (!retry && _startOffsetFailedKey == key) return;
+    if (_startOffsetResolving) return;
+    _startOffsetResolving = true;
+    try {
+      final info = await _environmentService.resolveStartTimeZone(
+        lat: point.lat,
+        lon: point.lon,
+        localDate: wall,
+      );
+      if (!mounted || info == null) {
+        if (mounted && info == null) _startOffsetFailedKey = key;
+        return;
+      }
+      final current = _environment;
+      final track = _loadedTrack;
+      final currentPoint = track == null
+          ? null
+          : weatherPointAtDistance(track, 0);
+      if (currentPoint == null) return;
+      final currentWall = current.startWallLocal ?? wall;
+      if (_startOffsetKey(currentPoint, currentWall) != key) return;
+
+      final utc = raceUtcFromLocal(currentWall, info.offsetMinutes);
+      _startOffsetFailedKey = null;
+      _update(() {
+        _environment = current.copyWith(
+          startUtc: utc,
+          startWallMs: wallClockMs(currentWall),
+          startOffsetMinutes: info.offsetMinutes,
+          startZoneId: info.zoneId,
+          startOffsetKey: key,
+        );
+        _environmentReady = false;
+      });
+    } catch (error) {
+      debugPrint('uRunCalc: пояс старта не определён: $error');
+      if (mounted) _startOffsetFailedKey = key;
+    } finally {
+      _startOffsetResolving = false;
+    }
+  }
+
+  String _startOffsetKey(WeatherSamplePoint point, DateTime wall) {
+    final month = wall.month.toString().padLeft(2, '0');
+    final day = wall.day.toString().padLeft(2, '0');
+    return '${point.lat.toStringAsFixed(4)},'
+        '${point.lon.toStringAsFixed(4)}|${wall.year}-$month-$day';
+  }
+
   /// Ключ кэша окружения: трек + источник + настройки, влияющие на результат.
   ///
   /// Кроссовки, укатанный снег и время старта входят в отпечаток, поэтому
@@ -64,6 +136,8 @@ extension _PaceEnvironmentPart on _PaceViewState {
   /// результат с предупреждением — его нельзя показывать вместо нового
   /// запроса.
   Future<void> _restoreEnvironmentOrRefresh({bool force = false}) async {
+    await _ensureStartOffset(retry: force);
+    if (!mounted) return;
     if (force) {
       await _refreshEnvironment();
       return;
@@ -73,7 +147,7 @@ extension _PaceEnvironmentPart on _PaceViewState {
     final cached = await _environmentCache.read(key);
     if (!mounted ||
         key != _environmentCacheKey() ||
-        cached?.settings != _environment) {
+        cached?.settings.sameCalculationInputs(_environment) != true) {
       if (!mounted) return;
       await _refreshEnvironment();
       return;
@@ -90,6 +164,8 @@ extension _PaceEnvironmentPart on _PaceViewState {
   /// Пересчитывает окружение после применения галочек. Сеть может отвечать
   /// долго, поэтому показываем индикатор и не блокируем ввод.
   Future<void> _refreshEnvironment() async {
+    await _ensureStartOffset();
+    if (!mounted) return;
     final request = ++_environmentRequest;
     _environmentService.cancelPending();
     final parsed = _loadedTrack;
@@ -288,7 +364,14 @@ extension _PaceEnvironmentPart on _PaceViewState {
   /// Время старта для диалога погоды: сохранённое, иначе из трека, иначе
   /// текущее. Время суток из полей плана важнее времени трека.
   DateTime _environmentStartLocal() {
-    final saved = _environment.startUtc?.toLocal();
+    final wall = _environment.startWallLocal;
+    if (wall != null) return wall;
+    final saved = _environment.startUtc == null
+        ? null
+        : raceLocalFromUtc(
+            _environment.startUtc!,
+            _environment.startOffsetMinutes,
+          );
     if (saved != null) return saved;
 
     final trackStart = _trackStartLocal();
@@ -339,10 +422,11 @@ extension _PaceEnvironmentPart on _PaceViewState {
     if (track == null || !track.track.hasTime) return null;
     final first = track.track.timesSec.first;
     if (first.isNaN) return null;
-    return DateTime.fromMillisecondsSinceEpoch(
+    final utc = DateTime.fromMillisecondsSinceEpoch(
       (first * 1000).round(),
       isUtc: true,
-    ).toLocal();
+    );
+    return raceLocalFromUtc(utc, _environment.startOffsetMinutes);
   }
 
   /// Дата по умолчанию в диалоге погоды.
@@ -359,6 +443,15 @@ extension _PaceEnvironmentPart on _PaceViewState {
       if (!day.isBefore(today)) return day;
     }
     return DateTime(now.year, now.month, now.day + 1);
+  }
+
+  /// Подпись пояса старта в диалоге погоды.
+  String _startZoneLabel() {
+    final offset = _environment.startOffsetMinutes;
+    if (offset == null) return AppStrings.environmentStartZoneAuto;
+    final zone = _environment.startZoneId;
+    final formatted = formatUtcOffset(offset);
+    return zone == null ? formatted : '$zone · $formatted';
   }
 
   String _formatDate(DateTime date) {

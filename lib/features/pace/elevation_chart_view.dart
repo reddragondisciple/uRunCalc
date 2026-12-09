@@ -9,6 +9,7 @@ import '../map/manual_coverage_mark.dart';
 import '../tour/tour_anchor.dart';
 import '../tour/tour_controller.dart';
 import 'environment_data.dart';
+import 'race_time.dart';
 import 'weather_graph_view.dart';
 import 'weather_source_label.dart';
 import 'weather_summary.dart';
@@ -298,6 +299,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
     DateTime? rangeStartLocal;
     DateTime? rangeEndLocal;
     final startUtc = data.environment?.settings.startUtc;
+    final offsetMinutes = data.environment?.settings.startOffsetMinutes;
     if (startUtc != null &&
         segmentIndex != null &&
         segmentIndex + 1 < data.boundariesPlanSeconds.length) {
@@ -306,12 +308,14 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
       if (fromSeconds != null &&
           toSeconds != null &&
           toSeconds >= fromSeconds) {
-        rangeStartLocal = startUtc
-            .add(Duration(milliseconds: (fromSeconds * 1000).round()))
-            .toLocal();
-        rangeEndLocal = startUtc
-            .add(Duration(milliseconds: (toSeconds * 1000).round()))
-            .toLocal();
+        rangeStartLocal = raceLocalFromUtc(
+          startUtc.add(Duration(milliseconds: (fromSeconds * 1000).round())),
+          offsetMinutes,
+        );
+        rangeEndLocal = raceLocalFromUtc(
+          startUtc.add(Duration(milliseconds: (toSeconds * 1000).round())),
+          offsetMinutes,
+        );
       }
     }
 
@@ -322,10 +326,12 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
         : AppStrings.weatherTimeRange(rangeStartLocal, rangeEndLocal);
     final segmentHour =
         rangeStartLocal?.hour ??
-        rangeReading?.timeUtc?.toLocal().hour ??
+        (rangeReading?.timeUtc == null
+            ? null
+            : raceLocalFromUtc(rangeReading!.timeUtc!, offsetMinutes).hour) ??
         (rangeSamples.isEmpty
             ? null
-            : rangeSamples.first.timeUtc.toLocal().hour);
+            : raceLocalFromUtc(rangeSamples.first.timeUtc, offsetMinutes).hour);
     final segmentLine = rangePeriod == null
         ? ''
         : weatherSegmentLine(
@@ -336,7 +342,9 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
           );
 
     final outlook = data.environment?.outlook;
-    final startDate = data.environment?.settings.startUtc?.toLocal();
+    final startDate = startUtc == null
+        ? null
+        : raceLocalFromUtc(startUtc, offsetMinutes);
     final previousDayLines = [
       for (final day in outlook?.previousDays ?? const <WeatherDaySummary>[])
         (text: weatherPreviousDayLine(day), windKmh: day.summary.windMaxKmh),
@@ -667,6 +675,8 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                       samples: samples,
                       fromKm: _fromKm,
                       toKm: _toKm,
+                      offsetMinutes:
+                          data.environment?.settings.startOffsetMinutes,
                     ),
                   ],
                 );

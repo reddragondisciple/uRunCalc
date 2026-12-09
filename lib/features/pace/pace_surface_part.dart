@@ -194,7 +194,12 @@ extension _PaceSurfacePart on _PaceViewState {
         builder: (_) => WeatherComparisonScreen(
           parsed: parsed,
           profile: profile,
-          startUtc: startLocal.toUtc(),
+          startUtc: raceUtcFromLocal(
+            startLocal,
+            _environment.startOffsetMinutes ??
+                startLocal.timeZoneOffset.inMinutes,
+          ),
+          startOffsetMinutes: _environment.startOffsetMinutes,
           arrivalSecAt: _arrivalSecAt,
         ),
       ),

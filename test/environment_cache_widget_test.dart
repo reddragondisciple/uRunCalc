@@ -10,6 +10,8 @@ import 'package:ultra_run_calc/features/pace/environment_sampling.dart';
 import 'package:ultra_run_calc/features/pace/environment_service.dart';
 import 'package:ultra_run_calc/features/pace/factor_profile.dart';
 import 'package:ultra_run_calc/features/pace/osm_provider.dart';
+import 'package:ultra_run_calc/features/pace/start_time_zone_resolver.dart';
+import 'package:ultra_run_calc/features/pace/race_time.dart';
 import 'package:ultra_run_calc/features/pace/raster_coverage.dart';
 import 'package:ultra_run_calc/features/pace/weather_provider.dart';
 import 'package:ultra_run_calc/main.dart';
@@ -33,6 +35,23 @@ class _UnusedWeather implements WeatherProvider {
     required FactorProfile profile,
   }) async {
     throw StateError('погода не должна запрашиваться');
+  }
+}
+
+class _FakeZoneResolver implements StartTimeZoneResolver {
+  _FakeZoneResolver(this.info);
+
+  final StartTimeZoneInfo? info;
+  int calls = 0;
+
+  @override
+  Future<StartTimeZoneInfo?> resolve({
+    required double lat,
+    required double lon,
+    required DateTime localDate,
+  }) async {
+    calls++;
+    return info;
   }
 }
 
@@ -514,6 +533,57 @@ void main() {
     expect(osm.calls, 0);
 
     await tester.pump(const Duration(milliseconds: 600));
+  });
+
+  testWidgets('пояс старта определяется один раз и сохраняется', (
+    tester,
+  ) async {
+    final osm = _CountingOsm();
+    final weather = _CountingWeather();
+    final resolver = _FakeZoneResolver(
+      const StartTimeZoneInfo(offsetMinutes: 9 * 60, zoneId: 'Asia/Tokyo'),
+    );
+    debugEnvironmentServiceOverride = EnvironmentService(
+      osm: osm,
+      weather: weather,
+      raster: _GroundRaster(),
+      timeZoneResolver: resolver,
+    );
+    usePhoneSize(tester);
+
+    final now = DateTime.now();
+    final wall = DateTime(now.year, now.month, now.day + 1, 5);
+    final settings = EnvironmentSettings(
+      surfaceEnabled: true,
+      weatherEnabled: true,
+      startUtc: raceUtcFromLocal(wall, wall.timeZoneOffset.inMinutes),
+      startWallMs: wallClockMs(wall),
+    );
+
+    await _pumpApp(tester, environment: settings.toJson());
+
+    expect(resolver.calls, 1);
+    expect(weather.calls, 1);
+
+    await tester.tap(find.byKey(const ValueKey('pace-settings-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('pace-settings-weather')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Asia/Tokyo'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close).last);
+    await tester.pumpAndSettle();
+
+    // Повторное обновление не ходит за поясом ещё раз.
+    await tester.tap(find.byKey(const ValueKey('pace-refresh-environment')));
+    await tester.pumpAndSettle();
+    expect(resolver.calls, 1);
+
+    await tester.pump(const Duration(seconds: 1));
+    final prefs = await SharedPreferences.getInstance();
+    final saved = jsonDecode(prefs.getString('ultra_state_v1')!) as Map;
+    final environment = saved['tables']['GRUT']['T100']['environment'] as Map;
+    expect(environment['startOffsetMinutes'], 540);
+    expect(environment['startZoneId'], 'Asia/Tokyo');
   });
 
   testWidgets('пустой план: погода берёт время прибытия из лимитов', (

@@ -20,6 +20,7 @@ import 'met_no_provider.dart';
 import 'meteoblue_provider.dart';
 import 'weather_chart.dart';
 import 'weather_comparison.dart';
+import 'race_time.dart';
 import 'weather_provider.dart';
 import 'weather_settings_store.dart';
 
@@ -34,6 +35,7 @@ class WeatherComparisonScreen extends StatefulWidget {
     required this.parsed,
     required this.profile,
     required this.startUtc,
+    this.startOffsetMinutes,
     this.arrivalSecAt,
     this.loader,
   });
@@ -43,6 +45,9 @@ class WeatherComparisonScreen extends StatefulWidget {
 
   /// Время старта в UTC: от него считается время прибытия в точку.
   final DateTime startUtc;
+
+  /// Смещение пояса старта. `null` — пояс устройства.
+  final int? startOffsetMinutes;
 
   /// Секунды от старта до расстояния по треку. `null` — плоский темп
   /// 6:00/км.
@@ -89,7 +94,10 @@ class _WeatherComparisonScreenState extends State<WeatherComparisonScreen> {
   @override
   void initState() {
     super.initState();
-    final startLocal = widget.startUtc.toLocal();
+    final startLocal = raceLocalFromUtc(
+      widget.startUtc,
+      widget.startOffsetMinutes,
+    );
     _date = DateTime(startLocal.year, startLocal.month, startLocal.day);
     _point = weatherPointAtDistance(widget.parsed, 0);
     _syncKmField();
@@ -106,15 +114,21 @@ class _WeatherComparisonScreenState extends State<WeatherComparisonScreen> {
     final seconds =
         widget.arrivalSecAt?.call(point.distanceM) ??
         point.distanceM / 1000 * _fallbackPaceSecPerKm;
-    final startLocal = widget.startUtc.toLocal();
-    final start = DateTime(
+    final startLocal = raceLocalFromUtc(
+      widget.startUtc,
+      widget.startOffsetMinutes,
+    );
+    final startWall = DateTime(
       _date.year,
       _date.month,
       _date.day,
       startLocal.hour,
       startLocal.minute,
+    ).add(Duration(seconds: seconds.round()));
+    return raceUtcFromLocal(
+      startWall,
+      widget.startOffsetMinutes ?? startWall.timeZoneOffset.inMinutes,
     );
-    return start.add(Duration(seconds: seconds.round())).toUtc();
   }
 
   Future<void> _load() async {
@@ -409,7 +423,7 @@ class _WeatherComparisonScreenState extends State<WeatherComparisonScreen> {
       MaterialLocalizations.of(context).formatMediumDate(_date);
 
   String _summary(BuildContext context, WeatherSamplePoint point) {
-    final time = _timeFor(point).toLocal();
+    final time = raceLocalFromUtc(_timeFor(point), widget.startOffsetMinutes);
     final material = MaterialLocalizations.of(context);
     final timeText = material.formatTimeOfDay(
       TimeOfDay.fromDateTime(time),

@@ -5,6 +5,7 @@
 /// таблицы без блока `environment` читаются как «всё выключено».
 library;
 
+import 'race_time.dart';
 import 'raster_sources.dart';
 
 /// Откуда взята погода.
@@ -58,6 +59,10 @@ class EnvironmentSettings {
     this.surfaceRaster = defaultSurfaceRasterSource,
     this.weatherSource = WeatherSource.openMeteo,
     this.startUtc,
+    this.startWallMs,
+    this.startOffsetMinutes,
+    this.startZoneId,
+    this.startOffsetKey,
     this.shoe,
   });
 
@@ -80,10 +85,48 @@ class EnvironmentSettings {
   /// Время старта в UTC. Нужно для прогноза/архива.
   final DateTime? startUtc;
 
+  /// Стенное время старта без привязки к поясу устройства.
+  ///
+  /// Компоненты даты и времени — то, что ввёл пользователь. Хранится
+  /// отдельно, чтобы пояс старта можно было уточнить позже, уже после
+  /// сохранения.
+  final int? startWallMs;
+
+  /// Смещение пояса старта от UTC в минутах. `null` — ещё не определено,
+  /// используется пояс устройства.
+  final int? startOffsetMinutes;
+
+  /// IANA-имя пояса старта из ответа погоды (`Europe/Moscow`), если провайдер
+  /// его вернул. Нужно для подписи, а не для расчёта.
+  final String? startZoneId;
+
+  /// Ключ, для которого определено смещение: координаты старта и дата.
+  /// Если трек или дата изменились, пояс запрашивается заново.
+  final String? startOffsetKey;
+
+  /// Стенное время старта в виде локального `DateTime` без флага UTC.
+  DateTime? get startWallLocal =>
+      startWallMs == null ? null : wallClockFromMs(startWallMs!);
+
   /// Выбранная обувь. `null` — множитель обуви 1.00.
   final ShoeKind? shoe;
 
   bool get anyEnabled => surfaceEnabled || weatherEnabled || shoesEnabled;
+
+  /// Совпадают ли настройки, влияющие на расчёт окружения.
+  ///
+  /// Стенное время старта, имя пояса и ключ автоопределения на результат не
+  /// влияют: их добавление не должно сбрасывать сохранённый кэш.
+  bool sameCalculationInputs(EnvironmentSettings other) =>
+      surfaceEnabled == other.surfaceEnabled &&
+      weatherEnabled == other.weatherEnabled &&
+      shoesEnabled == other.shoesEnabled &&
+      groomedSnow == other.groomedSnow &&
+      surfaceRaster == other.surfaceRaster &&
+      weatherSource == other.weatherSource &&
+      startUtc == other.startUtc &&
+      startOffsetMinutes == other.startOffsetMinutes &&
+      shoe == other.shoe;
 
   EnvironmentSettings copyWith({
     bool? surfaceEnabled,
@@ -93,6 +136,10 @@ class EnvironmentSettings {
     SurfaceRasterSource? surfaceRaster,
     WeatherSource? weatherSource,
     DateTime? startUtc,
+    int? startWallMs,
+    int? startOffsetMinutes,
+    String? startZoneId,
+    String? startOffsetKey,
     ShoeKind? shoe,
     bool clearStart = false,
     bool clearShoe = false,
@@ -105,6 +152,14 @@ class EnvironmentSettings {
       surfaceRaster: surfaceRaster ?? this.surfaceRaster,
       weatherSource: weatherSource ?? this.weatherSource,
       startUtc: clearStart ? null : (startUtc ?? this.startUtc),
+      startWallMs: clearStart ? null : (startWallMs ?? this.startWallMs),
+      startOffsetMinutes: clearStart
+          ? null
+          : (startOffsetMinutes ?? this.startOffsetMinutes),
+      startZoneId: clearStart ? null : (startZoneId ?? this.startZoneId),
+      startOffsetKey: clearStart
+          ? null
+          : (startOffsetKey ?? this.startOffsetKey),
       shoe: clearShoe ? null : (shoe ?? this.shoe),
     );
   }
@@ -117,6 +172,10 @@ class EnvironmentSettings {
     'surfaceRaster': surfaceRaster.id,
     'weatherSource': weatherSource.name,
     if (startUtc != null) 'startUtcMs': startUtc!.millisecondsSinceEpoch,
+    if (startWallMs != null) 'startWallMs': startWallMs,
+    if (startOffsetMinutes != null) 'startOffsetMinutes': startOffsetMinutes,
+    if (startZoneId != null) 'startZoneId': startZoneId,
+    if (startOffsetKey != null) 'startOffsetKey': startOffsetKey,
     if (shoe != null) 'shoe': shoe!.name,
   };
 
@@ -131,6 +190,10 @@ class EnvironmentSettings {
           surfaceRaster == other.surfaceRaster &&
           weatherSource == other.weatherSource &&
           startUtc == other.startUtc &&
+          startWallMs == other.startWallMs &&
+          startOffsetMinutes == other.startOffsetMinutes &&
+          startZoneId == other.startZoneId &&
+          startOffsetKey == other.startOffsetKey &&
           shoe == other.shoe;
 
   @override
@@ -142,6 +205,10 @@ class EnvironmentSettings {
     surfaceRaster,
     weatherSource,
     startUtc,
+    startWallMs,
+    startOffsetMinutes,
+    startZoneId,
+    startOffsetKey,
     shoe,
   );
 
@@ -167,8 +234,21 @@ class EnvironmentSettings {
           _readEnum(WeatherSource.values, raw['weatherSource']) ??
           WeatherSource.openMeteo,
       startUtc: _readDateTime(raw['startUtcMs']),
+      startWallMs: _readInt(raw['startWallMs']),
+      startOffsetMinutes: _readInt(raw['startOffsetMinutes']),
+      startZoneId: raw['startZoneId'] is String
+          ? raw['startZoneId'] as String
+          : null,
+      startOffsetKey: raw['startOffsetKey'] is String
+          ? raw['startOffsetKey'] as String
+          : null,
       shoe: _readShoe(raw['shoe']),
     );
+  }
+
+  static int? _readInt(dynamic value) {
+    if (value is! num || !value.isFinite) return null;
+    return value.round();
   }
 
   static DateTime? _readDateTime(dynamic value) {

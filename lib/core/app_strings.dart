@@ -564,6 +564,9 @@ class AppStrings {
       'выигрывают на снегу.';
   static const String environmentStartDate = 'Дата старта';
   static const String environmentStartTime = 'Время старта';
+  static const String environmentStartZone = 'Пояс старта';
+  static const String environmentStartZoneAuto =
+      'Определится по треку при расчёте погоды';
   static const String environmentStartTimeFromLimits = 'из лимитов';
   static String environmentStartTimeValue(String time, String? source) =>
       source == null ? time : '$time · $source';

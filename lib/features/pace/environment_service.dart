@@ -27,6 +27,7 @@ import 'osm_provider.dart';
 import 'raster_comparison.dart';
 import 'raster_coverage.dart';
 import 'raster_sources.dart';
+import 'start_time_zone_resolver.dart';
 import 'weather_fallback_provider.dart';
 import 'weather_provider.dart';
 import 'weather_settings_store.dart';
@@ -57,6 +58,7 @@ class EnvironmentService {
     this._water,
     EnvironmentDiskCache? diskCache,
     this.httpClient,
+    this.timeZoneResolver,
   }) : _osm =
            osm ??
            FallbackOsmProvider(
@@ -74,8 +76,11 @@ class EnvironmentService {
        _diskCache = diskCache ?? const NoopEnvironmentDiskCache();
 
   /// Сервис с реальными сетевыми источниками для приложения.
-  factory EnvironmentService.withDefaultRasters() {
+  factory EnvironmentService.withDefaultRasters({
+    DateTime Function(DateTime utc)? toLocal,
+  }) {
     final http = CancellableHttpClient();
+    final localize = toLocal ?? (DateTime utc) => utc.toLocal();
     final keyStore = WeatherApiKeyStore();
     final quotaStore = WeatherQuotaStore();
     final meteoblueKeyStore = WeatherApiKeyStore(
@@ -83,7 +88,7 @@ class EnvironmentService {
     );
     final meteoblueQuotaStore = MeteoblueQuotaStore();
     final openMeteo = FallbackWeatherProvider(
-      primary: OpenMeteoProvider(client: http),
+      primary: OpenMeteoProvider(client: http, toLocal: localize),
       fallback: NasaPowerProvider(client: http),
     );
     return EnvironmentService(
@@ -98,6 +103,7 @@ class EnvironmentService {
           apiKeyProvider: keyStore.read,
           quotaSink: quotaStore,
           client: http,
+          toLocal: localize,
         ),
         fallback: openMeteo,
         primaryLabel: 'Visual Crossing',
@@ -137,12 +143,17 @@ class EnvironmentService {
         reader: CogJrcWaterTileReader(reader: CogTileReader(client: http)),
       ),
       diskCache: createEnvironmentDiskCache(),
+      timeZoneResolver: OpenMeteoTimeZoneResolver(client: http),
     );
   }
 
   /// Общий отменяемый клиент сетевых провайдеров. `null` — провайдеры
   /// используют собственные клиенты (тесты и точечные сервисы).
   final CancellableHttpClient? httpClient;
+
+  /// Определение пояса старта по координатам. `null` — в тестах и точечных
+  /// сервисах пояс не запрашивается.
+  final StartTimeZoneResolver? timeZoneResolver;
 
   final OsmProvider _osm;
   final WeatherProvider _weather;
@@ -192,6 +203,19 @@ class EnvironmentService {
   /// Ключ трека/растра, для которого растр уже не ответил.
   String? _rasterFailedKey;
   String? _rasterFailedReason;
+
+  /// Пояс стартовой точки по её координатам и календарной дате.
+  ///
+  /// Один запрос на старт: результат сохраняется в настройках дистанции.
+  Future<StartTimeZoneInfo?> resolveStartTimeZone({
+    required double lat,
+    required double lon,
+    required DateTime localDate,
+  }) {
+    final resolver = timeZoneResolver;
+    if (resolver == null) return Future<StartTimeZoneInfo?>.value(null);
+    return resolver.resolve(lat: lat, lon: lon, localDate: localDate);
+  }
 
   /// Прерывает сетевые запросы незавершённого расчёта.
   ///

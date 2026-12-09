@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/app_strings.dart';
 import '../gpx/elevation_profile.dart';
 import 'environment_data.dart';
+import 'race_time.dart';
 import 'weather_chart.dart';
 import 'weather_summary.dart';
 
@@ -104,6 +105,7 @@ class WeatherGraph extends StatelessWidget {
                 samples: samples,
                 snowRuns: environment?.snow ?? const <SnowEstimate>[],
                 touchKm: touchKm,
+                offsetMinutes: environment?.settings.startOffsetMinutes,
               ),
             ),
             Padding(
@@ -134,11 +136,13 @@ class _GraphReadout extends StatelessWidget {
     required this.samples,
     required this.snowRuns,
     required this.touchKm,
+    this.offsetMinutes,
   });
 
   final List<WeatherSample> samples;
   final List<SnowEstimate> snowRuns;
   final double? touchKm;
+  final int? offsetMinutes;
 
   @override
   Widget build(BuildContext context) {
@@ -161,7 +165,9 @@ class _GraphReadout extends StatelessWidget {
         km: km.toStringAsFixed(1),
         time: reading.timeUtc == null
             ? '—'
-            : AppStrings.weatherDayClock(reading.timeUtc!.toLocal()),
+            : AppStrings.weatherDayClock(
+                raceLocalFromUtc(reading.timeUtc!, offsetMinutes),
+              ),
         temp: signed(reading.tempC),
         apparent: signed(reading.apparentC),
       );
@@ -903,11 +909,13 @@ class WeatherTimeAxis extends StatelessWidget {
     required this.samples,
     required this.fromKm,
     required this.toKm,
+    this.offsetMinutes,
   });
 
   final List<WeatherSample> samples;
   final double fromKm;
   final double toKm;
+  final int? offsetMinutes;
 
   @override
   Widget build(BuildContext context) {
@@ -919,6 +927,7 @@ class WeatherTimeAxis extends StatelessWidget {
           samples: samples,
           fromKm: fromKm,
           toKm: toKm,
+          offsetMinutes: offsetMinutes,
         ),
       ),
     );
@@ -930,11 +939,13 @@ class _WeatherTimeAxisPainter extends CustomPainter {
     required this.samples,
     required this.fromKm,
     required this.toKm,
+    this.offsetMinutes,
   });
 
   final List<WeatherSample> samples;
   final double fromKm;
   final double toKm;
+  final int? offsetMinutes;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -970,7 +981,9 @@ class _WeatherTimeAxisPainter extends CustomPainter {
       lastX = x;
       _drawText(
         canvas,
-        AppStrings.weatherDayClock(sample.timeUtc.toLocal()),
+        AppStrings.weatherDayClock(
+          raceLocalFromUtc(sample.timeUtc, offsetMinutes),
+        ),
         x,
         15,
         8.5,

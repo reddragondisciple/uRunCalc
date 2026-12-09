@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ultra_run_calc/features/pace/environment_data.dart';
+import 'package:ultra_run_calc/features/pace/race_time.dart';
 
 void main() {
   group('EnvironmentSettings', () {
@@ -17,6 +18,7 @@ void main() {
     });
 
     test('survives a JSON round trip', () {
+      final wall = DateTime(2026, 7, 24, 20, 30);
       final settings = EnvironmentSettings(
         surfaceEnabled: true,
         weatherEnabled: true,
@@ -24,6 +26,10 @@ void main() {
         groomedSnow: true,
         weatherSource: WeatherSource.visualCrossing,
         startUtc: DateTime.utc(2026, 7, 24, 19, 3, 33),
+        startWallMs: wallClockMs(wall),
+        startOffsetMinutes: 180,
+        startZoneId: 'Europe/Moscow',
+        startOffsetKey: '55.7500,37.6200|2026-07-24',
         shoe: ShoeKind.road,
       );
 
@@ -35,6 +41,10 @@ void main() {
       expect(restored.groomedSnow, isTrue);
       expect(restored.weatherSource, WeatherSource.visualCrossing);
       expect(restored.startUtc, DateTime.utc(2026, 7, 24, 19, 3, 33));
+      expect(restored.startWallLocal, wall);
+      expect(restored.startOffsetMinutes, 180);
+      expect(restored.startZoneId, 'Europe/Moscow');
+      expect(restored.startOffsetKey, '55.7500,37.6200|2026-07-24');
       expect(restored.shoe, ShoeKind.road);
     });
 

@@ -1058,6 +1058,11 @@ extension _PaceMountainPart on _PaceViewState {
   /// Дату берём ту же, что для погоды (сохранённый старт, иначе время трека,
   /// иначе сегодня), а время суток — из первой колонки лимита/плана, чтобы
   /// лимиты после полуночи считались от дня гонки, а не от календарного дня.
+  /// Текущее время в поясе старта: live-панель сравнивает его со стенными
+  /// временами таблицы.
+  DateTime _raceNow() =>
+      raceLocalFromUtc(DateTime.now(), _environment.startOffsetMinutes);
+
   DateTime _raceStartForMap() {
     final base = _environmentStartLocal();
     int? minutes;
@@ -1339,6 +1344,7 @@ extension _PaceMountainPart on _PaceViewState {
       snapResolver: _mapSnapResolver(parsed),
       pointInfoResolver: _mapPointInfo,
       raceStart: _raceStartForMap(),
+      now: _raceNow,
       tourMode: tourMode,
       onTourSaved: tourMode ? _onTourMapSaved : null,
     );

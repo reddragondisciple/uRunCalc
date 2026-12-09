@@ -6,9 +6,11 @@ extension _PaceWeatherPart on _PaceViewState {
   Future<void> _showWeatherDialog({bool tourMode = false}) async {
     if (!_requireTrackForEnvironment()) return;
 
+    final savedStart =
+        _environment.startWallLocal ?? _environment.startUtc?.toLocal();
     var date = tourMode
         ? DateTime(2026, 7, 26)
-        : _weatherDefaultDate(_environment.startUtc?.toLocal());
+        : _weatherDefaultDate(savedStart);
     final startTime = tourMode
         ? (time: const TimeOfDay(hour: 5, minute: 0), fromLimits: true)
         : _weatherStartTime();
@@ -218,6 +220,13 @@ extension _PaceWeatherPart on _PaceViewState {
                           ),
                         ),
                       ),
+                    ),
+                    ListTile(
+                      key: const ValueKey('environment-weather-zone'),
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.public),
+                      title: const Text(AppStrings.environmentStartZone),
+                      subtitle: Text(_startZoneLabel()),
                     ),
                     const SizedBox(height: 12),
                     Text(
@@ -531,22 +540,26 @@ extension _PaceWeatherPart on _PaceViewState {
       }
       if (!mounted) return;
     }
-    final startLocal = DateTime(
+    final startWall = DateTime(
       result.date!.year,
       result.date!.month,
       result.date!.day,
       result.time!.hour,
       result.time!.minute,
     );
+    final offset =
+        _environment.startOffsetMinutes ?? startWall.timeZoneOffset.inMinutes;
+    final startUtc = raceUtcFromLocal(startWall, offset);
     if (tourMode) {
       _applyTourEnvironment(
         _environment.copyWith(
           weatherEnabled: true,
           groomedSnow: result.groomed,
           weatherSource: result.source,
-          startUtc: startLocal.toUtc(),
+          startUtc: startUtc,
+          startWallMs: wallClockMs(startWall),
         ),
-        shiftWeatherToUtc: startLocal.toUtc(),
+        shiftWeatherToUtc: startUtc,
       );
       _enterTourPhase(_TourPhase.planAdjusted);
       return;
@@ -557,7 +570,8 @@ extension _PaceWeatherPart on _PaceViewState {
         weatherEnabled: true,
         groomedSnow: result.groomed,
         weatherSource: result.source,
-        startUtc: startLocal.toUtc(),
+        startUtc: startUtc,
+        startWallMs: wallClockMs(startWall),
       );
       if (sourceChanged) _environmentReady = false;
     });

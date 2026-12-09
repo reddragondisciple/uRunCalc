@@ -41,6 +41,8 @@ import '../tour/tour_config.dart';
 import '../tour/tour_controller.dart';
 import '../tour/tour_store.dart';
 import 'elevation_cell_text.dart';
+import 'environment_sampling.dart';
+import 'race_time.dart';
 import 'raster_sources.dart';
 import 'elevation_chart_view.dart';
 import 'calibration.dart';
@@ -364,6 +366,13 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   /// Номер запроса окружения: старый ответ не должен перезаписать новый.
   int _environmentRequest = 0;
 
+  /// Ключ, для которого пояс уже не удалось определить: офлайн-режим не
+  /// должен повторять запрос на каждое изменение плана.
+  String? _startOffsetFailedKey;
+
+  /// Идёт запрос за поясом старта.
+  bool _startOffsetResolving = false;
+
   /// Данные реальной дистанции, снятые перед стартом тура: GPX и уже
   /// посчитанное окружение. По ним тур собирает демонстрационную копию.
   _TourSource? _tourSource;
@@ -384,8 +393,12 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
 
   /// Сервис живёт вместе с экраном: OSM кэшируется на трек, поэтому
   /// итерации погоды не дёргают Overpass повторно.
-  final EnvironmentService _ownedEnvironmentService =
-      EnvironmentService.withDefaultRasters();
+  /// Общий пояс старта: провайдеры погоды и экраны берут местное время
+  /// гонки отсюда, а не из пояса устройства.
+  final StartTimeZone _raceTimeZone = StartTimeZone();
+
+  late final EnvironmentService _ownedEnvironmentService =
+      EnvironmentService.withDefaultRasters(toLocal: _raceTimeZone.toLocal);
 
   EnvironmentService get _environmentService =>
       debugEnvironmentServiceOverride ?? _ownedEnvironmentService;
@@ -535,8 +548,17 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   /// сохранение. Сохранение можно отключить для чисто визуальных изменений.
   void _update(VoidCallback fn, {bool persist = true}) {
     if (persist && !_controller.stateLoaded) _stateTouched = true;
-    super.setState(fn);
+    super.setState(() {
+      fn();
+      _syncRaceTimeZone();
+    });
     if (persist) _persist();
+  }
+
+  /// Переносит пояс старта в общий объект для провайдеров погоды.
+  void _syncRaceTimeZone() {
+    _raceTimeZone.offsetMinutes = _environment.startOffsetMinutes;
+    _raceTimeZone.zoneId = _environment.startZoneId;
   }
 
   @override
