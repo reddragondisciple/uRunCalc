@@ -20,17 +20,32 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late Directory tracks;
+  late Directory backups;
   late SharedPreferences preferences;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     preferences = await SharedPreferences.getInstance();
     tracks = await Directory.systemTemp.createTemp('uruncalc-backup-test-');
+    backups = await Directory.systemTemp.createTemp('uruncalc-backup-copies-');
   });
 
   tearDown(() async {
     if (await tracks.exists()) await tracks.delete(recursive: true);
+    if (await backups.exists()) await backups.delete(recursive: true);
   });
+
+  IoBackupService buildService({
+    DateTime Function()? clock,
+    int keep = 3,
+    Directory? backupsRoot,
+  }) => IoBackupService(
+    preferences: preferences,
+    tracksRoot: tracks,
+    backupsRoot: backupsRoot ?? backups,
+    clock: clock,
+    maxSafetyCopies: keep,
+  );
 
   test('backup includes preferences and tracks but skips caches', () async {
     await preferences.setString('app_mode_v1', 'ultra');
@@ -38,13 +53,9 @@ void main() {
     await preferences.setString('visual_crossing_api_key_v1', 'secret');
     await _writeFile(tracks, 'event/primary.gpx', '<gpx/>');
 
-    final service = IoBackupService(
-      preferences: preferences,
-      tracksRoot: tracks,
-      clock: () => DateTime.utc(2026, 12, 8, 20, 30),
-    );
+    final backup = buildService(clock: () => DateTime.utc(2026, 12, 8, 20, 30));
 
-    final bundle = BackupArchive.decode(await service.createBackup());
+    final bundle = BackupArchive.decode(await backup.createBackup());
 
     expect(bundle.preferences['app_mode_v1'], 'ultra');
     expect(
@@ -78,11 +89,7 @@ void main() {
       createdAt: DateTime.utc(2026, 12, 8),
     );
 
-    final service = IoBackupService(
-      preferences: preferences,
-      tracksRoot: tracks,
-    );
-    final result = await service.restore(bytes);
+    final result = await buildService().restore(bytes);
 
     expect(result.preferences, 3);
     expect(result.tracks, 1);
@@ -106,11 +113,7 @@ void main() {
       createdAt: DateTime.utc(2026, 12, 8),
     );
 
-    final service = IoBackupService(
-      preferences: preferences,
-      tracksRoot: tracks,
-    );
-    await service.restore(bytes);
+    await buildService().restore(bytes);
 
     expect(preferences.getString('environment_cache_v4_ultra'), 'cache');
   });
@@ -125,13 +128,92 @@ void main() {
       createdAt: DateTime.utc(2026, 12, 8),
     );
 
-    final service = IoBackupService(
-      preferences: preferences,
-      tracksRoot: tracks,
-    );
-    await service.restore(bytes);
+    await buildService().restore(bytes);
 
     expect(preferences.getString('environment_cache_v4_ultra'), isNull);
     expect(preferences.getString('app_mode_v1'), 'pace');
+  });
+
+  test('restore keeps previous data in a safety copy', () async {
+    await preferences.setString('app_mode_v1', 'ultra');
+    await _writeFile(tracks, 'old/primary.gpx', '<old/>');
+    final bytes = BackupArchive.encode(
+      preferences: <String, Object?>{'app_mode_v1': 'pace'},
+      tracks: const <BackupTrackFile>[],
+      createdAt: DateTime.utc(2026, 12, 9),
+    );
+
+    final result = await buildService(
+      clock: () => DateTime.utc(2026, 12, 9, 10, 11, 12, 345),
+    ).restore(bytes);
+
+    expect(result.safetyCopyFailed, isFalse);
+    expect(result.safetyCopyPath, isNotNull);
+    final copy = File(result.safetyCopyPath!);
+    expect(await copy.exists(), isTrue);
+    final saved = BackupArchive.decode(await copy.readAsBytes());
+    expect(saved.preferences['app_mode_v1'], 'ultra');
+    expect(saved.tracks.single.relativePath, 'old/primary.gpx');
+    expect(utf8.decode(saved.tracks.single.bytes), '<old/>');
+    // Восстановление при этом всё равно применилось.
+    expect(preferences.getString('app_mode_v1'), 'pace');
+  });
+
+  test('safety copies are pruned to the latest three', () async {
+    var second = 0;
+    final service = buildService(
+      clock: () => DateTime(2026, 12, 9, 10, 0, second++),
+    );
+    final empty = BackupArchive.encode(
+      preferences: const <String, Object?>{},
+      tracks: const <BackupTrackFile>[],
+      createdAt: DateTime.utc(2026, 12, 9),
+    );
+
+    final paths = <String>[];
+    for (var i = 0; i < 5; i++) {
+      final result = await service.restore(empty);
+      expect(result.safetyCopyPath, isNotNull);
+      paths.add(result.safetyCopyPath!);
+    }
+
+    final files = (await backups.list().toList()).whereType<File>().toList();
+    expect(files, hasLength(3));
+    for (final path in paths.sublist(2)) {
+      expect(await File(path).exists(), isTrue);
+    }
+    for (final path in paths.take(2)) {
+      expect(await File(path).exists(), isFalse);
+    }
+  });
+
+  test('restore proceeds when the safety copy cannot be written', () async {
+    final blocked = File(
+      '${tracks.path}${Platform.pathSeparator}blocked-backups',
+    );
+    await blocked.writeAsString('not a directory');
+    final bytes = BackupArchive.encode(
+      preferences: <String, Object?>{'app_mode_v1': 'pace'},
+      tracks: const <BackupTrackFile>[],
+      createdAt: DateTime.utc(2026, 12, 9),
+    );
+
+    final result = await buildService(backupsRoot: Directory(blocked.path))
+        .restore(bytes);
+
+    expect(result.safetyCopyFailed, isTrue);
+    expect(result.safetyCopyPath, isNull);
+    expect(preferences.getString('app_mode_v1'), 'pace');
+  });
+
+  test('invalid archive creates no safety copy', () async {
+    final bytes = Uint8List.fromList(<int>[1, 2, 3]);
+
+    await expectLater(
+      buildService().restore(bytes),
+      throwsA(isA<BackupException>()),
+    );
+    expect(await backups.list().toList(), isEmpty);
+    expect(await tracks.list().toList(), isEmpty);
   });
 }

@@ -33,8 +33,11 @@ class _FakeTransfer implements BackupTransfer {
 }
 
 class _FakeService implements BackupService {
-  _FakeService({this.created, this.restoreError})
-    : restoredResult = const BackupRestoreResult(preferences: 2, tracks: 1);
+  _FakeService({
+    this.created,
+    this.restoreError,
+    this.restoredResult = const BackupRestoreResult(preferences: 2, tracks: 1),
+  });
 
   Uint8List? created;
   Uint8List? restored;
@@ -126,6 +129,69 @@ void main() {
 
     expect(service.restored, backup);
     expect(AppReload.instance.revision.value, 1);
+  });
+
+  testWidgets('restore reports where the safety copy was saved', (
+    tester,
+  ) async {
+    final backup = BackupArchive.encode(
+      preferences: const <String, Object?>{},
+      tracks: const <BackupTrackFile>[],
+      createdAt: DateTime.utc(2026, 12, 9),
+    );
+    final service = _FakeService(
+      restoredResult: const BackupRestoreResult(
+        preferences: 1,
+        tracks: 0,
+        safetyCopyPath: '/data/backups/uruncalc-before-restore.zip',
+      ),
+    );
+    await pumpDialog(
+      tester,
+      service: service,
+      transfer: _FakeTransfer(backup: backup),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('backup-import')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('backup-confirm-restore')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('/data/backups/uruncalc-before-restore.zip'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('backup-restored-done')));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('restore warns when the safety copy failed', (tester) async {
+    final backup = BackupArchive.encode(
+      preferences: const <String, Object?>{},
+      tracks: const <BackupTrackFile>[],
+      createdAt: DateTime.utc(2026, 12, 9),
+    );
+    final service = _FakeService(
+      restoredResult: const BackupRestoreResult(
+        preferences: 1,
+        tracks: 0,
+        safetyCopyFailed: true,
+      ),
+    );
+    await pumpDialog(
+      tester,
+      service: service,
+      transfer: _FakeTransfer(backup: backup),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('backup-import')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('backup-confirm-restore')));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.backupSafetyCopyFailed), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('backup-restored-done')));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('invalid archive shows an error', (tester) async {

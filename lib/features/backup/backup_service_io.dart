@@ -17,12 +17,35 @@ class IoBackupService implements BackupService {
   IoBackupService({
     required this.preferences,
     required this.tracksRoot,
+    Directory? backupsRoot,
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+    this.maxSafetyCopies = 3,
+  }) : backupsRoot = backupsRoot ?? _defaultBackupsRoot(tracksRoot),
+       _clock = clock ?? DateTime.now;
 
   final SharedPreferences preferences;
   final Directory tracksRoot;
+
+  /// Каталог автоматических страховочных копий перед восстановлением.
+  final Directory backupsRoot;
+
+  /// Сколько последних страховочных копий оставлять на диске.
+  final int maxSafetyCopies;
+
   final DateTime Function() _clock;
+
+  /// Префикс имён автоматических копий.
+  static const String safetyCopyPrefix = 'uruncalc-before-restore-';
+
+  static Directory _defaultBackupsRoot(Directory tracksRoot) {
+    final separator = Platform.pathSeparator;
+    final parent = tracksRoot.path.endsWith(separator)
+        ? tracksRoot.path.substring(0, tracksRoot.path.length - 1)
+        : tracksRoot.path;
+    final index = parent.lastIndexOf(separator);
+    final base = index <= 0 ? parent : parent.substring(0, index);
+    return Directory('$base${separator}backups');
+  }
 
   /// Ключи, которые не входят в резервную копию: кэши и API-ключи.
   ///
@@ -53,6 +76,10 @@ class IoBackupService implements BackupService {
   @override
   Future<BackupRestoreResult> restore(Uint8List bytes) async {
     final bundle = BackupArchive.decode(bytes);
+    // Восстановление затирает данные, поэтому сначала сохраняем текущее
+    // состояние. Ошибку копии не превращаем в запрет: восстановление — это
+    // в том числе путь спасения от повреждённого состояния.
+    final safetyCopy = await _writeSafetyCopy();
 
     var restoredTracks = 0;
     for (final track in bundle.tracks) {
@@ -80,7 +107,64 @@ class IoBackupService implements BackupService {
     return BackupRestoreResult(
       preferences: restoredPreferences,
       tracks: restoredTracks,
+      safetyCopyPath: safetyCopy?.path,
+      safetyCopyFailed: safetyCopy == null,
     );
+  }
+
+  /// Сохраняет текущие данные в каталог страховочных копий.
+  ///
+  /// Возвращает `null`, если копию создать не удалось. Старые копии
+  /// удаляются сверх [maxSafetyCopies].
+  Future<File?> _writeSafetyCopy() async {
+    try {
+      final bytes = await createBackup();
+      await backupsRoot.create(recursive: true);
+      final separator = Platform.pathSeparator;
+      final file = File(
+        '${backupsRoot.path}$separator$safetyCopyPrefix'
+        '${_safetyTimestamp(_clock())}.zip',
+      );
+      await file.writeAsBytes(bytes, flush: true);
+      await _pruneSafetyCopies();
+      return file;
+    } catch (error) {
+      debugPrint('uRunCalc: страховочная копия не создана: $error');
+      return null;
+    }
+  }
+
+  /// Удаляет старые страховочные копии, оставляя последние.
+  Future<void> _pruneSafetyCopies() async {
+    try {
+      final copies = <File>[];
+      await for (final entity in backupsRoot.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = entity.uri.pathSegments.last;
+        if (!name.startsWith(safetyCopyPrefix) || !name.endsWith('.zip')) {
+          continue;
+        }
+        copies.add(entity);
+      }
+      // Метка времени в имени — `ГГГГММДД-ЧЧММСС-ммм`, поэтому строковая
+      // сортировка совпадает с хронологической.
+      copies.sort((a, b) => a.path.compareTo(b.path));
+      final keep = maxSafetyCopies < 0 ? 0 : maxSafetyCopies;
+      final extra = copies.length - keep;
+      for (var i = 0; i < extra; i++) {
+        await copies[i].delete();
+      }
+    } catch (error) {
+      debugPrint('uRunCalc: не удалось почистить страховочные копии: $error');
+    }
+  }
+
+  String _safetyTimestamp(DateTime time) {
+    final local = time.toLocal();
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${local.year}${two(local.month)}${two(local.day)}'
+        '-${two(local.hour)}${two(local.minute)}${two(local.second)}'
+        '-${local.millisecond.toString().padLeft(3, '0')}';
   }
 
   Future<List<BackupTrackFile>> _readTracks() async {

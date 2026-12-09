@@ -125,8 +125,28 @@ class _BackupDialogState extends State<BackupDialog> {
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: const Text(AppStrings.backupRestoredTitle),
-          content: Text(
-            AppStrings.backupRestoredDetails(result.preferences, result.tracks),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                AppStrings.backupRestoredDetails(
+                  result.preferences,
+                  result.tracks,
+                ),
+              ),
+              if (result.safetyCopyPath != null) ...[
+                const SizedBox(height: 8),
+                Text(AppStrings.backupSafetyCopySaved(result.safetyCopyPath!)),
+              ],
+              if (result.safetyCopyFailed) ...[
+                const SizedBox(height: 8),
+                Text(
+                  AppStrings.backupSafetyCopyFailed,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+            ],
           ),
           actions: [
             TextButton(

@@ -247,10 +247,13 @@ class AppStrings {
   static const String backupConfirmTitle = 'Восстановить данные?';
   static const String backupConfirmBody =
       'Текущие таблицы, мероприятия, настройки и треки будут заменены. '
-      'Перед продолжением сохраните копию, если она нужна.';
+      'Перед заменой приложение автоматически сохранит страховочную копию '
+      'прежних данных.';
   static const String backupConfirmAction = 'Восстановить';
   static const String backupRestoredTitle = 'Данные восстановлены';
   static const String backupRestoreFailed = 'Не удалось восстановить данные.';
+  static const String backupSafetyCopyFailed =
+      'Страховочную копию прежних данных создать не удалось.';
   static const String backupShareTitle = 'Резервная копия uRunCalc';
   static const String dataCorruptNotice =
       'Часть сохранённых данных повреждена; старая копия сохранена.';
@@ -258,6 +261,9 @@ class AppStrings {
   static String backupRestoredDetails(int preferences, int tracks) =>
       'Восстановлено настроек: $preferences, файлов треков: $tracks. '
       'Данные будут перезагружены.';
+
+  static String backupSafetyCopySaved(String path) =>
+      'Страховочная копия прежних данных: $path';
 
   // Диагностика и ошибки интерфейса.
   static const String diagnosticsTitle = 'Диагностика';
