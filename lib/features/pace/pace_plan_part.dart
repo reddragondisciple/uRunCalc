@@ -63,8 +63,8 @@ extension _PacePlanPart on _PaceViewState {
     final targetKm = totalDistanceKm(segments);
     final prediction = await _predictPaceFromTracks(
       targetKm,
-      targetAscentM: _loadedTrack?.totalAscentM,
-      targetGapKm: _gapKmForSegments(segments),
+      targetAscentM: _loadedTrack?.modelAscentM,
+      targetGapKm: _gapSumKmForSegments(segments),
     );
     if (!mounted) return null;
     final stopsMin = _totalStopsMinutes;
@@ -106,8 +106,8 @@ extension _PacePlanPart on _PaceViewState {
     _hideKeyboard();
     final prediction = await _predictPaceFromTracks(
       targetKm,
-      targetAscentM: _loadedTrack?.totalAscentM,
-      targetGapKm: _gapKmForSegments(_planSegments()),
+      targetAscentM: _loadedTrack?.modelAscentM,
+      targetGapKm: _gapSumKmForSegments(_planSegments()),
     );
     if (!mounted) return;
     if (tourMode && _tourPhase != _TourPhase.menuPlan) return;
@@ -177,14 +177,13 @@ extension _PacePlanPart on _PaceViewState {
     );
   }
 
-  /// Сумма длин сегментов с GAP и окружением, км: по ней прогноз по
-  /// km-effort переводится в плоский темп для целевого маршрута.
-  double? _gapKmForSegments(List<PlanSegment> segments) {
+  /// Сумма `длина × GAP` без окружения, км: по ней прогноз km-effort
+  /// переводится в плоский темп. Окружение план применяет сам по сегментам,
+  /// поэтому итог учитывает погоду и покрытие цели независимо от порядка
+  /// загрузки окружения.
+  double? _gapSumKmForSegments(List<PlanSegment> segments) {
     if (segments.isEmpty) return null;
-    var sum = 0.0;
-    for (final segment in segments) {
-      sum += segment.distanceKm * segment.gapFactor * segment.environmentFactor;
-    }
+    final sum = gapSumKm(segments);
     return sum > 0 ? sum : null;
   }
 

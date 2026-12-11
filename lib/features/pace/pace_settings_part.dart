@@ -116,7 +116,7 @@ extension _PaceSettingsPart on _PaceViewState {
         tracks: tracks,
         profile: profile,
         targetKm: _totalTableDistance,
-        targetAscentM: _loadedTrack?.totalAscentM,
+        targetAscentM: _loadedTrack?.modelAscentM,
         targetMaxEleM: _targetMaxEleM,
         targetSurfaceShares: _targetSurfaceShares,
         targetStartLat: _targetStartLat,

@@ -35,6 +35,13 @@ class ParsedTrack {
   /// Длина от точки `Start` до финиша, км.
   double get lengthKm => (metrics.totalDistance2d + startOffsetM) / 1000;
 
+  /// Набор высоты для личной модели, м: по сетке и со сглаживанием, чтобы
+  /// треки разных устройств сравнивались честно. `null` — высот нет. Показ
+  /// D+ остаётся по [totalAscentM].
+  double? get modelAscentM => track.hasElevation
+      ? smoothedAscentM(metrics.cumDist2d, track.eles)
+      : null;
+
   /// Километраж точки трека от `Start`, м.
   double distanceFromStartM(double cumDistanceM) => cumDistanceM + startOffsetM;
 

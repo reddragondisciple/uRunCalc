@@ -2,6 +2,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ultra_run_calc/features/gpx/plan_math.dart';
 
 void main() {
+  group('gapSumKm', () {
+    test('окружение не входит в сумму, итог даёт план', () {
+      const segments = [
+        PlanSegment(distanceKm: 10, gapFactor: 1.2, environmentFactor: 1.3),
+        PlanSegment(distanceKm: 20, gapFactor: 1, environmentFactor: 1.3),
+      ];
+      expect(gapSumKm(segments), closeTo(10 * 1.2 + 20, 1e-9));
+
+      // Km-effort: p0 = время / сумма GAP. План умножает на окружение по
+      // сегментам, поэтому итог = время × среднее окружение, а не время.
+      const sec = 10000.0;
+      final p0 = sec / gapSumKm(segments);
+      final total = movingFromFlatPace(
+        segments,
+        p0,
+      ).fold<double>(0, (a, b) => a + b);
+      expect(total, closeTo(sec * 1.3, 1e-6));
+    });
+  });
+
   group('movingFromFlatPace', () {
     test('плоский сегмент: длина × темп', () {
       final moving = movingFromFlatPace([

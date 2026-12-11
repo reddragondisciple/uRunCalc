@@ -1200,7 +1200,7 @@ class AppStrings {
   static const String pacePredictionModelFlat = 'по дистанции';
   static const String pacePredictionModelKm = 'по km-effort';
   static const String pacePredictionError = 'ошибка';
-  static const String pacePredictionRange = 'диапазон';
+  static const String pacePredictionRange = 'диапазон 80%';
   static const String pacePredictionRough = 'грубая оценка';
   static const String pacePredictionExtrapolated = 'далеко за пределами данных';
   static const String pacePredictionUnavailable =

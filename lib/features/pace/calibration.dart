@@ -251,6 +251,7 @@ class CalibrationTrack {
     required this.classifiedShare,
     this.timedPaceSecPerKm,
     this.movingSec,
+    this.modelAscentM,
     this.minEleM,
     this.maxEleM,
     this.startLat,
@@ -287,6 +288,11 @@ class CalibrationTrack {
   /// Ходовое время по интервалам, попавшим в расчёт темпа, сек.
   /// `null` — старая сводка без этого поля.
   final double? movingSec;
+
+  /// Набор высоты для модели, м: по высоте на сетке и со сглаживанием
+  /// ([smoothedAscentM]). Его берут личная модель и похожесть треков.
+  /// `null` — старая сводка или трек без высот; тогда используется [ascentM].
+  final double? modelAscentM;
 
   /// Минимальная и максимальная высота трека, м. `null` — высот нет.
   final double? minEleM;
@@ -453,6 +459,7 @@ class CalibrationTrack {
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
+      modelAscentM: modelAscentM,
       flatPaceSecPerKm: pace,
       classifiedShare: classifiedShare,
       timedPaceSecPerKm: timedPaceSecPerKm,
@@ -487,6 +494,7 @@ class CalibrationTrack {
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
+      modelAscentM: modelAscentM,
       flatPaceSecPerKm: flatPaceSecPerKm,
       classifiedShare: classifiedShare,
       timedPaceSecPerKm: timedPaceSecPerKm,
@@ -521,6 +529,7 @@ class CalibrationTrack {
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
+      modelAscentM: modelAscentM,
       flatPaceSecPerKm: flatPaceSecPerKm,
       classifiedShare: classifiedShare,
       timedPaceSecPerKm: timedPaceSecPerKm,
@@ -552,6 +561,7 @@ class CalibrationTrack {
     'totalKm': totalKm,
     'movingKm': movingKm,
     'ascentM': ascentM,
+    if (modelAscentM != null) 'modelAscent': modelAscentM,
     'flatPace': flatPaceSecPerKm,
     if (timedPaceSecPerKm != null) 'timedPace': timedPaceSecPerKm,
     if (movingSec != null) 'movingSec': movingSec,
@@ -613,6 +623,7 @@ class CalibrationTrack {
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
+      modelAscentM: _nonNegative(raw['modelAscent']),
       flatPaceSecPerKm: flatPace,
       classifiedShare: _double(raw['classified']) ?? 0,
       timedPaceSecPerKm: _positive(raw['timedPace']),
@@ -823,6 +834,7 @@ CalibrationBuildResult buildCalibrationTrack({
       totalKm: timedM / 1000,
       movingKm: movingM / 1000,
       ascentM: parsed.totalAscentM,
+      modelAscentM: parsed.modelAscentM,
       flatPaceSecPerKm: flatSec / movingM * 1000,
       classifiedShare: movingM > 0 ? classifiedM / movingM : 0,
       timedPaceSecPerKm: timedM > 0 ? timedSec / timedM * 1000 : null,
@@ -1604,4 +1616,11 @@ double? _double(dynamic value) {
 double? _positive(dynamic value) {
   final parsed = _double(value);
   return parsed != null && parsed > 0 ? parsed : null;
+}
+
+/// Набор высоты может быть ровно нулём у плоского трека, поэтому ноль
+/// сохраняем, а отрицательные и битые значения отбрасываем.
+double? _nonNegative(dynamic value) {
+  final parsed = _double(value);
+  return parsed != null && parsed >= 0 ? parsed : null;
 }

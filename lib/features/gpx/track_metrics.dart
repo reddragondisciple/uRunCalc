@@ -7,6 +7,69 @@ import 'gpx_track.dart';
 /// Интервалы короче этого (2D, м) не учитываем в расчёте уклона и времени.
 const double minIntervalMeters = 0.5;
 
+/// Шаг сетки, на которую пересэмплируется высота для набора в личной модели, м.
+///
+/// Часы пишут точку каждые несколько метров, организатор — раз в ~50 м.
+/// Сырая сумма зависит от плотности записи: один старт, записанный двумя
+/// часами, даёт набор 554 и 855 м. Общая сетка делает плотность одинаковой.
+const double ascentGridM = 10.0;
+
+/// Полуширина окна сглаживания высоты перед суммой, м. Гасит шум GPS и
+/// барометра, но сохраняет небольшие гряды трассы.
+const double ascentSmoothHalfM = 30.0;
+
+/// Набор высоты для личной модели: высота пересэмплируется по [ascentGridM]
+/// по накопленной дистанции, сглаживается окном ±[ascentSmoothHalfM] и
+/// суммируется. Так трек с частотой записи 2 с и трек с точками раз в 50 м
+/// дают сопоставимый D+. Показ D+ в таблице остаётся сырым.
+///
+/// [cumDistM] — накопленное 2D-расстояние для каждой точки, [eles] — высоты
+/// тех же точек. Пустое или короткое — 0.
+double smoothedAscentM(List<double> cumDistM, List<double> eles) {
+  if (cumDistM.length < 2 || cumDistM.length != eles.length) return 0;
+  final total = cumDistM.last;
+  if (!(total >= ascentGridM)) return 0;
+
+  final gridCount = total ~/ ascentGridM + 1;
+  final resampled = List<double>.filled(gridCount, 0);
+  var j = 0;
+  for (var k = 0; k < gridCount; k++) {
+    final x = k * ascentGridM;
+    while (j < cumDistM.length - 2 && cumDistM[j + 1] < x) {
+      j++;
+    }
+    final x0 = cumDistM[j];
+    final x1 = cumDistM[j + 1];
+    final e0 = eles[j];
+    final e1 = eles[j + 1];
+    if (x1 <= x0) {
+      resampled[k] = e0;
+    } else {
+      final t = math.min(1.0, math.max(0.0, (x - x0) / (x1 - x0)));
+      resampled[k] = e0 + (e1 - e0) * t;
+    }
+  }
+
+  final half = (ascentSmoothHalfM / ascentGridM).round();
+  final prefix = List<double>.filled(gridCount + 1, 0);
+  for (var k = 0; k < gridCount; k++) {
+    prefix[k + 1] = prefix[k] + resampled[k];
+  }
+  final smoothed = List<double>.filled(gridCount, 0);
+  for (var k = 0; k < gridCount; k++) {
+    final from = math.max(0, k - half);
+    final to = math.min(gridCount, k + half + 1);
+    smoothed[k] = (prefix[to] - prefix[from]) / (to - from);
+  }
+
+  var ascent = 0.0;
+  for (var k = 1; k < gridCount; k++) {
+    final rise = smoothed[k] - smoothed[k - 1];
+    if (rise > 0) ascent += rise;
+  }
+  return ascent;
+}
+
 /// Итог по одному сегменту между границами колонок.
 class SegmentStats {
   const SegmentStats({

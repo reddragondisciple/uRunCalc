@@ -468,4 +468,98 @@ void main() {
     );
     expect(infos, isEmpty);
   });
+
+  test('время трека приводится к условиям, как и темп', () {
+    final track = CalibrationTrack(
+      id: 'env',
+      name: 'env',
+      scenario: CalibrationScenario.dirtDry,
+      totalKm: 40,
+      movingKm: 40,
+      ascentM: 300,
+      flatPaceSecPerKm: 400,
+      classifiedShare: 1,
+      movingSec: 17600,
+      classes: {
+        SurfaceType.dirt: const CalibrationAggregate(
+          distanceM: 40000,
+          flatSec: 16000,
+          environmentFactor: 1.2,
+        ),
+      },
+      createdAt: DateTime(2026, 1, 1),
+    );
+    final sample = referenceSampleFromTrack(track, profile)!;
+    expect(sample.flatPaceSecPerKm, closeTo(400 / 1.2, 1e-6));
+    expect(sample.movingSec, closeTo(17600 / 1.2, 1e-6));
+  });
+
+  test('модельный D+ используется, а старая сводка откатывается на сырой', () {
+    CalibrationTrack withAscent(double? model) => CalibrationTrack(
+      id: 'asc',
+      name: 'asc',
+      scenario: CalibrationScenario.dirtDry,
+      totalKm: 30,
+      movingKm: 30,
+      ascentM: 260,
+      modelAscentM: model,
+      flatPaceSecPerKm: 400,
+      classifiedShare: 0,
+      classes: const {},
+      createdAt: DateTime(2026, 1, 1),
+    );
+    expect(referenceSampleFromTrack(withAscent(180), profile)!.ascentM, 180);
+    expect(referenceSampleFromTrack(withAscent(null), profile)!.ascentM, 260);
+    // Плоский трек с модельным набором ноль не должен откатиться на сырой.
+    expect(referenceSampleFromTrack(withAscent(0), profile)!.ascentM, 0);
+  });
+
+  test('модельный D+ сохраняется в JSON и читается без него', () {
+    final track = _track(id: 'json', km: 30, pace: 400, ascent: 300);
+    final withModel = CalibrationTrack(
+      id: track.id,
+      name: track.name,
+      scenario: track.scenario,
+      totalKm: 30,
+      movingKm: 30,
+      ascentM: 300,
+      modelAscentM: 0,
+      flatPaceSecPerKm: 400,
+      classifiedShare: 0,
+      classes: const {},
+      createdAt: DateTime(2026, 1, 1),
+    );
+    final restored = CalibrationTrack.tryFromJson(withModel.toJson());
+    expect(restored!.modelAscentM, 0);
+
+    final json = withModel.toJson()..remove('modelAscent');
+    expect(CalibrationTrack.tryFromJson(json)!.modelAscentM, isNull);
+  });
+
+  test('диапазон строится по 80%-квантилю, а не по медиане', () {
+    final samples = <ReferenceSample>[];
+    final rows = [
+      (5.0, 0.0),
+      (10.0, 0.04),
+      (15.0, -0.03),
+      (20.0, 0.12),
+      (25.0, -0.02),
+      (30.0, 0.09),
+      (35.0, -0.11),
+      (40.0, 0.05),
+    ];
+    for (final (km, noise) in rows) {
+      final time = 2400 * math.pow(km / 10, 1.15).toDouble() * (1 + noise);
+      samples.add(_sample(id: 'n$km', km: km, pace: time / km));
+    }
+    final result = fitReferenceModel(
+      samples: samples,
+      target: const ReferenceTarget(distanceKm: 40),
+      now: now,
+    )!;
+    final band = result.prediction.bandErrorPct;
+    expect(band, isNotNull);
+    expect(band!, greaterThanOrEqualTo(result.prediction.looErrorPct!));
+    expect(result.fit.bandError, band);
+  });
 }

@@ -77,6 +77,19 @@ double sumIntermediateStops(List<double> stopsSec, int count) {
 double totalDistanceKm(List<PlanSegment> segments) =>
     segments.fold<double>(0, (a, s) => a + s.distanceKm);
 
+/// Сумма `длина × GAP` по сегментам, км, без окружения.
+///
+/// По ней прогноз km-effort переводит время в плоский темп. Окружение цели
+/// план применяет сам по сегментам, поэтому в эту сумму его не включаем:
+/// иначе погода и покрытие сокращались бы в итоговом времени.
+double gapSumKm(List<PlanSegment> segments) {
+  var sum = 0.0;
+  for (final segment in segments) {
+    sum += segment.distanceKm * segment.gapFactor;
+  }
+  return sum;
+}
+
 /// Ходовое время от опоры «плоский темп» (§7.2 `flat(p0)`).
 ///
 /// Возвращает `null`, если плоского темпа нет или он не положительный.

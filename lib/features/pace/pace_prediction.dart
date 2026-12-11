@@ -78,6 +78,7 @@ class PacePrediction {
     this.samplesUsed,
     this.model,
     this.looErrorPct,
+    this.bandErrorPct,
   });
 
   /// Дистанция, для которой считался прогноз, км.
@@ -118,6 +119,11 @@ class PacePrediction {
 
   /// Медианная ошибка leave-one-out, доля (0.07 = 7%).
   final double? looErrorPct;
+
+  /// Ошибка для диапазона: 80-й перцентиль leave-one-out, доля. Медиана
+  /// покрывает лишь половину случаев, поэтому диапазон строят по ней.
+  /// `null` — старая модель: берём [looErrorPct].
+  final double? bandErrorPct;
 
   bool get hasHistory => asphaltTracks > 0;
 }

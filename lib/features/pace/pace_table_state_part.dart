@@ -112,8 +112,8 @@ extension _PaceTableStatePart on _PaceViewState {
       }
       final prediction = await _predictPaceFromTracks(
         targetKm,
-        targetAscentM: _loadedTrack?.totalAscentM,
-        targetGapKm: _gapKmForSegments(_planSegments()),
+        targetAscentM: _loadedTrack?.modelAscentM,
+        targetGapKm: _gapSumKmForSegments(_planSegments()),
       );
       if (!mounted) return;
       if (prediction == null) {

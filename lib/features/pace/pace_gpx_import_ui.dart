@@ -993,10 +993,11 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
         parts.add(
           '${AppStrings.pacePredictionError} ≈ ${(error * 100).round()}%',
         );
+        final band = prediction.bandErrorPct ?? error;
         final paceSec = prediction.flatPaceSecPerKm;
-        if (error > 0 && paceSec.isFinite && paceSec > 0) {
-          final low = formatPaceSeconds((paceSec * (1 - error)).round());
-          final high = formatPaceSeconds((paceSec * (1 + error)).round());
+        if (band > 0 && paceSec.isFinite && paceSec > 0) {
+          final low = formatPaceSeconds((paceSec * (1 - band)).round());
+          final high = formatPaceSeconds((paceSec * (1 + band)).round());
           parts.add('${AppStrings.pacePredictionRange} $low–$high');
         }
       }

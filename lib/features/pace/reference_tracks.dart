@@ -22,6 +22,10 @@ import 'pace_prediction.dart';
 /// именно здесь», поэтому перевешивают просто похожие по K треки.
 const double pacePredictionSameCourseWeight = 2.5;
 
+/// Насколько медианная ошибка km-effort должна быть меньше плоской, чтобы
+/// её выбрали, доля (0.01 = 1 п.п.). Меньшая разница — шум на 8–13 треках.
+const double kmSelectionMarginPct = 0.01;
+
 /// Вид личной модели.
 enum ReferenceModelKind {
   /// Время на плоском эквиваленте против дистанции. Согласуется с GAP:
@@ -59,8 +63,9 @@ class ReferenceTarget {
   /// Доли покрытия цели, 0…1. Пусто — покрытие неизвестно.
   final Map<SurfaceType, double> surfaceShares;
 
-  /// Сумма длин сегментов с GAP и окружением, км. По ней фактическое
-  /// время переводится в плоский темп. `null` — берём [distanceKm].
+  /// Сумма `длина × GAP` без окружения, км ([gapSumKm]). По ней время km-effort
+  /// переводится в плоский темп; окружение цели план применяет сам. `null` —
+  /// берём [distanceKm].
   final double? gapKm;
 
   /// Координаты старта цели. Нужны для группировки «эта же трасса».
@@ -102,12 +107,17 @@ class ReferenceSample {
   final String name;
   final DateTime date;
   final double distanceKm;
+
+  /// Набор высоты, м: модельный ([CalibrationTrack.modelAscentM]), если сводка
+  /// его сохранила; иначе сырой.
   final double ascentM;
 
   /// Плоский эквивалент темпа, сек/км: GAP, обувь и покрытие уже учтены.
   final double flatPaceSecPerKm;
 
-  /// Фактическое ходовое время, сек. `null` — старая сводка без времени.
+  /// Ходовое время, сек, приведённое к тем же условиям, что и темп трека:
+  /// покрытие, погода и обувь уже убраны. Так km-effort и flat сравниваются
+  /// на одной величине. `null` — старая сводка без времени.
   final double? movingSec;
 
   final double? maxEleM;
@@ -142,6 +152,7 @@ class ReferenceFit {
     required this.maxKmEffort,
     required this.extrapolated,
     required this.quality,
+    this.bandError,
   });
 
   final ReferenceModelKind kind;
@@ -164,6 +175,10 @@ class ReferenceFit {
   final double maxKmEffort;
   final bool extrapolated;
   final PacePredictionQuality quality;
+
+  /// Ошибка, которую честно показывать как диапазон: 80-й перцентиль
+  /// leave-one-out, доля. `null` — не посчитана, берём [looError].
+  final double? bandError;
 
   /// Плоский темп для цели, сек/км.
   double predictedFlatPace(ReferenceTarget target) {
@@ -193,9 +208,10 @@ class ReferenceModelResult {
 
 /// Подбирает личную модель по трекам и прогноз для цели.
 ///
-/// Выбирает ту модель, у которой меньше ошибка leave-one-out; при близких
-/// ошибках предпочитает [ReferenceModelKind.flat]. `null` — нет ни одного
-/// пригодного трека.
+/// Km-effort выбирается, только если на тех же треках её leave-one-out
+/// медианно лучше плоской больше чем на [kmSelectionMarginPct] и лучше хотя
+/// бы на двух третях треков; иначе берётся [ReferenceModelKind.flat]. `null` —
+/// нет ни одного пригодного трека.
 ReferenceModelResult? fitReferenceModel({
   required List<ReferenceSample> samples,
   required ReferenceTarget target,
@@ -219,7 +235,7 @@ ReferenceModelResult? fitReferenceModel({
       : null;
 
   ReferenceFit? chosen = flat ?? km;
-  if (flat != null && km != null && km.looError + 0.01 < flat.looError) {
+  if (flat != null && km != null && _kmBeatsFlat(kmSamples, stamp)) {
     chosen = km;
   }
   if (chosen == null) return null;
@@ -314,14 +330,21 @@ ReferenceSample? referenceSampleFromTrack(
     }
   }
 
+  // Время приводим тем же множителем, что и темп: покрытие, погода и обувь.
+  // Иначе km-effort учит «сырые» часы, а flat — нормированный темп, и их
+  // ошибки нельзя сравнивать. Для ручного результата множитель равен 1.
+  final timeScale =
+      pace / (_shoeIncludedFlatPace(track, profile) ?? track.flatPaceSecPerKm);
+  final movingSec = track.movingSec;
+
   return ReferenceSample(
     id: track.id,
     name: track.name,
     date: track.createdAt,
     distanceKm: track.movingKm,
-    ascentM: track.ascentM,
+    ascentM: track.modelAscentM ?? track.ascentM,
     flatPaceSecPerKm: pace,
-    movingSec: track.movingSec,
+    movingSec: movingSec == null ? null : movingSec * timeScale,
     maxEleM: track.maxEleM,
     surfaceShares: shares,
     gapKm: track.gapKm,
@@ -494,6 +517,27 @@ bool _isTargetCourse(ReferenceSample sample, ReferenceTarget target) {
   return _similarDistance(sample.distanceKm, target.distanceKm);
 }
 
+/// Ровный темп трека в реальных условиях записи: обувь уже учтена, покрытие и
+/// погода — нет. Отношение нормированного темпа к нему даёт множитель
+/// окружения и обуви, которым приводится время. `null` — классов нет.
+double? _shoeIncludedFlatPace(CalibrationTrack track, FactorProfile profile) {
+  var seconds = 0.0;
+  var distance = 0.0;
+  for (final entry in track.classes.entries) {
+    final aggregate = entry.value;
+    if (aggregate.distanceM <= 0 || aggregate.flatSec <= 0) continue;
+    final divisor = calibrationShoeFactor(
+      shoe: track.shoe,
+      scenario: track.scenario,
+      surface: entry.key,
+      profile: profile,
+    );
+    seconds += aggregate.flatSec * divisor;
+    distance += aggregate.distanceM;
+  }
+  return distance > 0 ? seconds / distance * 1000 : null;
+}
+
 bool _usable(ReferenceSample sample) {
   return sample.distanceKm.isFinite &&
       sample.distanceKm >= 1 &&
@@ -510,7 +554,9 @@ ReferenceFit? _fitModel(
   final core = _fitCore(samples, target, now, kind);
   if (core == null) return null;
 
-  final loo = _leaveOneOut(samples, now, kind);
+  final errors = [for (final error in _looErrors(samples, now, kind)) ?error];
+  final loo = errors.isEmpty ? 0.15 : _median(errors);
+  final band = errors.isEmpty ? 0.15 : _quantile(errors, 0.8);
   final maxDistance = samples
       .map((sample) => sample.distanceKm)
       .reduce(math.max);
@@ -533,6 +579,7 @@ ReferenceFit? _fitModel(
     maxKmEffort: maxKmEffort,
     extrapolated: extrapolated,
     quality: quality,
+    bandError: band,
   );
 }
 
@@ -695,12 +742,14 @@ _LogFit? _fitLog(
   return _LogFit(a: a, b: b, rms: math.sqrt(ss / wSum), n: xs.length);
 }
 
-double _leaveOneOut(
+/// Относительная ошибка leave-one-out по каждому треку, в порядке [samples].
+/// `null` — трек не удалось предсказать (нет времени или мало данных).
+List<double?> _looErrors(
   List<ReferenceSample> samples,
   DateTime now,
   ReferenceModelKind kind,
 ) {
-  final errors = <double>[];
+  final errors = List<double?>.filled(samples.length, null);
   for (var i = 0; i < samples.length; i++) {
     final held = samples[i];
     final others = [
@@ -729,10 +778,38 @@ double _leaveOneOut(
       actual = moving;
     }
     if (!predicted.isFinite || predicted <= 0 || actual <= 0) continue;
-    errors.add(((predicted - actual) / actual).abs());
+    errors[i] = ((predicted - actual) / actual).abs();
   }
-  if (errors.isEmpty) return 0.15;
-  return _median(errors);
+  return errors;
+}
+
+/// Выбирает km-effort, если на одних и тех же треках её медианная ошибка
+/// меньше плоской не менее чем на [kmSelectionMarginPct] и она лучше хотя бы
+/// на двух третях треков.
+///
+/// Сравниваем парные разности по каждому треку, а не две медианы: так
+/// разница относится к одному и тому же забегу. Требование большинства не
+/// даёт одному-двум выбросам переключить модель на 8–13 треках.
+bool _kmBeatsFlat(List<ReferenceSample> samples, DateTime now) {
+  final flat = _looErrors(samples, now, ReferenceModelKind.flat);
+  final km = _looErrors(samples, now, ReferenceModelKind.kmEffort);
+  final gains = <double>[];
+  for (var i = 0; i < samples.length; i++) {
+    final f = flat[i];
+    final k = km[i];
+    if (f != null && k != null) gains.add(f - k);
+  }
+  if (gains.length < 2) return false;
+  final wins = gains.where((gain) => gain > 0).length;
+  return _median(gains) > kmSelectionMarginPct && wins * 3 >= gains.length * 2;
+}
+
+/// Квантиль по методу ближайшего ранга: `q = 0.8` — ошибку, которой не
+/// превышают 80% треков.
+double _quantile(List<double> values, double q) {
+  final sorted = List<double>.of(values)..sort();
+  final rank = (q * sorted.length).ceil().clamp(1, sorted.length);
+  return sorted[rank - 1];
 }
 
 PacePrediction _prediction(
@@ -758,6 +835,7 @@ PacePrediction _prediction(
         ? PacePredictionModel.flat
         : PacePredictionModel.kmEffort,
     looErrorPct: fit.looError,
+    bandErrorPct: fit.bandError,
   );
 }
 
