@@ -152,10 +152,11 @@ extension _PacePlanPart on _PaceViewState {
     double? targetGapKm,
   }) async {
     if (!targetKm.isFinite || targetKm <= 0) return null;
-    final tracks = _calibrationTracks ??= await CalibrationTrackStore().load();
-    if (!mounted) return null;
     final profile = _factorProfile ??= await FactorProfileStore().load();
     if (!mounted) return null;
+    final tracks = await _calibrationTracksWithWeather(profile);
+    if (!mounted) return null;
+    final requireWeather = _environment.weatherEnabled;
     final personal = predictPersonalPace(
       tracks: tracks,
       profile: profile,
@@ -168,13 +169,43 @@ extension _PacePlanPart on _PaceViewState {
       targetStartLon: _targetStartLon,
       targetFinishLat: _targetFinishLat,
       targetFinishLon: _targetFinishLon,
+      requireWeather: requireWeather,
     );
     if (personal != null) return personal;
     return predictAsphaltPace(
-      tracks: tracks,
+      tracks: requireWeather
+          ? [
+              for (final track in tracks)
+                if (hasWeatherForModel(track)) track,
+            ]
+          : tracks,
       profile: profile,
       targetKm: targetKm,
     );
+  }
+
+  /// Сохранённые сводки с догруженной архивной погодой.
+  ///
+  /// Сводки без окружения догружаются архивом по времени и месту старта. Они
+  /// сохраняются в хранилище, поэтому в следующий раз сеть не нужна. Неудачи
+  /// запоминаются до перезапуска экрана.
+  Future<List<CalibrationTrack>> _calibrationTracksWithWeather(
+    FactorProfile profile,
+  ) async {
+    final current = _calibrationTracks ??= await CalibrationTrackStore().load();
+    final provider = _historicalWeather ??= historicalWeatherProvider();
+    final result = await backfillTrackWeather(
+      tracks: current,
+      provider: provider,
+      profile: profile,
+      skipIds: _weatherFailedIds,
+    );
+    _weatherFailedIds.addAll(result.failedIds);
+    if (result.updated > 0) {
+      _calibrationTracks = result.tracks;
+      await CalibrationTrackStore().save(result.tracks);
+    }
+    return _calibrationTracks ?? result.tracks;
   }
 
   /// Сумма `длина × GAP` без окружения, км: по ней прогноз km-effort

@@ -79,6 +79,7 @@ class PacePrediction {
     this.model,
     this.looErrorPct,
     this.bandErrorPct,
+    this.excludedNoWeather = 0,
   });
 
   /// Дистанция, для которой считался прогноз, км.
@@ -124,6 +125,10 @@ class PacePrediction {
   /// покрывает лишь половину случаев, поэтому диапазон строят по ней.
   /// `null` — старая модель: берём [looErrorPct].
   final double? bandErrorPct;
+
+  /// Сколько тренировок выпало из модели, потому что нет данных о погоде и
+  /// погода цели учитывается. `0` — ничего не выпало.
+  final int excludedNoWeather;
 
   bool get hasHistory => asphaltTracks > 0;
 }

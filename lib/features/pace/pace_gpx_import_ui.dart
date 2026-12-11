@@ -1017,6 +1017,11 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
     if (prediction.extrapolated) {
       parts.add(AppStrings.pacePredictionExtrapolated);
     }
+    if (prediction.excludedNoWeather > 0) {
+      parts.add(
+        '${AppStrings.pacePredictionNoWeather}: ${prediction.excludedNoWeather}',
+      );
+    }
     return parts.join(' · ');
   }
 }

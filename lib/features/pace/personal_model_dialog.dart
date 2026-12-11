@@ -32,10 +32,14 @@ class PersonalModelDialog extends StatefulWidget {
     this.targetStartLon,
     this.targetFinishLat,
     this.targetFinishLon,
+    this.requireWeather = false,
   });
 
   final List<CalibrationTrack> tracks;
   final FactorProfile profile;
+
+  /// Погода цели учитывается: сводки без окружения в модель не входят.
+  final bool requireWeather;
 
   /// Дистанция цели для примера. `null` — берём самый длинный трек.
   final double? targetKm;
@@ -96,7 +100,13 @@ class _PersonalModelDialogState extends State<PersonalModelDialog> {
   }
 
   void _recompute() {
-    final samples = referenceSamplesFromTracks(_tracks, widget.profile);
+    final modelTracks = widget.requireWeather
+        ? [
+            for (final track in _tracks)
+              if (hasWeatherForModel(track)) track,
+          ]
+        : _tracks;
+    final samples = referenceSamplesFromTracks(modelTracks, widget.profile);
     _result = fitReferenceModel(samples: samples, target: _target);
   }
 

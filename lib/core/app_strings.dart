@@ -1202,6 +1202,7 @@ class AppStrings {
   static const String pacePredictionError = 'ошибка';
   static const String pacePredictionRange = 'диапазон 80%';
   static const String pacePredictionRough = 'грубая оценка';
+  static const String pacePredictionNoWeather = 'без погоды не учтено';
   static const String pacePredictionExtrapolated = 'далеко за пределами данных';
   static const String pacePredictionUnavailable =
       'Нет загруженных треков с временем. Добавьте их в «Калибровку».';

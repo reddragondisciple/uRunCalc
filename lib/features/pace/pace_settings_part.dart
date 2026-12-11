@@ -106,15 +106,16 @@ extension _PaceSettingsPart on _PaceViewState {
   /// Изменения сохраняются в тех же сводках, что и «Калибровка».
   Future<void> _showPersonalModelDialog() async {
     _hideKeyboard();
-    final tracks = await CalibrationTrackStore().load();
-    if (!mounted) return;
     final profile = _factorProfile ??= await FactorProfileStore().load();
+    if (!mounted) return;
+    final tracks = await _calibrationTracksWithWeather(profile);
     if (!mounted) return;
     final changed = await showDialog<bool>(
       context: context,
       builder: (_) => PersonalModelDialog(
         tracks: tracks,
         profile: profile,
+        requireWeather: _environment.weatherEnabled,
         targetKm: _totalTableDistance,
         targetAscentM: _loadedTrack?.modelAscentM,
         targetMaxEleM: _targetMaxEleM,

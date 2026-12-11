@@ -48,6 +48,7 @@ import 'elevation_chart_view.dart';
 import 'calibration.dart';
 import 'calibration_screen.dart';
 import 'calibration_store.dart';
+import 'track_weather_backfill.dart';
 import 'environment_cache.dart';
 import 'environment_data.dart';
 import 'environment_status.dart';
@@ -411,6 +412,13 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
   /// Сводки треков калибровки для прогноза темпа. Читаются один раз и
   /// сбрасываются после применения калибровки.
   List<CalibrationTrack>? _calibrationTracks;
+
+  /// Провайдер архивной погоды для догрузки окружения старых сводок.
+  WeatherProvider? _historicalWeather;
+
+  /// Сводки, для которых архивную погоду не удалось получить в этом сеансе.
+  /// Повторно не запрашиваем, пока экран не перезапущен.
+  final Set<String> _weatherFailedIds = {};
 
   /// Глобальные настройки воды и питания Ultra.
   NutritionSettings _nutritionSettings = NutritionSettings.defaults;

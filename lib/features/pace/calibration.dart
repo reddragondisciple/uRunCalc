@@ -554,6 +554,53 @@ class CalibrationTrack {
     );
   }
 
+  /// Копия трека с множителями окружения по классам покрытия. Классы, для
+  /// которых значения нет, остаются как были. Сырые времена не меняются.
+  CalibrationTrack withClassEnvironment(Map<SurfaceType, double> factors) {
+    if (factors.isEmpty) return this;
+    final nextClasses = <SurfaceType, CalibrationAggregate>{};
+    for (final entry in classes.entries) {
+      final factor = factors[entry.key];
+      nextClasses[entry.key] = factor == null
+          ? entry.value
+          : CalibrationAggregate(
+              distanceM: entry.value.distanceM,
+              flatSec: entry.value.flatSec,
+              environmentFactor: factor,
+            );
+    }
+    return CalibrationTrack(
+      id: id,
+      name: name,
+      scenario: scenario,
+      totalKm: totalKm,
+      movingKm: movingKm,
+      ascentM: ascentM,
+      modelAscentM: modelAscentM,
+      flatPaceSecPerKm: flatPaceSecPerKm,
+      classifiedShare: classifiedShare,
+      timedPaceSecPerKm: timedPaceSecPerKm,
+      movingSec: movingSec,
+      minEleM: minEleM,
+      maxEleM: maxEleM,
+      startLat: startLat,
+      startLon: startLon,
+      finishLat: finishLat,
+      finishLon: finishLon,
+      modelEnabled: modelEnabled,
+      isDnf: isDnf,
+      referenceOnly: referenceOnly,
+      classes: nextClasses,
+      createdAt: createdAt,
+      gapKm: gapKm,
+      city: city,
+      region: region,
+      avgHeartRate: avgHeartRate,
+      weather: weather,
+      shoe: shoe,
+    );
+  }
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,

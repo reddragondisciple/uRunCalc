@@ -562,4 +562,61 @@ void main() {
     expect(band!, greaterThanOrEqualTo(result.prediction.looErrorPct!));
     expect(result.fit.bandError, band);
   });
+
+  test(
+    'без погоды тренировки не входят в модель, когда погода цели учтена',
+    () {
+      CalibrationTrack withClass(String id, double pace, double? env) =>
+          CalibrationTrack(
+            id: id,
+            name: id,
+            scenario: CalibrationScenario.dirtDry,
+            totalKm: 30,
+            movingKm: 30,
+            ascentM: 300,
+            flatPaceSecPerKm: pace,
+            classifiedShare: 0,
+            movingSec: pace * 30,
+            classes: {
+              SurfaceType.dirt: CalibrationAggregate(
+                distanceM: 30000,
+                flatSec: pace * 30,
+                environmentFactor: env,
+              ),
+            },
+            createdAt: DateTime(2026, 1, 1),
+          );
+      final normalized = withClass('norm', 420, 1.1);
+      final raw = withClass('raw', 300, null);
+
+      final gated = predictPersonalPace(
+        tracks: [normalized, raw],
+        profile: profile,
+        targetKm: 40,
+        requireWeather: true,
+        now: now,
+      )!;
+      final onlyNormalized = predictPersonalPace(
+        tracks: [normalized],
+        profile: profile,
+        targetKm: 40,
+        now: now,
+      )!;
+      final mixed = predictPersonalPace(
+        tracks: [normalized, raw],
+        profile: profile,
+        targetKm: 40,
+        now: now,
+      )!;
+
+      expect(
+        gated.flatPaceSecPerKm,
+        closeTo(onlyNormalized.flatPaceSecPerKm, 1e-6),
+      );
+      expect(gated.excludedNoWeather, 1);
+      expect(gated.samplesUsed, 1);
+      expect(mixed.flatPaceSecPerKm, isNot(closeTo(gated.flatPaceSecPerKm, 1)));
+      expect(mixed.excludedNoWeather, 0);
+    },
+  );
 }

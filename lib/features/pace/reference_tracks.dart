@@ -216,6 +216,7 @@ ReferenceModelResult? fitReferenceModel({
   required List<ReferenceSample> samples,
   required ReferenceTarget target,
   DateTime? now,
+  int excludedNoWeather = 0,
 }) {
   if (!(target.distanceKm > 0)) return null;
   final stamp = now ?? DateTime.now();
@@ -243,12 +244,29 @@ ReferenceModelResult? fitReferenceModel({
   final pace = chosen.predictedFlatPace(target);
   if (!pace.isFinite || pace <= 0) return null;
 
-  final prediction = _prediction(chosen, usable, target, pace);
+  final prediction = _prediction(
+    chosen,
+    usable,
+    target,
+    pace,
+    excludedNoWeather: excludedNoWeather,
+  );
   return ReferenceModelResult(
     fit: chosen,
     alternative: identical(chosen, flat) ? km : flat,
     prediction: prediction,
   );
+}
+
+/// Может ли сводка войти в личную модель, когда погода цели учитывается.
+///
+/// Тренировка с классами покрытия входит только с нормированным временем:
+/// иначе погода цели умножилась бы поверх погоды, уже вшитой в её темп.
+/// Ручной результат и трек без классов нормировать нечего.
+bool hasWeatherForModel(CalibrationTrack track) {
+  return track.referenceOnly ||
+      track.classes.isEmpty ||
+      track.hasWeatherNormalization;
 }
 
 /// Готовый прогноз по личным трекам.
@@ -265,10 +283,27 @@ PacePrediction? predictPersonalPace({
   double? targetFinishLat,
   double? targetFinishLon,
   DateTime? now,
+  bool requireWeather = false,
 }) {
   if (!(targetKm > 0)) return null;
-  final samples = referenceSamplesFromTracks(tracks, profile);
+  final usable = requireWeather
+      ? [
+          for (final track in tracks)
+            if (hasWeatherForModel(track)) track,
+        ]
+      : tracks;
+  final excluded = requireWeather
+      ? [
+          for (final track in tracks)
+            if (track.modelEnabled &&
+                !track.isDnf &&
+                !hasWeatherForModel(track))
+              track,
+        ].length
+      : 0;
+  final samples = referenceSamplesFromTracks(usable, profile);
   final result = fitReferenceModel(
+    excludedNoWeather: excluded,
     samples: samples,
     target: ReferenceTarget(
       distanceKm: targetKm,
@@ -816,8 +851,9 @@ PacePrediction _prediction(
   ReferenceFit fit,
   List<ReferenceSample> samples,
   ReferenceTarget target,
-  double flatPace,
-) {
+  double flatPace, {
+  int excludedNoWeather = 0,
+}) {
   final asphalt = samples.where((sample) => sample.isAsphalt).length;
   return PacePrediction(
     targetKm: target.distanceKm,
@@ -836,6 +872,7 @@ PacePrediction _prediction(
         : PacePredictionModel.kmEffort,
     looErrorPct: fit.looError,
     bandErrorPct: fit.bandError,
+    excludedNoWeather: excludedNoWeather,
   );
 }
 
