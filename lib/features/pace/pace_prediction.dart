@@ -59,6 +59,9 @@ enum PacePredictionQuality {
   rough,
 }
 
+/// Какая модель дала личный прогноз.
+enum PacePredictionModel { flat, kmEffort }
+
 /// Готовый прогноз плоского темпа для конкретной дистанции.
 class PacePrediction {
   const PacePrediction({
@@ -72,6 +75,9 @@ class PacePrediction {
     required this.extrapolated,
     required this.referenceKm,
     required this.referenceFlatPaceSecPerKm,
+    this.samplesUsed,
+    this.model,
+    this.looErrorPct,
   });
 
   /// Дистанция, для которой считался прогноз, км.
@@ -102,6 +108,16 @@ class PacePrediction {
 
   /// Ровный темп модели в [referenceKm], сек/км.
   final double referenceFlatPaceSecPerKm;
+
+  /// Сколько треков реально попало в личную модель. `null` — прогноз
+  /// старой асфальтовой модели.
+  final int? samplesUsed;
+
+  /// Какая личная модель дала прогноз. `null` — старая асфальтовая модель.
+  final PacePredictionModel? model;
+
+  /// Медианная ошибка leave-one-out, доля (0.07 = 7%).
+  final double? looErrorPct;
 
   bool get hasHistory => asphaltTracks > 0;
 }
@@ -214,6 +230,9 @@ double asphaltEquivalentFlatPace(
   CalibrationTrack track,
   FactorProfile profile,
 ) {
+  // Ручной результат уже задан в «сухом асфальте»: не применяем к нему
+  // ещё раз коэффициент раздела.
+  if (track.referenceOnly) return track.flatPaceSecPerKm;
   if (track.classes.isEmpty) {
     return track.flatPaceSecPerKm /
         _surfaceFactor(track.scenario.targetSurface, profile);
@@ -226,7 +245,10 @@ double asphaltEquivalentFlatPace(
     final pace = entry.value.flatPaceSecPerKm;
     if (!distanceM.isFinite || distanceM <= 0) continue;
     if (!pace.isFinite || pace <= 0) continue;
-    final factor = _surfaceFactor(entry.key, profile);
+    final stored = entry.value.environmentFactor;
+    final factor = stored != null && stored.isFinite && stored > 0
+        ? stored
+        : _surfaceFactor(entry.key, profile);
     weighted += distanceM * pace / factor;
     weight += distanceM;
   }

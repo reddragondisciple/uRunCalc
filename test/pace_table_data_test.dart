@@ -70,6 +70,20 @@ void main() {
     expect(restored.manualMarks.first.distanceM, 5000);
   });
 
+  test('personal plan source survives a JSON round trip', () {
+    const source = PlanSource.personal(
+      paceSec: 360,
+      tracks: 12,
+      kmEffort: true,
+    );
+    final restored = PlanSource.tryFromJson(source.toJson());
+    expect(restored, isNotNull);
+    expect(restored!.kind, PlanSourceKind.personal);
+    expect(restored.paceSec, 360);
+    expect(restored.trackCount, 12);
+    expect(restored.usesKmEffort, isTrue);
+  });
+
   test('skips broken manual marks on load', () {
     final restored = PaceTableData.tryFromJson({
       'columns': 3,

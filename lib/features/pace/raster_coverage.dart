@@ -16,6 +16,7 @@ class RasterCandidate {
     required this.source,
     this.bogKind,
     this.bogConfidence = 0,
+    this.isWater = false,
   });
 
   /// Тип покрытия, который предлагает растр.
@@ -32,6 +33,10 @@ class RasterCandidate {
 
   /// Уверенность болотного признака (0..1). У OSM-болота — 1.0.
   final double bogConfidence;
+
+  /// Растр видит воду. В зимнем расчёте это станет [SurfaceType.lakeIce],
+  /// если температура на старте ниже нуля.
+  final bool isWater;
 }
 
 /// Результат растрового сэмплирования: кандидаты выровнены по точкам.

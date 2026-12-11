@@ -88,6 +88,9 @@
 - `pace_nutrition.dart` — нормы воды и питания, расход по весу, поправки на
   условия;
 - `pace_prediction.dart` — прогноз темпа по Ригелю;
+- `reference_tracks.dart` — личная модель по сохранённым трекам:
+  плоская кривая или km-effort, веса свежести/похожести, повышенный
+  вес той же трассы, робастная подгонка и leave-one-out;
 - `plan_source.dart` — подпись источника плана;
 - `pace_split_print.dart`, `pace_split_print_controller.dart` — PDF
   раскладки Pace.
@@ -202,10 +205,10 @@
   снег, броды, множители и подробная сводка `WeatherOutlook` (дни до старта,
   день/ночь старта);
 - `environment_factors.dart` — влажность почвы, мокрость, грязь, покрытие,
-  обувь, жара, снег и зимнее болото;
+  обувь, жара, снег, корка после оттепели, лёд озера и зимнее болото;
 - `environment_sampling.dart` — отбор погодных точек и точек классификации;
-- `environment_service.dart` — сборка OSM + растра + погоды + множителей и
-  сравнение источников на треке; кэши OSM, покрытия и погоды до 8 вариантов,
+- `environment_service.dart` — сборка OSM + растра + погоды + множителей,
+  оценка льда на водном участке и сравнение источников на треке; кэши OSM, покрытия и погоды до 8 вариантов,
   чтобы смена кроссовок/источника не повторяла запросы; ключ погоды
   округляется до часа, OSM и растр дополнительно читаются с диска. Погодные
   результаты кэшируются отдельно по источнику: переключение Open-Meteo ↔
@@ -219,6 +222,10 @@
   и отпечаток планового времени прибытия (дистанции ПП + план или лимиты),
   поэтому возврат к ранее использованному источнику восстанавливается без
   сети, а после расчёта плана старые сэмплы не подставляются;
+- `ice_estimate.dart` — оценка льда: точка, FDD, толщина, диапазон и снег;
+- `ice_provider.dart` — NASA POWER: суточный архив с октября до старта,
+  устойчивый ледостав и FDD; для будущей даты добавляет прогноз
+  Open-Meteo и считает общий FDD;
 - `weather_provider.dart` — фасад провайдеров погоды; общие типы, исключение и
   интерполяция — `weather_core.dart`, Open-Meteo — `open_meteo_provider.dart`,
   Visual Crossing — `visual_crossing_provider.dart` (прореживает точки и
@@ -265,7 +272,9 @@
 - `osm_provider.dart` — Overpass с зеркалами и backoff, резервный OSM API;
   битое зеркало (HTTP 200 с HTML или пустым `elements`) не обрывает цепочку,
   а OSM API дробит слишком большие и переполненные рамки и отбрасывает
-  неотносящиеся к покрытию объекты;
+  неотносящиеся к покрытию объекты. Озёра-мультиполигоны
+  (`type=multipolygon`) собираются из внешних колец: Overpass отдаёт
+  геометрию членов, OSM API догружает `/relation/{id}/full`;
 - `raster_coverage.dart` — контракт растрового кандидата;
 - `raster_sources.dart` — реестр источников (id, версия, вес, атрибуция),
   выбор хранится в настройках дистанции;
@@ -287,7 +296,12 @@
 - `factor_profile.dart`, `factor_profile_screen.dart` — профиль
   коэффициентов и его редактор;
 - `calibration.dart`, `calibration_store.dart`,
-  `calibration_screen.dart` — калибровка по личным трекам;
+  `calibration_screen.dart` — калибровка по личным трекам; при импорте
+  ровный темп нормализуется по `SurfaceRun.factor` (покрытие, мокрость,
+  снег с урбанизацией и укаткой) и хранит `env` в агрегатах; ручные
+  результаты (`referenceOnly`) в коэффициентах не участвуют;
+- `personal_model_dialog.dart` — список треков личной модели, похожесть
+  и исключение выбросов;
 - `track_location_provider.dart` — определение места старта.
 
 ## Time и Info
@@ -456,7 +470,8 @@
   `raster_source_selection_test`,
   `track_location_provider_test`,
   `calibration_test`, `calibration_screen_test`,
-  `factor_profile_screen_test`, `pace_prediction_test`.
+  `factor_profile_screen_test`, `pace_prediction_test`,
+  `reference_tracks_test`, `personal_model_dialog_test`.
 - **Time и печать**: `time_calculator_test`, `time_math_test`,
   `print_table_test`, `pace_split_print_test`,
   `persisted_json_store_test`.

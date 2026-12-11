@@ -5,6 +5,7 @@
 /// таблицы без блока `environment` читаются как «всё выключено».
 library;
 
+import 'ice_estimate.dart';
 import 'race_time.dart';
 import 'raster_sources.dart';
 
@@ -31,6 +32,7 @@ enum SurfaceType {
   snowDeep,
   rock,
   ice,
+  lakeIce,
   unknown,
 }
 
@@ -500,6 +502,8 @@ class WeatherSample {
     this.weatherCode,
     this.avgTemp5C = 0,
     this.frozenDays = 0,
+    this.priorTmaxC = 0,
+    this.priorPrecipMm = 0,
   });
 
   final double distanceM;
@@ -536,6 +540,15 @@ class WeatherSample {
   /// Сколько из последних 7 дней имели среднюю температуру ≤ −10 °C.
   final int frozenDays;
 
+  /// Максимум температуры за два дня до сэмпла, °C.
+  ///
+  /// Нужен для корки после оттепели. `0` — источник не отдал историю;
+  /// в этом случае корка не учитывается.
+  final double priorTmaxC;
+
+  /// Сумма осадков за два дня до сэмпла, мм.
+  final double priorPrecipMm;
+
   /// Копия с другим временем. Нужна обучающему туру: он показывает погоду на
   /// дату забега, не выполняя новый сетевой запрос.
   WeatherSample copyWith({DateTime? timeUtc}) {
@@ -563,6 +576,8 @@ class WeatherSample {
       weatherCode: weatherCode,
       avgTemp5C: avgTemp5C,
       frozenDays: frozenDays,
+      priorTmaxC: priorTmaxC,
+      priorPrecipMm: priorPrecipMm,
     );
   }
 }
@@ -583,6 +598,7 @@ class SurfaceRun {
     this.urbanity = 0,
     this.roadClass = RoadClass.unpaved,
     this.isFord = false,
+    this.isWater = false,
     this.factor = 1.0,
     this.surfaceFactor = 1.0,
     this.heatFactor = 1.0,
@@ -607,6 +623,10 @@ class SurfaceRun {
   final double urbanity;
   final RoadClass roadClass;
   final bool isFord;
+
+  /// Точка лежит в воде (озеро/водохранилище). В зимнем расчёте такая
+  /// поверхность превращается в [SurfaceType.lakeIce].
+  final bool isWater;
 
   /// Итоговый множитель участка с учётом включённых галочек.
   final double factor;
@@ -682,19 +702,23 @@ class EnvironmentData {
     this.rasterCoverage = 0,
     this.hasForecast = false,
     this.outlook,
+    this.ice,
     this.updatedAt,
     this.warning,
   });
 
   /// Версия JSON-кэша окружения. Старые записи не читаются: это производные
   /// данные, их дешевле пересчитать, чем показывать без новых полей.
-  static const int jsonSchemaVersion = 3;
+  static const int jsonSchemaVersion = 7;
 
   final EnvironmentSettings settings;
   final List<WeatherSample> weather;
 
   /// Подробности вокруг старта: дни до него и день/ночь старта.
   final WeatherOutlook? outlook;
+
+  /// Оценка льда на водоёме, если трек пересекает воду.
+  final IceEstimate? ice;
   final List<SurfaceRun> surface;
   final List<SettlementRun> settlements;
   final List<SnowEstimate> snow;
@@ -724,6 +748,7 @@ class EnvironmentData {
     double? rasterCoverage,
     bool? hasForecast,
     WeatherOutlook? outlook,
+    IceEstimate? ice,
     DateTime? updatedAt,
     String? warning,
     bool clearWarning = false,
@@ -739,6 +764,7 @@ class EnvironmentData {
       rasterCoverage: rasterCoverage ?? this.rasterCoverage,
       hasForecast: hasForecast ?? this.hasForecast,
       outlook: outlook ?? this.outlook,
+      ice: ice ?? this.ice,
       updatedAt: updatedAt ?? this.updatedAt,
       warning: clearWarning ? null : (warning ?? this.warning),
     );
@@ -840,6 +866,7 @@ class EnvironmentData {
     'rasterCoverage': rasterCoverage,
     'hasForecast': hasForecast,
     if (outlook != null) 'outlook': outlook!.toJson(),
+    if (ice != null) 'ice': ice!.toJson(),
     if (updatedAt != null) 'updatedAtMs': updatedAt!.millisecondsSinceEpoch,
     if (warning != null) 'warning': warning,
   };
@@ -909,6 +936,7 @@ class EnvironmentData {
       rasterCoverage: _readDouble(raw['rasterCoverage']),
       hasForecast: raw['hasForecast'] == true,
       outlook: WeatherOutlook.tryFromJson(raw['outlook']),
+      ice: IceEstimate.tryFromJson(raw['ice']),
       updatedAt: _readDateTime(raw['updatedAtMs']),
       warning: raw['warning'] is String ? raw['warning'] as String : null,
     );
@@ -938,6 +966,8 @@ class EnvironmentData {
     'mode': sample.mode.name,
     'avgTemp5C': sample.avgTemp5C,
     'frozenDays': sample.frozenDays,
+    'priorTmaxC': sample.priorTmaxC,
+    'priorPrecipMm': sample.priorPrecipMm,
   };
 
   static WeatherSample? _weatherFromJson(dynamic raw) {
@@ -975,6 +1005,8 @@ class EnvironmentData {
           : null,
       avgTemp5C: _readDouble(raw['avgTemp5C']),
       frozenDays: _readInt(raw['frozenDays']),
+      priorTmaxC: _readDouble(raw['priorTmaxC']),
+      priorPrecipMm: _readDouble(raw['priorPrecipMm']),
     );
   }
 
@@ -992,6 +1024,7 @@ class EnvironmentData {
     'urbanity': run.urbanity,
     'roadClass': run.roadClass.name,
     'isFord': run.isFord,
+    'isWater': run.isWater,
     'factor': run.factor,
     'surfaceFactor': run.surfaceFactor,
     'heatFactor': run.heatFactor,
@@ -1021,6 +1054,7 @@ class EnvironmentData {
       roadClass:
           _readEnum(RoadClass.values, raw['roadClass']) ?? RoadClass.unpaved,
       isFord: raw['isFord'] == true,
+      isWater: raw['isWater'] == true,
       factor: _readDouble(raw['factor'], 1),
       surfaceFactor: _readDouble(raw['surfaceFactor'], 1),
       heatFactor: _readDouble(raw['heatFactor'], 1),

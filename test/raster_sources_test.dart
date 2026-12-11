@@ -188,7 +188,9 @@ void main() {
   });
 
   test('IO LULC classes map to surface types', () {
-    expect(IoLulcClass.fromCode(1)!.toCandidate(), isNull);
+    final water = IoLulcClass.fromCode(1)!.toCandidate()!;
+    expect(water.isWater, isTrue);
+    expect(water.type, SurfaceType.unknown);
     expect(IoLulcClass.fromCode(10)!.toCandidate(), isNull);
     expect(IoLulcClass.fromCode(999), isNull);
 
@@ -226,7 +228,7 @@ void main() {
       final result = await provider.sample(points: points);
       expect(reader.calls, ['37V_2021.tif']);
       expect(result.candidates[0]!.type, SurfaceType.ground);
-      expect(result.candidates[1], isNull);
+      expect(result.candidates[1]!.isWater, isTrue);
       expect(result.candidates[2], isNull);
       expect(result.codes, [2, 1, 10]);
 
@@ -435,7 +437,12 @@ void main() {
     expect(wetland.type, SurfaceType.grass);
     expect(wetland.bogKind, 'copernicusWetland');
     expect(wetland.bogConfidence, closeTo(0.5, 0.001));
-    for (final code in [80, 200, 0, 255, null, 999]) {
+    for (final code in [80, 200]) {
+      final water = copernicusLc100Candidate(code)!;
+      expect(water.isWater, isTrue);
+      expect(water.type, SurfaceType.unknown);
+    }
+    for (final code in [0, 255, null, 999]) {
       expect(copernicusLc100Candidate(code), isNull);
     }
   });

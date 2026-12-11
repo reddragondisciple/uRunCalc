@@ -80,6 +80,25 @@ void main() {
     expect(result.runs.first.surfaceSource, 'surface');
   });
 
+  test('water polygon marks the run as water', () {
+    final points = _points();
+    final result = buildOsmSurfaceResult(
+      points: points,
+      data: OsmData(
+        features: [
+          _road(points),
+          _area(key: 'natural', value: 'water'),
+        ],
+      ),
+      profile: profile,
+    );
+
+    final run = result.runs.first;
+    expect(run.isWater, isTrue);
+    expect(run.type, SurfaceType.unknown);
+    expect(run.surfaceSource, 'water');
+  });
+
   test('forest refines an untagged path to ground', () {
     final points = _points();
     final result = buildOsmSurfaceResult(

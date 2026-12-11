@@ -68,6 +68,8 @@ import 'pace_keyboard.dart';
 import 'pace_catalog.dart';
 import 'pace_gpx_import_ui.dart';
 import 'pace_prediction.dart';
+import 'personal_model_dialog.dart';
+import 'reference_tracks.dart';
 import 'pace_options_controller.dart';
 import 'pace_settings_menu.dart';
 import 'pace_state_codec.dart';

@@ -70,6 +70,14 @@ extension _PaceTablePart on _PaceViewState {
         return AppStrings.pacePlanSourceAdjusted(
           formatPaceSeconds(pace.round()),
         );
+      case PlanSourceKind.personal:
+        final pace = source.paceSec;
+        if (pace == null || pace <= 0) return '';
+        return AppStrings.pacePlanSourcePersonal(
+          pace: formatPaceSeconds(pace.round()),
+          tracks: source.trackCount ?? 0,
+          kmEffort: source.usesKmEffort,
+        );
     }
   }
 

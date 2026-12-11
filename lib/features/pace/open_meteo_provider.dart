@@ -420,6 +420,12 @@ class OpenMeteoProvider implements WeatherProvider {
     final temps = _list(hourly['temperature_2m']);
     final avgTemp5 = _average(temps, index, 120);
     final frozenDays = _frozenDays(temps, index, 168);
+    final priorTmax = mode == WeatherMode.normals
+        ? 0.0
+        : _maxBefore(temps, index, 48);
+    final priorPrecip = mode == WeatherMode.normals
+        ? 0.0
+        : _sumBefore(_list(hourly['precipitation']), index, 48);
 
     final freezingRaw = _list(hourly['freezing_level_height']);
     final freezingValue = _valueAt(freezingRaw, index);
@@ -451,7 +457,32 @@ class OpenMeteoProvider implements WeatherProvider {
       weatherCode: codeAt('weather_code'),
       avgTemp5C: avgTemp5,
       frozenDays: frozenDays,
+      priorTmaxC: priorTmax,
+      priorPrecipMm: priorPrecip,
     );
+  }
+
+  /// Максимум за [hours] часов до [endIndex], не включая текущий час.
+  static double _maxBefore(List<dynamic> values, int endIndex, int hours) {
+    if (values.isEmpty || endIndex <= 0) return 0;
+    final from = math.max(0, endIndex - hours);
+    var max = double.negativeInfinity;
+    for (var i = from; i < endIndex; i++) {
+      final value = _valueAt(values, i);
+      if (value > max) max = value;
+    }
+    return max.isFinite ? max : 0;
+  }
+
+  /// Сумма за [hours] часов до [endIndex], не включая текущий час.
+  static double _sumBefore(List<dynamic> values, int endIndex, int hours) {
+    if (values.isEmpty || endIndex <= 0) return 0;
+    final from = math.max(0, endIndex - hours);
+    var sum = 0.0;
+    for (var i = from; i < endIndex; i++) {
+      sum += _valueAt(values, i);
+    }
+    return sum;
   }
 
   static double _average(List<dynamic> values, int endIndex, int hours) {

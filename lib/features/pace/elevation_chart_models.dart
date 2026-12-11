@@ -58,6 +58,7 @@ String surfaceTypeLabel(SurfaceType type) => switch (type) {
   SurfaceType.snowDeep => 'Глубокий снег',
   SurfaceType.rock => 'Курумник',
   SurfaceType.ice => 'Лёд',
+  SurfaceType.lakeIce => 'Лёд озера',
   SurfaceType.unknown => 'Неизвестно',
 };
 
@@ -518,6 +519,7 @@ Color surfaceOverlayColor(SurfaceType type) => switch (type) {
   SurfaceType.snowDeep => const Color(0xFFE1F5FE),
   SurfaceType.rock => const Color(0xFF9E9E9E),
   SurfaceType.ice => const Color(0xFF80DEEA),
+  SurfaceType.lakeIce => const Color(0xFF4DD0E1),
   SurfaceType.unknown => const Color(0xFF8D6E63),
 };
 

@@ -43,7 +43,7 @@ class NasaPowerProvider implements WeatherProvider {
   final double cellDegrees;
 
   static const String _parameters =
-      'T2M,RH2M,WS2M,PRECTOTCORR,GWETTOP,GWETROOT';
+      'T2M,T2M_MAX,RH2M,WS2M,PRECTOTCORR,GWETTOP,GWETROOT,SNODP';
 
   static const List<String> _months = [
     'JAN',
@@ -270,6 +270,28 @@ class NasaPowerProvider implements WeatherProvider {
     final frozenDays = mode == WeatherMode.normals
         ? (temp < 0 ? 7 : 0)
         : _frozenDaysBefore(data.parameters['T2M'], query.timeUtc, days: 7);
+    final snowDepthCm = _valueAt(
+      data.parameters['SNODP'],
+      query.timeUtc,
+      mode,
+      fallback: 0,
+    );
+    final priorTmax = mode == WeatherMode.normals
+        ? temp
+        : _maxBefore(
+            data.parameters['T2M_MAX'],
+            query.timeUtc,
+            days: 2,
+            fallback: temp,
+          );
+    final priorPrecip = mode == WeatherMode.normals
+        ? 0.0
+        : _sumBefore(
+            data.parameters['PRECTOTCORR'],
+            query.timeUtc,
+            days: 2,
+            fallback: 0,
+          );
 
     return WeatherSample(
       distanceM: query.point.distanceM,
@@ -287,7 +309,7 @@ class NasaPowerProvider implements WeatherProvider {
       et0Mm: 0,
       windKmh: windMs * 3.6,
       snowfallCm: 0,
-      snowDepthM: 0,
+      snowDepthM: snowDepthCm / 100,
       soilMoistureTop: soilTop,
       soilMoistureDeep: soilDeep,
       soilMoistureEff: (soilTop + soilDeep) / 2,
@@ -298,7 +320,58 @@ class NasaPowerProvider implements WeatherProvider {
       mode: mode,
       avgTemp5C: avgTemp5,
       frozenDays: frozenDays,
+      priorTmaxC: priorTmax,
+      priorPrecipMm: priorPrecip,
     );
+  }
+
+  /// Максимум за [days] дней до даты, не включая саму дату.
+  static double _maxBefore(
+    dynamic raw,
+    DateTime date, {
+    required int days,
+    required double fallback,
+  }) {
+    if (raw is! Map) return fallback;
+    final target = DateTime.utc(date.year, date.month, date.day);
+    var max = double.negativeInfinity;
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      if (key is! String) continue;
+      final parsed = _parseDate(key);
+      if (parsed == null) continue;
+      final delta = target.difference(parsed).inDays;
+      if (delta <= 0 || delta > days) continue;
+      final value = _read(entry.value, double.nan);
+      if (value.isFinite && value > max) max = value;
+    }
+    return max.isFinite ? max : fallback;
+  }
+
+  /// Сумма за [days] дней до даты, не включая саму дату.
+  static double _sumBefore(
+    dynamic raw,
+    DateTime date, {
+    required int days,
+    required double fallback,
+  }) {
+    if (raw is! Map) return fallback;
+    final target = DateTime.utc(date.year, date.month, date.day);
+    var sum = 0.0;
+    var count = 0;
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      if (key is! String) continue;
+      final parsed = _parseDate(key);
+      if (parsed == null) continue;
+      final delta = target.difference(parsed).inDays;
+      if (delta <= 0 || delta > days) continue;
+      final value = _read(entry.value, double.nan);
+      if (!value.isFinite) continue;
+      sum += value;
+      count++;
+    }
+    return count == 0 ? fallback : sum;
   }
 
   /// Значение для даты (история) или месяца (нормы).

@@ -37,6 +37,7 @@ PaceSettingsActions _actions({
   VoidCallback? onShoes,
   VoidCallback? onFactors,
   VoidCallback? onCalibration,
+  VoidCallback? onPersonalModel,
   VoidCallback? onMap,
   VoidCallback? onRecalculatePlan,
   VoidCallback? onNutrition,
@@ -84,6 +85,11 @@ PaceSettingsActions _actions({
     onCalibration: () async {
       onCalibration?.call();
     },
+    onPersonalModel: onPersonalModel == null
+        ? null
+        : () async {
+            onPersonalModel.call();
+          },
     onNutrition: () async {
       onNutrition?.call();
     },
@@ -359,6 +365,21 @@ void main() {
     await tester.tap(calibrationItem);
     await tester.pumpAndSettle();
     expect(calibration, isTrue);
+  });
+
+  testWidgets('personal model opens from the gear menu', (tester) async {
+    var opened = false;
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(onPersonalModel: () => opened = true),
+    );
+
+    final item = find.byKey(const ValueKey('pace-settings-personal-model'));
+    await tester.ensureVisible(item);
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    expect(opened, isTrue);
   });
 
   testWidgets('mountain item reports the new state', (tester) async {

@@ -56,11 +56,19 @@ class OsmData {
     this.features = const [],
     this.places = const [],
     this.warning,
+    this.waterRelationIds = const [],
   });
 
   final List<OsmFeature> features;
   final List<OsmPlace> places;
   final String? warning;
+
+  /// Водные мультиполигоны, которые OSM API отдал не целиком.
+  ///
+  /// Крупное озеро обычно описано отношением (`type=multipolygon`), а
+  /// `/map` возвращает только те пути, что попали в рамку. Чтобы не
+  /// потерять воду, такие отношения догружаются отдельно.
+  final List<int> waterRelationIds;
 }
 
 /// Контракт OSM-провайдера.
@@ -117,19 +125,25 @@ class OverpassOsmProvider implements OsmProvider {
       buffer
         ..writeln('  way["highway"]($bbox);')
         ..writeln(
-          '  way["natural"~"wetland|bog|marsh|swamp|wood|scrub|grassland|'
+          '  way["natural"~"water|wetland|bog|marsh|swamp|wood|scrub|grassland|'
           'heath|sand|bare_rock|scree|shingle"]($bbox);',
         )
         ..writeln('  way["surface"="peat"]($bbox);')
         ..writeln(
-          '  way["landuse"~"peat_extraction|residential|commercial|'
+          '  way["landuse"~"peat_extraction|reservoir|residential|commercial|'
           'industrial|retail|meadow|forest|farmland|orchard|vineyard|grass"]'
           '($bbox);',
         )
         ..writeln('  way["waterway"~"river|stream|ditch"]($bbox);')
+        // Крупные озёра и водохранилища часто нарисованы мультиполигоном,
+        // а не отдельным путём. Без отношений вода не находится.
+        ..writeln('  relation["natural"="water"]($bbox);')
+        ..writeln('  relation["landuse"="reservoir"]($bbox);')
+        ..writeln('  relation["water"]($bbox);')
         ..writeln('  node["place"~"city|town|village|hamlet"]($bbox);');
     }
-    buffer.write(');\nout tags geom;\n');
+    // `body geom` нужен, чтобы у членов отношения была геометрия.
+    buffer.write(');\nout body geom;\n');
     return buffer.toString();
   }
 
@@ -219,6 +233,42 @@ class OverpassOsmProvider implements OsmProvider {
         final lon = _double(raw['lon']);
         if (lat != null && lon != null && tags['place'] != null) {
           places.add(OsmPlace(tags: tags, lat: lat, lon: lon));
+        }
+        continue;
+      }
+      if (type == 'relation') {
+        // Мультиполигон воды: внешняя граница собрана из нескольких путей.
+        if (!_isWaterTags(tags)) continue;
+        final members = raw['members'];
+        if (members is! List) continue;
+        final segments = <List<OsmPoint>>[];
+        for (final member in members) {
+          if (member is! Map) continue;
+          if (member['type'] != 'way') continue;
+          if (member['role'] == 'inner') continue;
+          final memberGeometry = member['geometry'];
+          if (memberGeometry is! List) continue;
+          final segment = <OsmPoint>[];
+          for (final point in memberGeometry) {
+            if (point is! Map) continue;
+            final lat = _double(point['lat']);
+            final lon = _double(point['lon']);
+            if (lat != null && lon != null) {
+              segment.add(OsmPoint(lat, lon));
+            }
+          }
+          if (segment.length >= 2) segments.add(segment);
+        }
+        final relationId = _double(raw['id'])?.round() ?? 0;
+        final rings = _ringsFromSegments(segments);
+        for (var i = 0; i < rings.length; i++) {
+          features.add(
+            OsmFeature(
+              id: _relationFeatureId(relationId, i),
+              tags: tags,
+              geometry: rings[i],
+            ),
+          );
         }
         continue;
       }
@@ -312,6 +362,7 @@ class OsmApiProvider implements OsmProvider {
     // ограничен 0,25 кв. градуса, а трек может быть длинным и изогнутым.
     final boxes = _corridorBounds(points);
     final features = <int, OsmFeature>{};
+    final fetchedRelations = <int>{};
     final places = <OsmPlace>[];
     final placeKeys = <String>{};
     final failures = <String>[];
@@ -394,6 +445,39 @@ class OsmApiProvider implements OsmProvider {
         if (placeKeys.add(key)) {
           places.add(place);
           any = true;
+        }
+      }
+
+      // `/map` отдаёт только те пути отношения, что попали в рамку. Крупное
+      // озеро догружаем сразу, как только отношение встретилось: если
+      // отложить это на конец, бюджет времени может закончиться на
+      // длинном треке, и озеро останется без воды.
+      for (final relationId in data.waterRelationIds) {
+        if (!fetchedRelations.add(relationId)) continue;
+        // Защита от трека, который пересёк десятки прудов: большие озёра
+        // встречаются раньше, а лимит времени важнее редкого пруда.
+        if (fetchedRelations.length > 12) continue;
+        final remaining = deadline.difference(DateTime.now());
+        if (remaining <= Duration.zero) break;
+        try {
+          final uri = Uri.parse(endpoint).replace(
+            path: '/api/0.6/relation/$relationId/full',
+            queryParameters: const {},
+          );
+          final response = await _client
+              .get(
+                uri,
+                headers: const {'User-Agent': 'uRunCalc/2.0 (non-commercial)'},
+              )
+              .timeout(remaining < timeout ? remaining : timeout);
+          if (response.statusCode != 200) continue;
+          for (final feature in _waterRelationFeatures(response.body)) {
+            features[feature.id] = feature;
+            any = true;
+          }
+        } catch (_) {
+          // Остальная карта уже загружена. Без воды останется только
+          // предупреждение, но покрытие и броды не пострадают.
         }
       }
     }
@@ -497,6 +581,7 @@ class OsmApiProvider implements OsmProvider {
     final nodes = <int, OsmPoint>{};
     final nodeTags = <int, Map<String, String>>{};
     final ways = <XmlElement>[];
+    final waterRelationIds = <int>[];
     for (final element in root.childElements) {
       switch (element.name.local) {
         case 'node':
@@ -513,6 +598,13 @@ class OsmApiProvider implements OsmProvider {
           // полигоны: без фильтра на городском треке приходят десятки тысяч
           // лишних объектов.
           if (_isRelevantWay(_elementTags(element))) ways.add(element);
+        case 'relation':
+          // Вода часто описана отношением. `/map` отдаёт только часть его
+          // путей, поэтому отношение догружается целиком в fetch().
+          if (_isWaterTags(_elementTags(element))) {
+            final id = int.tryParse(element.getAttribute('id') ?? '');
+            if (id != null) waterRelationIds.add(id);
+          }
       }
     }
 
@@ -544,10 +636,14 @@ class OsmApiProvider implements OsmProvider {
       );
     }
 
-    if (features.isEmpty && places.isEmpty) {
+    if (features.isEmpty && places.isEmpty && waterRelationIds.isEmpty) {
       return const OsmData(warning: 'OSM не вернул объектов в районе трека');
     }
-    return OsmData(features: features, places: places);
+    return OsmData(
+      features: features,
+      places: places,
+      waterRelationIds: waterRelationIds,
+    );
   }
 
   static Map<String, String> _elementTags(XmlElement element) {
@@ -830,6 +926,7 @@ OsmSurfaceResult buildOsmSurfaceResult({
           urbanity: first.urbanity,
           roadClass: first.roadClass,
           isFord: first.ford,
+          isWater: first.isWater,
         ),
       );
       settlements.add(
@@ -929,6 +1026,7 @@ class _PointInfo {
     required this.ford,
     required this.fordConfirmed,
     this.fromRaster = false,
+    this.isWater = false,
     this.bogKind,
     this.bogConfidence = 1.0,
   }) : bogFactor = 1.0;
@@ -945,12 +1043,13 @@ class _PointInfo {
   final bool ford;
   final bool fordConfirmed;
   final bool fromRaster;
+  final bool isWater;
   final String? bogKind;
   final double bogConfidence;
   double bogFactor;
 
   String get groupKey =>
-      '${type.name}|$source|${bogKind ?? ''}|'
+      '${type.name}|$source|${isWater ? 1 : 0}|${bogKind ?? ''}|'
       '${bogConfidence.toStringAsFixed(2)}|$ford|'
       '${roadClass.name}|${context.name}';
 }
@@ -999,6 +1098,7 @@ _PointInfo _classifyPoint(
     ford: ford != null,
     fordConfirmed: ford?.confirmed ?? false,
     fromRaster: choice.fromRaster,
+    isWater: choice.isWater,
     bogKind: bogKind,
     bogConfidence: bogConfidence,
   );
@@ -1014,6 +1114,7 @@ class _SurfaceChoice {
     required this.source,
     required this.confidence,
     this.fromRaster = false,
+    this.isWater = false,
     this.bogKind,
     this.bogConfidence = 0,
   });
@@ -1022,6 +1123,7 @@ class _SurfaceChoice {
   final String source;
   final double confidence;
   final bool fromRaster;
+  final bool isWater;
   final String? bogKind;
   final double bogConfidence;
 }
@@ -1273,6 +1375,19 @@ _SurfaceChoice _surfaceChoice(
   final area = _areaSurface(areaTags);
   final rasterType = raster?.type;
 
+  // Вода: озеро/водохранилище в OSM или водный класс растра. Мост и брод
+  // не считаем озером: на мосту поверхность задаёт дорога.
+  final water =
+      _isWaterTags(areaTags) || (raster?.isWater == true && highway == null);
+  if (water && tags['bridge'] != 'yes' && tags['ford'] == null) {
+    return const _SurfaceChoice(
+      type: SurfaceType.unknown,
+      source: 'water',
+      confidence: 0.8,
+      isWater: true,
+    );
+  }
+
   // Пробел OSM: дороги нет, поэтому растр может заполнить его любым
   // классом, включая застройку. Жёсткие дороги ниже это уже не разрешают.
   if (highway == null) {
@@ -1420,15 +1535,150 @@ Map<String, String> _areaTags(
   TrackSamplePoint point,
   List<_IndexedFeature> features,
 ) {
+  Map<String, String>? fallback;
   for (final indexed in features) {
     final tags = indexed.feature.tags;
     if (tags['natural'] == null && tags['landuse'] == null) continue;
     if (!indexed.contains(point.lat, point.lon)) continue;
-    if (_insidePolygon(point.lat, point.lon, indexed.feature.geometry)) {
-      return tags;
+    if (!_insidePolygon(point.lat, point.lon, indexed.feature.geometry)) {
+      continue;
+    }
+    if (_isWaterTags(tags)) return tags;
+    fallback ??= tags;
+  }
+  return fallback ?? const {};
+}
+
+bool _isWaterTags(Map<String, String> tags) =>
+    tags['natural'] == 'water' ||
+    tags['landuse'] == 'reservoir' ||
+    tags['water'] != null;
+
+/// Устойчивый ключ для кольца мультиполигона.
+///
+/// Отрицательные номера не пересекаются с id путей OSM: результат
+/// склеивается в один словарь при обходе нескольких рамок.
+int _relationFeatureId(int relationId, int ringIndex) =>
+    -(relationId * 1000 + ringIndex + 1);
+
+bool _sameOsmPoint(OsmPoint a, OsmPoint b) =>
+    (a.lat - b.lat).abs() < 1e-9 && (a.lon - b.lon).abs() < 1e-9;
+
+/// Склеивает куски внешней границы мультиполигона в замкнутые кольца.
+///
+/// Overpass и OSM API отдают границу озера несколькими путями, которые
+/// делят общие узлы. Незамкнутые обрывки пропускаются: по ним нельзя
+/// проверить, лежит ли точка внутри воды.
+List<List<OsmPoint>> _ringsFromSegments(List<List<OsmPoint>> segments) {
+  final remaining = [
+    for (final segment in segments)
+      if (segment.length >= 2) List<OsmPoint>.from(segment),
+  ];
+  final rings = <List<OsmPoint>>[];
+  while (remaining.isNotEmpty) {
+    var ring = remaining.removeAt(0);
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (var i = 0; i < remaining.length; i++) {
+        final segment = remaining[i];
+        if (_sameOsmPoint(ring.last, segment.first)) {
+          ring = [...ring, ...segment.skip(1)];
+        } else if (_sameOsmPoint(ring.last, segment.last)) {
+          ring = [...ring, ...segment.reversed.skip(1)];
+        } else if (_sameOsmPoint(ring.first, segment.last)) {
+          ring = [...segment, ...ring.skip(1)];
+        } else if (_sameOsmPoint(ring.first, segment.first)) {
+          ring = [...segment.reversed, ...ring.skip(1)];
+        } else {
+          continue;
+        }
+        remaining.removeAt(i);
+        changed = true;
+        break;
+      }
+    }
+    if (ring.length >= 4 && _sameOsmPoint(ring.first, ring.last)) {
+      rings.add(ring);
     }
   }
-  return const {};
+  return rings;
+}
+
+Map<String, String> _xmlElementTags(XmlElement element) {
+  final tags = <String, String>{};
+  for (final tag in element.childElements) {
+    if (tag.name.local != 'tag') continue;
+    final key = tag.getAttribute('k');
+    final value = tag.getAttribute('v');
+    if (key != null && value != null) tags[key] = value;
+  }
+  return tags;
+}
+
+/// Водные кольца из полного ответа `/relation/{id}/full`.
+List<OsmFeature> _waterRelationFeatures(String body) {
+  final XmlDocument document;
+  try {
+    document = XmlDocument.parse(body);
+  } on XmlException {
+    return const [];
+  }
+  final root = document.rootElement;
+  final nodes = <int, OsmPoint>{};
+  for (final element in root.childElements) {
+    if (element.name.local != 'node') continue;
+    final id = int.tryParse(element.getAttribute('id') ?? '');
+    final lat = double.tryParse(element.getAttribute('lat') ?? '');
+    final lon = double.tryParse(element.getAttribute('lon') ?? '');
+    if (id != null && lat != null && lon != null) {
+      nodes[id] = OsmPoint(lat, lon);
+    }
+  }
+
+  final ways = <int, List<OsmPoint>>{};
+  for (final element in root.childElements) {
+    if (element.name.local != 'way') continue;
+    final id = int.tryParse(element.getAttribute('id') ?? '');
+    if (id == null) continue;
+    final geometry = <OsmPoint>[];
+    for (final nd in element.childElements) {
+      if (nd.name.local != 'nd') continue;
+      final ref = int.tryParse(nd.getAttribute('ref') ?? '');
+      final point = ref == null ? null : nodes[ref];
+      if (point != null) geometry.add(point);
+    }
+    if (geometry.length >= 2) ways[id] = geometry;
+  }
+
+  final features = <OsmFeature>[];
+  for (final element in root.childElements) {
+    if (element.name.local != 'relation') continue;
+    final tags = _xmlElementTags(element);
+    if (!_isWaterTags(tags)) continue;
+    final relationId = int.tryParse(element.getAttribute('id') ?? '');
+    if (relationId == null) continue;
+    final segments = <List<OsmPoint>>[];
+    for (final member in element.childElements) {
+      if (member.name.local != 'member') continue;
+      if (member.getAttribute('type') != 'way') continue;
+      if (member.getAttribute('role') == 'inner') continue;
+      final ref = int.tryParse(member.getAttribute('ref') ?? '');
+      final geometry = ref == null ? null : ways[ref];
+      if (geometry != null) segments.add(geometry);
+    }
+    final rings = _ringsFromSegments(segments);
+    for (var i = 0; i < rings.length; i++) {
+      features.add(
+        OsmFeature(
+          id: _relationFeatureId(relationId, i),
+          tags: tags,
+          geometry: rings[i],
+        ),
+      );
+    }
+  }
+  return features;
 }
 
 bool _insidePolygon(double lat, double lon, List<OsmPoint> polygon) {

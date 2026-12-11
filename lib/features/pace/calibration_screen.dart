@@ -13,6 +13,7 @@ import 'environment_data.dart';
 import 'environment_service.dart';
 import 'factor_profile.dart';
 import 'pace_gpx_import_ui.dart';
+import 'pace_prediction.dart';
 import 'track_location_provider.dart';
 
 /// Полноэкранный инструмент калибровки по личным трекам.
@@ -177,6 +178,31 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
     await _store.save(_tracks);
   }
 
+  Future<void> _toggleModelTrack(CalibrationTrack track, bool enabled) async {
+    final index = _tracks.indexWhere((item) => item.id == track.id);
+    if (index < 0 || _tracks[index].modelEnabled == enabled) return;
+    setState(() {
+      _tracks[index] = _tracks[index].withModelEnabled(enabled);
+      _report = null;
+      _selected.clear();
+    });
+    await _store.save(_tracks);
+  }
+
+  Future<void> _toggleDnf(CalibrationTrack track) async {
+    final index = _tracks.indexWhere((item) => item.id == track.id);
+    if (index < 0) return;
+    final next = !_tracks[index].isDnf;
+    setState(() {
+      var updated = _tracks[index].withDnf(next);
+      if (next) updated = updated.withModelEnabled(false);
+      _tracks[index] = updated;
+      _report = null;
+      _selected.clear();
+    });
+    await _store.save(_tracks);
+  }
+
   Future<void> _addTracks(CalibrationScenario scenario) async {
     if (_busy) return;
     final choice = await _pickShoe();
@@ -282,9 +308,14 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
               surfaceEnabled: _autoSurface,
               weatherEnabled: wantsWeather,
               startUtc: startUtc,
+              // Раздел «Снег и лёд» — это укатанный снег/наст; для него
+              // снеговой множитель считаем по укатке.
+              groomedSnow: scenario == CalibrationScenario.snow,
             ),
             profile: widget.profile,
             flatPaceSecPerKm: 360,
+            movingSecAt: (distanceM) =>
+                calibrationElapsedSecAt(parsed.parsed!, distanceM),
           );
           if (_autoSurface) runs = data.surface;
           weather = WeatherSummary.fromSamples(data.weather);
@@ -571,6 +602,8 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
                           onAddManual: _addManualReference,
                           onRemove: _removeTrack,
                           onEditShoe: _editShoe,
+                          onToggleModel: _toggleModelTrack,
+                          onToggleDnf: _toggleDnf,
                         ),
                       if (_report != null)
                         _ResultsCard(
@@ -634,6 +667,8 @@ class _ScenarioCard extends StatelessWidget {
     required this.onAddManual,
     required this.onRemove,
     required this.onEditShoe,
+    required this.onToggleModel,
+    required this.onToggleDnf,
   });
 
   final CalibrationScenario scenario;
@@ -644,6 +679,8 @@ class _ScenarioCard extends StatelessWidget {
   final VoidCallback onAddManual;
   final ValueChanged<CalibrationTrack> onRemove;
   final ValueChanged<CalibrationTrack> onEditShoe;
+  final void Function(CalibrationTrack track, bool enabled) onToggleModel;
+  final ValueChanged<CalibrationTrack> onToggleDnf;
 
   @override
   Widget build(BuildContext context) {
@@ -706,6 +743,17 @@ class _ScenarioCard extends StatelessWidget {
                           fontSize: 12,
                         ),
                       ),
+                    if (!track.modelEnabled)
+                      Text(
+                        AppStrings.calibrationTrackModelOff,
+                        key: ValueKey(
+                          'calibration-track-model-off-${track.id}',
+                        ),
+                        style: const TextStyle(
+                          color: Colors.grey,
+                          fontSize: 12,
+                        ),
+                      ),
                     if (_trackMeta(track).isNotEmpty)
                       Text(
                         _trackMeta(track),
@@ -725,12 +773,44 @@ class _ScenarioCard extends StatelessWidget {
                         '${AppStrings.calibrationShoeEdit}',
                       ),
                     ),
+                    TextButton(
+                      key: ValueKey('calibration-track-dnf-${track.id}'),
+                      onPressed: enabled ? () => onToggleDnf(track) : null,
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        textStyle: const TextStyle(fontSize: 12),
+                      ),
+                      child: Text(
+                        track.isDnf
+                            ? AppStrings.calibrationDnfOn
+                            : AppStrings.calibrationDnfOff,
+                      ),
+                    ),
                   ],
                 ),
-                trailing: IconButton(
-                  tooltip: AppStrings.calibrationDeleteTrack,
-                  onPressed: enabled ? () => onRemove(track) : null,
-                  icon: const Icon(Icons.close, size: 18),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Tooltip(
+                      message: AppStrings.calibrationTrackModelTooltip,
+                      child: Checkbox(
+                        key: ValueKey('calibration-track-model-${track.id}'),
+                        value: track.modelEnabled,
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        onChanged: enabled
+                            ? (value) => onToggleModel(track, value ?? true)
+                            : null,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: AppStrings.calibrationDeleteTrack,
+                      onPressed: enabled ? () => onRemove(track) : null,
+                      icon: const Icon(Icons.close, size: 18),
+                    ),
+                  ],
                 ),
               ),
           Align(
@@ -769,7 +849,8 @@ class _ScenarioCard extends StatelessWidget {
   }
 
   static String _trackSubtitle(CalibrationTrack track, FactorProfile profile) {
-    final flat = formatPaceSeconds(track.flatPaceSecPerKm.round());
+    final flatPace = asphaltEquivalentFlatPace(track, profile);
+    final flat = formatPaceSeconds(flatPace.round());
     final actual = track.actualPaceSecPerKm(profile);
     final normalized = track.shoe != null && track.shoe != ShoeKind.trail;
     final parts = <String>[
@@ -777,6 +858,12 @@ class _ScenarioCard extends StatelessWidget {
       if (actual != null)
         AppStrings.calibrationPaceActual(formatPaceSeconds(actual.round())),
       AppStrings.calibrationPaceFlat(flat, trail: normalized),
+      if (track.referenceOnly)
+        AppStrings.calibrationManualResult
+      else if (track.hasWeatherNormalization)
+        AppStrings.calibrationWeatherNormalized
+      else if (track.weather != null && !track.weather!.isNormals)
+        AppStrings.calibrationWeatherNotNormalized,
       if (track.ascentM > 0) '+${track.ascentM.round()} м',
       if (track.hasAutoSurface)
         'OSM ${(track.classifiedShare * 100).round()}%'

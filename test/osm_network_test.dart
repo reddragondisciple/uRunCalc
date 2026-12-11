@@ -1,12 +1,100 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ultra_run_calc/features/pace/environment_sampling.dart';
+import 'package:ultra_run_calc/features/pace/factor_profile.dart';
 import 'package:ultra_run_calc/features/pace/osm_provider.dart';
 
 void main() {
+  test('водное отношение Overpass собирается в кольцо', () async {
+    const points = [
+      TrackSamplePoint(
+        index: 0,
+        distanceM: 0,
+        lat: 56.005,
+        lon: 40.005,
+        elevationM: 150,
+      ),
+      TrackSamplePoint(
+        index: 1,
+        distanceM: 100,
+        lat: 56.006,
+        lon: 40.006,
+        elevationM: 150,
+      ),
+    ];
+    final body = jsonEncode({
+      'elements': [
+        {
+          'type': 'relation',
+          'id': 77,
+          'tags': {'type': 'multipolygon', 'natural': 'water', 'water': 'lake'},
+          'members': [
+            {
+              'type': 'way',
+              'ref': 1,
+              'role': 'outer',
+              'geometry': [
+                {'lat': 56.0, 'lon': 40.0},
+                {'lat': 56.0, 'lon': 40.02},
+              ],
+            },
+            {
+              'type': 'way',
+              'ref': 2,
+              'role': 'outer',
+              'geometry': [
+                {'lat': 56.0, 'lon': 40.02},
+                {'lat': 56.02, 'lon': 40.02},
+              ],
+            },
+            {
+              'type': 'way',
+              'ref': 3,
+              'role': 'outer',
+              'geometry': [
+                {'lat': 56.02, 'lon': 40.02},
+                {'lat': 56.02, 'lon': 40.0},
+              ],
+            },
+            {
+              'type': 'way',
+              'ref': 4,
+              'role': 'outer',
+              'geometry': [
+                {'lat': 56.02, 'lon': 40.0},
+                {'lat': 56.0, 'lon': 40.0},
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    final provider = OverpassOsmProvider(
+      client: MockClient((_) async => http.Response(body, 200)),
+    );
+
+    final data = await provider.fetch(points: points);
+
+    final water = data.features.where(
+      (feature) => feature.tags['natural'] == 'water',
+    );
+    expect(water, hasLength(1));
+    final ring = water.single.geometry;
+    expect(ring, hasLength(5));
+    expect(ring.first.lat, closeTo(ring.last.lat, 1e-12));
+
+    final result = buildOsmSurfaceResult(
+      points: points,
+      data: data,
+      profile: FactorProfile.defaults(),
+    );
+    expect(result.runs.first.isWater, isTrue);
+  });
+
   test('default endpoints do not use country-only extracts', () {
     final provider = OverpassOsmProvider();
     expect(

@@ -977,13 +977,38 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
   String _predictionText(PacePrediction prediction) {
     final pace = formatPaceSeconds(prediction.flatPaceSecPerKm.round());
     final parts = <String>['${AppStrings.pacePredictionSummary}: $pace /км'];
-    parts.add(
-      '${AppStrings.pacePredictionAsphaltBasis}: ${prediction.asphaltTracks}',
-    );
-    if (prediction.trailTracks > 0) {
+    final samples = prediction.samplesUsed;
+    if (samples != null) {
+      parts.add('${AppStrings.pacePredictionTracksBasis}: $samples');
+      switch (prediction.model) {
+        case PacePredictionModel.flat:
+          parts.add(AppStrings.pacePredictionModelFlat);
+        case PacePredictionModel.kmEffort:
+          parts.add(AppStrings.pacePredictionModelKm);
+        case null:
+          break;
+      }
+      final error = prediction.looErrorPct;
+      if (error != null) {
+        parts.add(
+          '${AppStrings.pacePredictionError} ≈ ${(error * 100).round()}%',
+        );
+        final paceSec = prediction.flatPaceSecPerKm;
+        if (error > 0 && paceSec.isFinite && paceSec > 0) {
+          final low = formatPaceSeconds((paceSec * (1 - error)).round());
+          final high = formatPaceSeconds((paceSec * (1 + error)).round());
+          parts.add('${AppStrings.pacePredictionRange} $low–$high');
+        }
+      }
+    } else {
       parts.add(
-        '${AppStrings.pacePredictionTrailBasis}: ${prediction.trailTracks}',
+        '${AppStrings.pacePredictionAsphaltBasis}: ${prediction.asphaltTracks}',
       );
+      if (prediction.trailTracks > 0) {
+        parts.add(
+          '${AppStrings.pacePredictionTrailBasis}: ${prediction.trailTracks}',
+        );
+      }
     }
     if (prediction.quality == PacePredictionQuality.rough) {
       parts.add(AppStrings.pacePredictionRough);

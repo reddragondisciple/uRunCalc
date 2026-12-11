@@ -55,7 +55,17 @@ enum WorldCoverClass {
 
   RasterCandidate? toCandidate() {
     final surface = this.surface;
-    if (surface == null) return null;
+    if (surface == null) {
+      if (this == WorldCoverClass.water) {
+        return const RasterCandidate(
+          type: SurfaceType.unknown,
+          weight: worldCoverWeight,
+          source: 'worldcover',
+          isWater: true,
+        );
+      }
+      return null;
+    }
     return RasterCandidate(
       type: surface,
       weight: worldCoverWeight,

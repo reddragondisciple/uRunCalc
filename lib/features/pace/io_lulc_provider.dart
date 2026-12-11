@@ -51,7 +51,17 @@ enum IoLulcClass {
 
   RasterCandidate? toCandidate() {
     final surface = this.surface;
-    if (surface == null) return null;
+    if (surface == null) {
+      if (this == IoLulcClass.water) {
+        return RasterCandidate(
+          type: SurfaceType.unknown,
+          weight: ioLulcWeight,
+          source: SurfaceRasterSource.ioLulc2021.id,
+          isWater: true,
+        );
+      }
+      return null;
+    }
     return RasterCandidate(
       type: surface,
       weight: ioLulcWeight,

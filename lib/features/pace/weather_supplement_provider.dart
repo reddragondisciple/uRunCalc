@@ -220,6 +220,8 @@ class SupplementedWeatherProvider
       // расчёт Open-Meteo, иначе зимняя логика болот осталась бы без данных.
       avgTemp5C: supplement.avgTemp5C,
       frozenDays: supplement.frozenDays,
+      priorTmaxC: supplement.priorTmaxC,
+      priorPrecipMm: supplement.priorPrecipMm,
     );
   }
 

@@ -10,6 +10,7 @@ void main() {
         'GRUT',
         'Mad Fox Ultra',
         'RWT',
+        'UTMB',
       ]);
       expect(events.first.distances.map((distance) => distance.name), [
         'T100',
@@ -22,10 +23,12 @@ void main() {
         'K70',
         'K40',
       ]);
-      expect(events.last.distances.map((distance) => distance.name), ['MK180']);
+      expect(events[2].distances.map((distance) => distance.name), ['MK180']);
+      expect(events.last.distances.map((distance) => distance.name), ['177']);
       expect(events.first.distances.first.checkpoints, 6);
       expect(events[1].distances.first.checkpoints, 9);
-      expect(events.last.distances.first.checkpoints, 8);
+      expect(events[2].distances.first.checkpoints, 8);
+      expect(events.last.distances.first.checkpoints, 12);
     });
 
     test('fill the known distances with start values', () {
@@ -41,7 +44,7 @@ void main() {
       expect(vr.defaultDistances.first, '');
       expect(vr.defaultTimes.first, '1600');
 
-      final mk180 = events.last.distances.first;
+      final mk180 = events[2].distances.first;
       expect(mk180.defaultTimes, [
         '2200',
         '0700',
@@ -65,6 +68,40 @@ void main() {
         '152',
         '166',
         '180',
+      ]);
+
+      final utmb = events.last.distances.first;
+      expect(utmb.defaultTimes, [
+        '1745',
+        '2200',
+        '0000',
+        '0200',
+        '0515',
+        '1000',
+        '1315',
+        '1815',
+        '2230',
+        '0230',
+        '0800',
+        '1115',
+        '1445',
+        '1630',
+      ]);
+      expect(utmb.defaultDistances, [
+        '',
+        '22.8',
+        '32.5',
+        '41.1',
+        '52.2',
+        '69.5',
+        '83.4',
+        '101.7',
+        '116.2',
+        '130.5',
+        '147',
+        '158.4',
+        '169.8',
+        '176.8',
       ]);
     });
 
@@ -122,6 +159,19 @@ void main() {
 
       expect(events.single.distances.first.defaultTimes.first, '2200');
       expect(events.single.distances.first.defaultDistances, contains('180'));
+    });
+
+    test('adds defaults to UTMB 177 when they are missing', () {
+      final events = [
+        PaceEvent(PaceCatalog.utmbEvent, [
+          PaceDistance(PaceCatalog.utmbDistance, 12),
+        ]),
+      ];
+
+      PaceCatalog.prepareDistanceDefaults(events);
+
+      expect(events.single.distances.first.defaultTimes.first, '1745');
+      expect(events.single.distances.first.defaultDistances, contains('176.8'));
     });
 
     test('keeps already loaded defaults untouched', () {

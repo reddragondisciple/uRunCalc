@@ -145,6 +145,20 @@ class PaceSettingsMenu {
               child: const Text(AppStrings.paceSettingsCalibration),
             ),
             SimpleDialogOption(
+              key: const ValueKey('pace-settings-personal-model'),
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                PaceSettingsChoice.personalModel,
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.insights_outlined),
+                  SizedBox(width: 8),
+                  Expanded(child: Text(AppStrings.paceSettingsPersonalModel)),
+                ],
+              ),
+            ),
+            SimpleDialogOption(
               key: const ValueKey('pace-settings-nutrition'),
               onPressed: () =>
                   Navigator.pop(dialogContext, PaceSettingsChoice.nutrition),
@@ -265,6 +279,8 @@ class PaceSettingsMenu {
         await actions.onFactors();
       case PaceSettingsChoice.calibration:
         await actions.onCalibration();
+      case PaceSettingsChoice.personalModel:
+        await actions.onPersonalModel?.call();
       case PaceSettingsChoice.nutrition:
         await actions.onNutrition();
       case PaceSettingsChoice.cache:
@@ -314,6 +330,7 @@ enum PaceSettingsChoice {
   shoes,
   factors,
   calibration,
+  personalModel,
   nutrition,
   cache,
   backup,
@@ -356,6 +373,7 @@ class PaceSettingsActions {
     required this.onFactors,
     required this.onCalibration,
     required this.onNutrition,
+    this.onPersonalModel,
     this.onLoadCheckpoints,
     this.onLoadPlaces,
     this.onBackup,
@@ -375,6 +393,9 @@ class PaceSettingsActions {
   final Future<void> Function() onFactors;
   final Future<void> Function() onCalibration;
   final Future<void> Function() onNutrition;
+
+  /// Личная модель по трекам. Необязательна: меню используют и без неё.
+  final Future<void> Function()? onPersonalModel;
 
   /// Загрузка отдельных файлов точек. Необязательны, чтобы старые вызовы
   /// меню (и тесты) продолжали работать без правок.

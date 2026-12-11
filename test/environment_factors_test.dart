@@ -297,6 +297,135 @@ void main() {
     });
   });
 
+  group('lake ice', () {
+    test('lake ice is flat and distinct from trail ice', () {
+      expect(profile.surface[SurfaceType.lakeIce], 1.05);
+      expect(
+        shoeSurfaceClass(surface: SurfaceType.lakeIce, wetness: Wetness.dry),
+        ShoeSurfaceClass.ice,
+      );
+    });
+
+    test('snow on ice adds above the threshold', () {
+      expect(
+        snowOnIceFactor(snowDepthM: 0.22, profile: profile),
+        closeTo(1.0, 0.001),
+      );
+      expect(
+        snowOnIceFactor(snowDepthM: 0.53, profile: profile),
+        closeTo(1.248, 0.002),
+      );
+      expect(
+        snowOnIceFactor(snowDepthM: 0.39, profile: profile),
+        closeTo(1.136, 0.002),
+      );
+    });
+
+    test('spikes are faster on lake ice than trail shoes', () {
+      final trail = shoeFactor(
+        shoe: ShoeKind.trail,
+        surface: SurfaceType.lakeIce,
+        wetness: Wetness.dry,
+        profile: profile,
+      );
+      final spikes = shoeFactor(
+        shoe: ShoeKind.spikes,
+        surface: SurfaceType.lakeIce,
+        wetness: Wetness.dry,
+        profile: profile,
+      );
+      expect(spikes, lessThan(trail));
+      expect(spikes, closeTo(0.95, 0.001));
+    });
+  });
+
+  group('crust', () {
+    test('warm snow without thaw has no crust', () {
+      expect(
+        crustFactor(
+          snowDepthM: 0.60,
+          tempC: -10,
+          priorTmaxC: -6,
+          priorPrecipMm: 10,
+          profile: profile,
+        ),
+        1.00,
+      );
+    });
+
+    test('thaw without rain has no crust', () {
+      expect(
+        crustFactor(
+          snowDepthM: 0.60,
+          tempC: -10,
+          priorTmaxC: 2,
+          priorPrecipMm: 0.5,
+          profile: profile,
+        ),
+        1.00,
+      );
+    });
+
+    test('warm start after thaw is not a hard crust', () {
+      expect(
+        crustFactor(
+          snowDepthM: 0.60,
+          tempC: -1,
+          priorTmaxC: 2,
+          priorPrecipMm: 10,
+          profile: profile,
+        ),
+        1.00,
+      );
+    });
+
+    test('Nikola 2026 case gets the full crust addition', () {
+      final factor = crustFactor(
+        snowDepthM: 0.63,
+        tempC: -11.6,
+        priorTmaxC: 0.6,
+        priorPrecipMm: 9.8,
+        profile: profile,
+      );
+      expect(factor, closeTo(1.30, 0.01));
+    });
+
+    test('light rain gives a partial crust', () {
+      final factor = crustFactor(
+        snowDepthM: 0.63,
+        tempC: -11.6,
+        priorTmaxC: 0.6,
+        priorPrecipMm: 3.0,
+        profile: profile,
+      );
+      expect(factor, inExclusiveRange(1.05, 1.20));
+    });
+
+    test('snowFactor includes crust', () {
+      final without = snowFactor(
+        snowDepthM: 0.63,
+        tempC: -11.6,
+        freshSnowCm: 0,
+        urbanity: 0,
+        roadClass: RoadClass.unpaved,
+        groomed: false,
+        profile: profile,
+      );
+      final withCrust = snowFactor(
+        snowDepthM: 0.63,
+        tempC: -11.6,
+        freshSnowCm: 0,
+        urbanity: 0,
+        roadClass: RoadClass.unpaved,
+        groomed: false,
+        profile: profile,
+        priorTmaxC: 0.6,
+        priorPrecipMm: 9.8,
+      );
+      expect(withCrust / without, closeTo(1.30, 0.01));
+    });
+  });
+
   group('bog', () {
     test('snow keeps the bog unfrozen', () {
       expect(
@@ -366,6 +495,10 @@ void main() {
       expect(restored.heat.at(35), closeTo(1.20, 0.001));
       expect(restored.bog['frozenTop'], 1.20);
       expect(restored.snow.depthCoeff, 0.21);
+      expect(restored.snow.crustAdd, 0.30);
+      expect(restored.snow.crustMinSnowM, 0.15);
+      expect(restored.snow.snowOnIcePerCm, 0.008);
+      expect(restored.snow.snowOnIceStartCm, 22.0);
     });
 
     test('broken JSON falls back to defaults', () {
@@ -381,6 +514,7 @@ void main() {
       expect(restored.version, 2);
       expect(restored.dryBelow, 0.25);
       expect(restored.snow.maxDepthM, 1.00);
+      expect(restored.snow.crustFreezeTempC, -2.0);
     });
 
     test('reads the old minimal shoe key as spikes', () {

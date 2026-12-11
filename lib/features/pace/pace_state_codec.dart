@@ -120,7 +120,7 @@ class PaceStateCodec {
 
   /// Версия состояния Pace/Ultra. При повышении недостающие встроенные
   /// мероприятия добавляются в сохранённый список один раз.
-  static const int stateSchemaVersion = 5;
+  static const int stateSchemaVersion = 6;
 
   /// Разделитель мероприятия и дистанции в ключах карты таблиц.
   static const String _keySeparator = '\u0001';

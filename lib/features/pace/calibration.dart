@@ -28,8 +28,11 @@ const double calibrationMinClassTotalM = 1000;
 /// Минимальная ходовая длина трека, м.
 const double calibrationMinTrackM = 1000;
 
-/// Стопки: разрыв больше 60 с или скорость ниже 0.7 м/с не считаем бегом.
-/// Скачок быстрее 12 м/с — это GPS-телепорт, а не бег.
+/// Стопки: разрыв больше 60 с или эквивалентная ровная скорость ниже
+/// 0.7 м/с не считаем бегом. На подъёме порог проверяется через GAP:
+/// медленный шаг в гору — движение, а не остановка. Спуск и равнина
+/// остаются на 0.7 м/с сырой скорости. Скачок быстрее 12 м/с — это
+/// GPS-телепорт, а не бег.
 const double calibrationMaxGapSec = 60;
 const double calibrationMinSpeedMps = 0.7;
 const double calibrationMaxSpeedMps = 12.0;
@@ -138,10 +141,9 @@ enum CalibrationScenario {
 
 /// Множитель обуви, на который делится темп трека при загрузке (§4).
 ///
-/// Влажность берётся из сценария, а не из погоды: погода в калибровке не
-/// нормализуется, а сценарий «грязь» уже задаёт насыщенный грунт. Благодаря
-/// этому множитель можно пересчитать и при смене обуви в сохранённом треке —
-/// сырые точки для этого не нужны.
+/// Влажность берётся из сценария, а не из погоды: сценарий «грязь» уже
+/// задаёт насыщенный грунт. Благодаря этому множитель можно пересчитать и
+/// при смене обуви в сохранённом треке — сырые точки для этого не нужны.
 double calibrationShoeFactor({
   required ShoeKind? shoe,
   required CalibrationScenario scenario,
@@ -161,23 +163,61 @@ double calibrationShoeFactor({
 
 /// Сумма ровного времени и длины по одному покрытию в треке.
 class CalibrationAggregate {
-  const CalibrationAggregate({required this.distanceM, required this.flatSec});
+  const CalibrationAggregate({
+    required this.distanceM,
+    required this.flatSec,
+    this.environmentFactor,
+  });
 
   final double distanceM;
 
   /// Время, приведённое к плоскому по Minetti (`Σ dt / gapFactor`).
   final double flatSec;
 
+  /// Полный множитель окружения для условий трека: покрытие, мокрость,
+  /// болото, снег/урбанизация и погода. Обувь сюда не входит — она
+  /// нормализуется отдельно.
+  ///
+  /// `null` — старая сводка или трек без покрытия/погоды: в модели
+  /// используется только номинальный коэффициент покрытия.
+  final double? environmentFactor;
+
   double get flatPaceSecPerKm => distanceM > 0 ? flatSec / distanceM * 1000 : 0;
 
   CalibrationAggregate operator +(CalibrationAggregate other) {
+    final total = distanceM + other.distanceM;
     return CalibrationAggregate(
-      distanceM: distanceM + other.distanceM,
+      distanceM: total,
       flatSec: flatSec + other.flatSec,
+      environmentFactor: _mergeEnvironmentFactor(
+        environmentFactor,
+        distanceM,
+        other.environmentFactor,
+        other.distanceM,
+      ),
     );
   }
 
-  Map<String, dynamic> toJson() => {'m': distanceM, 's': flatSec};
+  static double? _mergeEnvironmentFactor(
+    double? a,
+    double distanceA,
+    double? b,
+    double distanceB,
+  ) {
+    // Пустая заготовка класса (distance = 0) не должна обнулять множитель.
+    if (distanceA <= 0) return b;
+    if (distanceB <= 0) return a;
+    if (a == null || b == null) return null;
+    final total = distanceA + distanceB;
+    if (total <= 0) return null;
+    return (a * distanceA + b * distanceB) / total;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'm': distanceM,
+    's': flatSec,
+    if (environmentFactor != null) 'env': environmentFactor,
+  };
 
   static CalibrationAggregate? tryFromJson(dynamic raw) {
     if (raw is! Map) return null;
@@ -186,7 +226,14 @@ class CalibrationAggregate {
     if (distance == null || sec == null || distance <= 0 || sec <= 0) {
       return null;
     }
-    return CalibrationAggregate(distanceM: distance, flatSec: sec);
+    final environment = _double(raw['env']);
+    return CalibrationAggregate(
+      distanceM: distance,
+      flatSec: sec,
+      environmentFactor: environment != null && environment > 0
+          ? environment
+          : null,
+    );
   }
 }
 
@@ -203,6 +250,16 @@ class CalibrationTrack {
     required this.flatPaceSecPerKm,
     required this.classifiedShare,
     this.timedPaceSecPerKm,
+    this.movingSec,
+    this.minEleM,
+    this.maxEleM,
+    this.startLat,
+    this.startLon,
+    this.finishLat,
+    this.finishLon,
+    this.modelEnabled = true,
+    this.isDnf = false,
+    this.referenceOnly = false,
     required this.classes,
     required this.createdAt,
     this.gapKm = 0,
@@ -226,6 +283,36 @@ class CalibrationTrack {
   /// может быть заметно быстрее, если трек записан в дорожных кроссовках.
   /// `null` — старая сводка, где это поле не сохранялось.
   final double? timedPaceSecPerKm;
+
+  /// Ходовое время по интервалам, попавшим в расчёт темпа, сек.
+  /// `null` — старая сводка без этого поля.
+  final double? movingSec;
+
+  /// Минимальная и максимальная высота трека, м. `null` — высот нет.
+  final double? minEleM;
+  final double? maxEleM;
+
+  /// Координаты старта. Нужны для группировки «эта же трасса».
+  final double? startLat;
+  final double? startLon;
+
+  /// Координаты финиша. По ним группируются трассы, в том числе вложенные
+  /// дистанции с общим финишем.
+  final double? finishLat;
+  final double? finishLon;
+
+  /// Учитывать трек в личной модели прогноза. Пользователь может снять
+  /// галочку для болезни, травмы или аномального дня.
+  final bool modelEnabled;
+
+  /// Трек оборвался на ПП и не является финишем. Такие треки не входят
+  /// в модель финишного времени.
+  final bool isDnf;
+
+  /// Ручной результат для личной модели, а не трек для калибровки
+  /// коэффициентов. `flatPaceSecPerKm` задан напрямую, поэтому такой
+  /// результат не участвует в отчёте коэффициентов, но входит в прогноз.
+  final bool referenceOnly;
 
   /// Фактический темп для карточки. Новые сводки хранят его напрямую; у
   /// старых восстанавливаем из агрегатов по классам и текущей обуви, чтобы
@@ -293,6 +380,11 @@ class CalibrationTrack {
 
   bool get hasAutoSurface => classifiedShare > 0.05;
 
+  /// Для трека сохранён множитель окружения: ровный темп приведён к
+  /// «сухому асфальту». У старых сводок этого поля нет.
+  bool get hasWeatherNormalization =>
+      classes.values.any((aggregate) => aggregate.environmentFactor != null);
+
   /// В файле есть заметные пропуски времени: часть пути не попала в темп.
   bool get hasTimeGaps => gapKm >= 0.5;
 
@@ -327,6 +419,7 @@ class CalibrationTrack {
       final aggregate = CalibrationAggregate(
         distanceM: entry.value.distanceM,
         flatSec: entry.value.flatSec * after / before,
+        environmentFactor: entry.value.environmentFactor,
       );
       nextClasses[entry.key] = aggregate;
       flatSec += aggregate.flatSec;
@@ -363,6 +456,16 @@ class CalibrationTrack {
       flatPaceSecPerKm: pace,
       classifiedShare: classifiedShare,
       timedPaceSecPerKm: timedPaceSecPerKm,
+      movingSec: movingSec,
+      minEleM: minEleM,
+      maxEleM: maxEleM,
+      startLat: startLat,
+      startLon: startLon,
+      finishLat: finishLat,
+      finishLon: finishLon,
+      modelEnabled: modelEnabled,
+      isDnf: isDnf,
+      referenceOnly: referenceOnly,
       classes: nextClasses,
       createdAt: createdAt,
       gapKm: gapKm,
@@ -371,6 +474,74 @@ class CalibrationTrack {
       avgHeartRate: avgHeartRate,
       weather: weather,
       shoe: next,
+    );
+  }
+
+  /// Копия трека с другим флагом участия в личной модели.
+  CalibrationTrack withModelEnabled(bool enabled) {
+    if (enabled == modelEnabled) return this;
+    return CalibrationTrack(
+      id: id,
+      name: name,
+      scenario: scenario,
+      totalKm: totalKm,
+      movingKm: movingKm,
+      ascentM: ascentM,
+      flatPaceSecPerKm: flatPaceSecPerKm,
+      classifiedShare: classifiedShare,
+      timedPaceSecPerKm: timedPaceSecPerKm,
+      movingSec: movingSec,
+      minEleM: minEleM,
+      maxEleM: maxEleM,
+      startLat: startLat,
+      startLon: startLon,
+      finishLat: finishLat,
+      finishLon: finishLon,
+      modelEnabled: enabled,
+      isDnf: isDnf,
+      referenceOnly: referenceOnly,
+      classes: classes,
+      createdAt: createdAt,
+      gapKm: gapKm,
+      city: city,
+      region: region,
+      avgHeartRate: avgHeartRate,
+      weather: weather,
+      shoe: shoe,
+    );
+  }
+
+  /// Копия трека с флагом DNF. DNF не входит в модель финишного времени.
+  CalibrationTrack withDnf(bool dnf) {
+    if (dnf == isDnf) return this;
+    return CalibrationTrack(
+      id: id,
+      name: name,
+      scenario: scenario,
+      totalKm: totalKm,
+      movingKm: movingKm,
+      ascentM: ascentM,
+      flatPaceSecPerKm: flatPaceSecPerKm,
+      classifiedShare: classifiedShare,
+      timedPaceSecPerKm: timedPaceSecPerKm,
+      movingSec: movingSec,
+      minEleM: minEleM,
+      maxEleM: maxEleM,
+      startLat: startLat,
+      startLon: startLon,
+      finishLat: finishLat,
+      finishLon: finishLon,
+      modelEnabled: modelEnabled,
+      isDnf: dnf,
+      referenceOnly: referenceOnly,
+      classes: classes,
+      createdAt: createdAt,
+      gapKm: gapKm,
+      city: city,
+      region: region,
+      avgHeartRate: avgHeartRate,
+      weather: weather,
+      shoe: shoe,
     );
   }
 
@@ -383,6 +554,16 @@ class CalibrationTrack {
     'ascentM': ascentM,
     'flatPace': flatPaceSecPerKm,
     if (timedPaceSecPerKm != null) 'timedPace': timedPaceSecPerKm,
+    if (movingSec != null) 'movingSec': movingSec,
+    if (minEleM != null) 'minEle': minEleM,
+    if (maxEleM != null) 'maxEle': maxEleM,
+    if (startLat != null) 'startLat': startLat,
+    if (startLon != null) 'startLon': startLon,
+    if (finishLat != null) 'finishLat': finishLat,
+    if (finishLon != null) 'finishLon': finishLon,
+    if (!modelEnabled) 'modelEnabled': false,
+    if (isDnf) 'isDnf': true,
+    if (referenceOnly) 'refOnly': true,
     if (gapKm > 0) 'gapKm': gapKm,
     'classified': classifiedShare,
     'classes': {
@@ -435,6 +616,18 @@ class CalibrationTrack {
       flatPaceSecPerKm: flatPace,
       classifiedShare: _double(raw['classified']) ?? 0,
       timedPaceSecPerKm: _positive(raw['timedPace']),
+      movingSec: _positive(raw['movingSec']),
+      minEleM: _double(raw['minEle']),
+      maxEleM: _double(raw['maxEle']),
+      startLat: _double(raw['startLat']),
+      startLon: _double(raw['startLon']),
+      finishLat: _double(raw['finishLat']),
+      finishLon: _double(raw['finishLon']),
+      modelEnabled: raw['modelEnabled'] is bool
+          ? raw['modelEnabled'] as bool
+          : true,
+      isDnf: raw['isDnf'] is bool ? raw['isDnf'] as bool : false,
+      referenceOnly: raw['refOnly'] == true,
       classes: classes,
       createdAt: createdMs == null
           ? DateTime.fromMillisecondsSinceEpoch(0)
@@ -508,6 +701,7 @@ CalibrationBuildResult buildCalibrationTrack({
   var movingM = 0.0;
   var timedM = 0.0;
   var timedSec = 0.0;
+  var movingSec = 0.0;
   var gapM = 0.0;
   var flatSec = 0.0;
   var classifiedM = 0.0;
@@ -539,13 +733,18 @@ CalibrationBuildResult buildCalibrationTrack({
     // прогноз он не попадает.
     timedM += d;
     timedSec += dt;
-    if (d < calibrationMinIntervalM || d / dt < calibrationMinSpeedMps) {
-      continue;
-    }
+    if (d < calibrationMinIntervalM) continue;
 
     final grade = track.hasElevation
         ? (track.eles[i] - track.eles[i - 1]) / d
         : 0.0;
+    final gap = gapFactor(grade);
+    // Медленный шаг в гору — это движение, а не остановка. Порог проверяем
+    // по эквивалентной ровной скорости; спуск и равнину не смягчаем, иначе
+    // в ходовое время попадёт GPS-дрейф на месте.
+    final movingSpeed = d / dt * math.max(1.0, gap);
+    if (movingSpeed < calibrationMinSpeedMps) continue;
+
     final middle =
         (parsed.metrics.cumDist2d[i - 1] + parsed.metrics.cumDist2d[i]) / 2;
 
@@ -562,14 +761,37 @@ CalibrationBuildResult buildCalibrationTrack({
       surface: type,
       profile: factors,
     );
-    final intervalFlatSec = dt / gapFactor(grade) / shoeDivisor;
+    final intervalFlatSec = dt / gap / shoeDivisor;
+
+    // Нормализация погоды: берём готовый множитель окружения из того же
+    // расчёта, что и план. Он уже учитывает покрытие, мокрость, болото,
+    // снег, урбанизацию, дорожный класс и укатку. Обувь исключаем — она
+    // нормализуется отдельно.
+    final double? environment;
+    if (weather != null &&
+        !weather.isNormals &&
+        run != null &&
+        run.factor.isFinite &&
+        run.factor > 0) {
+      final runShoe = run.shoeFactor.isFinite && run.shoeFactor > 0
+          ? run.shoeFactor
+          : 1.0;
+      environment = run.factor / runShoe;
+    } else {
+      environment = null;
+    }
 
     movingM += d;
+    movingSec += dt;
     flatSec += intervalFlatSec;
     classes[type] =
         (classes[type] ??
             const CalibrationAggregate(distanceM: 0, flatSec: 0)) +
-        CalibrationAggregate(distanceM: d, flatSec: intervalFlatSec);
+        CalibrationAggregate(
+          distanceM: d,
+          flatSec: intervalFlatSec,
+          environmentFactor: environment,
+        );
   }
 
   if (movingM < calibrationMinTrackM) {
@@ -577,6 +799,21 @@ CalibrationBuildResult buildCalibrationTrack({
       'Ходовой части меньше 1 км: слишком много стоянок.',
     );
   }
+
+  double? minEleM;
+  double? maxEleM;
+  if (track.hasElevation) {
+    for (final ele in track.eles) {
+      if (!ele.isFinite) continue;
+      if (minEleM == null || ele < minEleM) minEleM = ele;
+      if (maxEleM == null || ele > maxEleM) maxEleM = ele;
+    }
+  }
+
+  final startLat = track.lats.isNotEmpty ? track.lats.first : null;
+  final startLon = track.lons.isNotEmpty ? track.lons.first : null;
+  final finishLat = track.lats.isNotEmpty ? track.lats.last : null;
+  final finishLon = track.lons.isNotEmpty ? track.lons.last : null;
 
   return CalibrationBuildResult.track(
     CalibrationTrack(
@@ -589,6 +826,13 @@ CalibrationBuildResult buildCalibrationTrack({
       flatPaceSecPerKm: flatSec / movingM * 1000,
       classifiedShare: movingM > 0 ? classifiedM / movingM : 0,
       timedPaceSecPerKm: timedM > 0 ? timedSec / timedM * 1000 : null,
+      movingSec: movingSec,
+      minEleM: minEleM,
+      maxEleM: maxEleM,
+      startLat: startLat,
+      startLon: startLon,
+      finishLat: finishLat,
+      finishLon: finishLon,
       classes: classes,
       createdAt: createdAt ?? DateTime.now(),
       gapKm: gapM / 1000,
@@ -599,6 +843,42 @@ CalibrationBuildResult buildCalibrationTrack({
       shoe: shoe,
     ),
   );
+}
+
+/// Время от старта трека до точки [distanceM], сек.
+///
+/// [distanceM] — километраж от Start, как в `EnvironmentService`. Нужно,
+/// чтобы историческая погода в калибровке выбиралась на фактическое время
+/// прохождения, а не на условные 6:00/км. Трек должен иметь время во всех
+/// точках: `buildCalibrationTrack` это уже требует.
+double calibrationElapsedSecAt(ParsedTrack parsed, double distanceM) {
+  final track = parsed.track;
+  final cum = parsed.metrics.cumDist2d;
+  if (!track.hasTime || cum.isEmpty || track.timesSec.isEmpty) return 0;
+  final first = track.timesSec.first;
+  final target = distanceM - parsed.startOffsetM;
+  if (!target.isFinite || target <= 0) return 0;
+  if (target >= cum.last) return track.timesSec.last - first;
+
+  var lo = 0;
+  var hi = cum.length - 1;
+  while (lo < hi) {
+    final mid = (lo + hi) ~/ 2;
+    if (cum[mid] < target) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  final index = lo;
+  if (index <= 0) return 0;
+  final d0 = cum[index - 1];
+  final d1 = cum[index];
+  final t0 = track.timesSec[index - 1];
+  final t1 = track.timesSec[index];
+  if (!d0.isFinite || !d1.isFinite || d1 <= d0) return t0 - first;
+  final fraction = ((target - d0) / (d1 - d0)).clamp(0.0, 1.0).toDouble();
+  return t0 + (t1 - t0) * fraction - first;
 }
 
 /// Собирает эталонный асфальтовый забег из дистанции и времени.
@@ -647,6 +927,7 @@ CalibrationBuildResult buildCalibrationReference({
       ascentM: 0,
       flatPaceSecPerKm: actualPace / divisor,
       timedPaceSecPerKm: actualPace,
+      movingSec: timeSec,
       classifiedShare: 0,
       classes: {
         SurfaceType.asphalt: CalibrationAggregate(
@@ -711,6 +992,38 @@ class CalibrationFactor {
     );
   }
 
+  /// Меняет основную и альтернативную оценки местами.
+  ///
+  /// Нужно, когда сравнение с городом грубое (мало треков), а
+  /// внутритрековая оценка опирается на заметно больше данных: тогда
+  /// внутритрековая становится основной.
+  CalibrationFactor withSwappedAlternative() {
+    final alt = alternative;
+    if (alt == null) return this;
+    return CalibrationFactor(
+      surface: surface,
+      factor: alt.factor,
+      method: alt.method,
+      trackCount: alt.trackCount,
+      distanceKm: alt.distanceKm,
+      quality: alt.quality,
+      low: alt.low,
+      high: alt.high,
+      scenarioLabel: scenarioLabel,
+      alternative: CalibrationFactor(
+        surface: surface,
+        factor: factor,
+        method: method,
+        trackCount: trackCount,
+        distanceKm: distanceKm,
+        quality: quality,
+        low: low,
+        high: high,
+        scenarioLabel: scenarioLabel,
+      ),
+    );
+  }
+
   bool get hasInterval => low != null && high != null;
 
   bool get applicable =>
@@ -762,7 +1075,11 @@ class CalibrationEngine {
     int bootstrap = 300,
   }) {
     final tracks = allTracks
-        .where((track) => track.movingKm * 1000 >= calibrationMinTrackM)
+        .where(
+          (track) =>
+              !track.referenceOnly &&
+              track.movingKm * 1000 >= calibrationMinTrackM,
+        )
         .toList();
     final city = tracks
         .where((track) => track.scenario == CalibrationScenario.city)
@@ -786,9 +1103,19 @@ class CalibrationEngine {
     // оценка показывается только рядом с ней, как проверка.
     for (final factor in baseline) {
       final alternative = withinBySurface[factor.surface];
-      bySurface[factor.surface] = alternative == null
+      var chosen = alternative == null
           ? factor
           : factor.withAlternative(alternative);
+      // Грубое сравнение с городом на 1–2 треках не должно перебивать
+      // внутритрековую оценку, если та опирается на заметно больше данных.
+      if (alternative != null &&
+          factor.quality == CalibrationQuality.rough &&
+          alternative.quality != CalibrationQuality.insufficient &&
+          alternative.trackCount > factor.trackCount &&
+          alternative.distanceKm > factor.distanceKm) {
+        chosen = chosen.withSwappedAlternative();
+      }
+      bySurface[factor.surface] = chosen;
     }
     final factors = bySurface.values.toList()
       ..sort((a, b) => a.surface.index.compareTo(b.surface.index));

@@ -32,6 +32,8 @@ class PaceCatalog {
   static const String vrDistance = 'VR';
   static const String rwtEvent = 'RWT';
   static const String rwtDistance = 'MK180';
+  static const String utmbEvent = 'UTMB';
+  static const String utmbDistance = '177';
   static const String noDistance = '—';
 
   static const List<String> _grutT100Times = [
@@ -120,6 +122,44 @@ class PaceCatalog {
     '180',
   ];
 
+  /// Лимиты дистанции 177 в UTMB (время).
+  ///
+  /// Старт 17:45 пятницы, финиш — 16:30 воскресенья.
+  static const List<String> _utmb177Times = [
+    '1745',
+    '2200',
+    '0000',
+    '0200',
+    '0515',
+    '1000',
+    '1315',
+    '1815',
+    '2230',
+    '0230',
+    '0800',
+    '1115',
+    '1445',
+    '1630',
+  ];
+
+  /// Дистанции для 177 в UTMB (в км).
+  static const List<String> _utmb177Distances = [
+    '',
+    '22.8',
+    '32.5',
+    '41.1',
+    '52.2',
+    '69.5',
+    '83.4',
+    '101.7',
+    '116.2',
+    '130.5',
+    '147',
+    '158.4',
+    '169.8',
+    '176.8',
+  ];
+
   static List<PaceEvent> defaults() => [
     PaceEvent('GRUT', [
       PaceDistance(
@@ -155,6 +195,14 @@ class PaceCatalog {
         defaultDistances: _rwtMk180Distances,
       ),
     ]),
+    PaceEvent(utmbEvent, [
+      PaceDistance(
+        utmbDistance,
+        12,
+        defaultTimes: _utmb177Times,
+        defaultDistances: _utmb177Distances,
+      ),
+    ]),
   ];
 
   /// Переименовывает старую дистанцию `100M` в `VR` и подключает стартовые
@@ -183,6 +231,9 @@ class PaceCatalog {
         } else if (event.name == rwtEvent && name == rwtDistance) {
           times = _rwtMk180Times;
           distances = _rwtMk180Distances;
+        } else if (event.name == utmbEvent && name == utmbDistance) {
+          times = _utmb177Times;
+          distances = _utmb177Distances;
         }
 
         if (times == null || distances == null) {

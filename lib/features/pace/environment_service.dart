@@ -17,6 +17,8 @@ import 'environment_data.dart';
 import 'environment_disk_cache.dart';
 import 'environment_factors.dart';
 import 'environment_sampling.dart';
+import 'ice_estimate.dart';
+import 'ice_provider.dart';
 import 'factor_profile.dart';
 import 'io_lulc_provider.dart';
 import 'jrc_water_provider.dart';
@@ -56,6 +58,7 @@ class EnvironmentService {
     RasterCoverageProvider? raster,
     Map<SurfaceRasterSource, RasterCoverageProvider>? rasterProviders,
     this._water,
+    this._ice,
     EnvironmentDiskCache? diskCache,
     this.httpClient,
     this.timeZoneResolver,
@@ -93,6 +96,7 @@ class EnvironmentService {
     );
     return EnvironmentService(
       httpClient: http,
+      ice: NasaPowerIceProvider(client: http),
       osm: FallbackOsmProvider(
         primary: OverpassOsmProvider(client: http),
         fallback: OsmApiProvider(client: http),
@@ -173,6 +177,7 @@ class EnvironmentService {
   final RasterCoverageProvider _raster;
   final Map<SurfaceRasterSource, RasterCoverageProvider> _rasterProviders;
   final JrcWaterProvider? _water;
+  final IceEstimateProvider? _ice;
 
   /// Сырые ответы OSM и растров переживают перезапуск и смену времени старта.
   final EnvironmentDiskCache _diskCache;
@@ -395,6 +400,7 @@ class EnvironmentService {
 
     final runs = <SurfaceRun>[];
     final snowEstimates = <SnowEstimate>[];
+    final startLocal = settings.startWallLocal ?? startUtc?.toLocal();
     for (final run in surfaceResult.runs) {
       final weather = _nearestWeather(
         weatherSamples,
@@ -403,11 +409,21 @@ class EnvironmentService {
       final wetness = weather == null
           ? Wetness.dry
           : wetnessFromSoil(weather.soilMoistureEff, profile);
-      final type = surfaceAfterMud(
+      var type = surfaceAfterMud(
         surface: run.type,
         wetness: wetness,
         tempC: weather?.tempC ?? 0,
       );
+      // Вода зимой — это лёд озера, а не грунт. Отдельный тип нужен, чтобы
+      // не путать его с льдом на тропе и с озером летом. Ориентируемся на
+      // дату гонки, а не на температуру в моменте: в оттепель лёд толщиной
+      // 10–15 см не превращается в грунт.
+      if (run.isWater &&
+          (startLocal == null
+              ? (weather?.tempC ?? 0) < 0
+              : _isIceSeason(startLocal))) {
+        type = SurfaceType.lakeIce;
+      }
       final bogBase = run.isBog
           ? bogFactor(
               kind: run.bogKind ?? 'bog',
@@ -425,7 +441,7 @@ class EnvironmentService {
       final heat = weather == null
           ? 1.0
           : heatFactor(weather.apparentC, profile);
-      final snow = weather == null
+      var snow = weather == null
           ? 1.0
           : snowFactor(
               snowDepthM: weather.snowDepthM,
@@ -435,7 +451,19 @@ class EnvironmentService {
               roadClass: run.roadClass,
               groomed: settings.groomedSnow,
               profile: profile,
+              // На льду оттепель с дождём даёт чёрный/мокрый лёд, а не
+              // снежную корку: штраф за корку здесь не применяем.
+              priorTmaxC: type == SurfaceType.lakeIce ? 0 : weather.priorTmaxC,
+              priorPrecipMm: type == SurfaceType.lakeIce
+                  ? 0
+                  : weather.priorPrecipMm,
             );
+      if (weather != null && type == SurfaceType.lakeIce) {
+        snow *= snowOnIceFactor(
+          snowDepthM: weather.snowDepthM,
+          profile: profile,
+        );
+      }
       final shoe = settings.shoesEnabled
           ? shoeFactor(
               shoe: settings.shoe,
@@ -476,6 +504,7 @@ class EnvironmentService {
           urbanity: run.urbanity,
           roadClass: run.roadClass,
           isFord: run.isFord,
+          isWater: run.isWater,
           factor: factor,
           surfaceFactor: surfacePart,
           heatFactor: heat,
@@ -500,6 +529,31 @@ class EnvironmentService {
       hasWeatherBand = false;
     }
 
+    IceEstimate? ice;
+    if (_ice != null &&
+        settings.weatherEnabled &&
+        startLocal != null &&
+        _isIceSeason(startLocal)) {
+      final waterRun = _longestWaterRun(surfaceResult.runs);
+      final point = waterRun == null
+          ? null
+          : _pointAtDistance(
+              surfacePoints,
+              (waterRun.startM + waterRun.endM) / 2,
+            );
+      if (point != null) {
+        try {
+          ice = await _ice.estimate(
+            lat: point.lat,
+            lon: point.lon,
+            startLocal: startLocal,
+          );
+        } catch (error) {
+          warning.add('Лёд: $error');
+        }
+      }
+    }
+
     return EnvironmentData(
       settings: settings,
       weather: weatherSamples,
@@ -511,10 +565,49 @@ class EnvironmentService {
       rasterCoverage: surfaceResult.rasterCoverage,
       hasForecast: hasWeatherBand,
       outlook: weatherOutlook,
+      ice: ice,
       updatedAt: DateTime.now().toUtc(),
       // Итерации времени прибытия могут повторить то же предупреждение.
       warning: warning.isEmpty ? null : warning.toSet().join('; '),
     );
+  }
+
+  /// Зимний сезон северного полушария: вода может быть подо льдом.
+  ///
+  /// Без этой проверки летняя гонка через озеро получила бы толщину по
+  /// прошлой зиме: архив начинается с 1 октября и не знает, что лёд растаял.
+  static bool _isIceSeason(DateTime date) =>
+      date.month >= 10 || date.month <= 5;
+
+  static SurfaceRun? _longestWaterRun(List<SurfaceRun> runs) {
+    SurfaceRun? best;
+    var bestLength = 0.0;
+    for (final run in runs) {
+      if (!run.isWater) continue;
+      final length = run.endM - run.startM;
+      if (length > bestLength && length >= 50) {
+        best = run;
+        bestLength = length;
+      }
+    }
+    return best;
+  }
+
+  static TrackSamplePoint? _pointAtDistance(
+    List<TrackSamplePoint> points,
+    double distanceM,
+  ) {
+    if (points.isEmpty) return null;
+    var best = points.first;
+    var bestDelta = (best.distanceM - distanceM).abs();
+    for (final point in points) {
+      final delta = (point.distanceM - distanceM).abs();
+      if (delta < bestDelta) {
+        best = point;
+        bestDelta = delta;
+      }
+    }
+    return best;
   }
 
   /// Сравнивает несколько растровых источников на одном треке.
@@ -797,12 +890,15 @@ class EnvironmentService {
     required List<String> warning,
     required bool retryFailed,
   }) async {
-    final cached = _osmCache[pointsKey];
+    // Версия разбора OSM: после появления воды-мультиполигона старый
+    // файловый кэш без колец больше не подходит.
+    final cacheKey = 'osm-v2:$pointsKey';
+    final cached = _osmCache[cacheKey];
     if (cached != null) {
       if (cached.warning != null) warning.add(cached.warning!);
       return _OsmFetchResult(cached, true);
     }
-    final failed = _osmFailed[pointsKey];
+    final failed = _osmFailed[cacheKey];
     if (!retryFailed && failed != null) {
       warning.add(_osmWarning(failed));
       return const _OsmFetchResult(OsmData(), false);
@@ -810,27 +906,27 @@ class EnvironmentService {
 
     // Диск переживает перезапуск: смена времени старта не должна заново
     // тянуть тот же OSM-район.
-    final fromDisk = await _diskCache.readOsm(pointsKey);
+    final fromDisk = await _diskCache.readOsm(cacheKey);
     if (fromDisk != null &&
         (fromDisk.features.isNotEmpty || fromDisk.places.isNotEmpty)) {
-      _remember(_osmCache, pointsKey, fromDisk);
-      _osmFailed.remove(pointsKey);
+      _remember(_osmCache, cacheKey, fromDisk);
+      _osmFailed.remove(cacheKey);
       if (fromDisk.warning != null) warning.add(fromDisk.warning!);
       return _OsmFetchResult(fromDisk, true);
     }
 
     try {
       final data = await _osm.fetch(points: points);
-      _remember(_osmCache, pointsKey, data);
-      _osmFailed.remove(pointsKey);
+      _remember(_osmCache, cacheKey, data);
+      _osmFailed.remove(cacheKey);
       if (data.features.isNotEmpty || data.places.isNotEmpty) {
-        await _diskCache.writeOsm(pointsKey, data);
+        await _diskCache.writeOsm(cacheKey, data);
       }
       if (data.warning != null) warning.add(data.warning!);
       return _OsmFetchResult(data, true);
     } catch (error) {
       final reason = environmentErrorReason(error);
-      _osmFailed[pointsKey] = reason;
+      _osmFailed[cacheKey] = reason;
       warning.add(_osmWarning(reason));
       return const _OsmFetchResult(OsmData(), false);
     }

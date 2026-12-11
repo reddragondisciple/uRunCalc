@@ -58,6 +58,14 @@ RasterCandidate? copernicusLc100Candidate(int? code) {
     80 || 200 || 0 || 255 => null,
     _ => null,
   };
+  if (code == 80 || code == 200) {
+    return RasterCandidate(
+      type: SurfaceType.unknown,
+      weight: copernicusLc100Weight,
+      source: SurfaceRasterSource.copernicusLc1002019.id,
+      isWater: true,
+    );
+  }
   if (surface == null) return null;
   return RasterCandidate(
     type: surface,

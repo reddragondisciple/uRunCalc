@@ -32,6 +32,7 @@ extension _PaceSettingsPart on _PaceViewState {
         onShoes: _showShoesDialog,
         onFactors: _showFactorProfileEditor,
         onCalibration: _showCalibration,
+        onPersonalModel: _showPersonalModelDialog,
         onNutrition: _showNutritionSettings,
         onBackup: () => showBackupDialog(context),
         onCache: () => showCacheDialog(context),
@@ -97,6 +98,37 @@ extension _PaceSettingsPart on _PaceViewState {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text(AppStrings.calibrationApplied)),
+      );
+    }
+  }
+
+  /// Диалог личной модели: какие треки учтены, их `K`, дата, похожесть.
+  /// Изменения сохраняются в тех же сводках, что и «Калибровка».
+  Future<void> _showPersonalModelDialog() async {
+    _hideKeyboard();
+    final tracks = await CalibrationTrackStore().load();
+    if (!mounted) return;
+    final profile = _factorProfile ??= await FactorProfileStore().load();
+    if (!mounted) return;
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (_) => PersonalModelDialog(
+        tracks: tracks,
+        profile: profile,
+        targetKm: _totalTableDistance,
+        targetAscentM: _loadedTrack?.totalAscentM,
+        targetMaxEleM: _targetMaxEleM,
+        targetSurfaceShares: _targetSurfaceShares,
+        targetStartLat: _targetStartLat,
+        targetStartLon: _targetStartLon,
+        targetFinishLat: _targetFinishLat,
+        targetFinishLon: _targetFinishLon,
+      ),
+    );
+    if (changed == true && mounted) {
+      _calibrationTracks = null;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(AppStrings.personalModelApplied)),
       );
     }
   }

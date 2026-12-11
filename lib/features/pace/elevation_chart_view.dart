@@ -349,6 +349,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
           );
 
     final outlook = data.environment?.outlook;
+    final ice = data.environment?.ice;
     final startDate = startUtc == null
         ? null
         : raceLocalFromUtc(startUtc, offsetMinutes, zoneId: zoneId);
@@ -528,6 +529,18 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                       key: ValueKey('elevation-chart-weather-plan-$index'),
                       bold: planDayLines[index].bold,
                       windKmh: planDayLines[index].windKmh,
+                    ),
+                  if (ice != null)
+                    weatherLine(
+                      AppStrings.weatherIceEstimate(
+                        '${ice.thicknessMinCm.round()}–'
+                        '${ice.thicknessMaxCm.round()}',
+                        snowCm: ice.snowCm?.toStringAsFixed(0),
+                        forecast: ice.isForecast,
+                      ),
+                      key: const ValueKey('elevation-chart-weather-ice'),
+                      singleLine: true,
+                      fontSize: 12,
                     ),
                 ],
               ],

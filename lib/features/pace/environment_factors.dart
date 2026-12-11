@@ -118,7 +118,8 @@ double surfaceFactor({
           SurfaceType.mud ||
           SurfaceType.snowPacked ||
           SurfaceType.snowDeep ||
-          SurfaceType.ice => 1.0,
+          SurfaceType.ice ||
+          SurfaceType.lakeIce => 1.0,
           _ => profile.wetness[wetness] ?? 1.0,
         };
   return clampDouble(typePart * wetPart, profile.clampMin, profile.clampMax);
@@ -149,6 +150,8 @@ ShoeSurfaceClass shoeSurfaceClass({
       return ShoeSurfaceClass.snowPacked;
     case SurfaceType.snowDeep:
       return ShoeSurfaceClass.snowDeep;
+    case SurfaceType.lakeIce:
+      return ShoeSurfaceClass.ice;
     case SurfaceType.rock:
     case SurfaceType.ice:
       return ShoeSurfaceClass.wetDirt;
@@ -204,10 +207,55 @@ double estimateFreezingLevelM({
   return elevationM + math.max(0, tempC) / 0.0065;
 }
 
+/// Множитель корки после оттепели, §5.5 и §8.3.
+///
+/// Корка появляется, когда перед гонкой снег подтаял и промок, а на
+/// старте ударил мороз. Глубина и текущая температура этого не видят:
+/// 60 см холодного снега и 60 см снега с ледяной коркой дают разный
+/// результат. [priorTmaxC] — максимум температуры за два дня до старта,
+/// [priorPrecipMm] — сумма осадков за те же два дня.
+double crustFactor({
+  required double snowDepthM,
+  required double tempC,
+  required double priorTmaxC,
+  required double priorPrecipMm,
+  required FactorProfile profile,
+}) {
+  final crust = profile.snow;
+  if (snowDepthM < crust.crustMinSnowM) return 1.0;
+  if (tempC > crust.crustFreezeTempC) return 1.0;
+  if (priorTmaxC < crust.crustThawTempC) return 1.0;
+  if (priorPrecipMm < crust.crustRainMm) return 1.0;
+  final span = math.max(0.001, crust.crustRainFullMm - crust.crustRainMm);
+  final severity = clampDouble(
+    (priorPrecipMm - crust.crustRainMm) / span,
+    0,
+    1,
+  );
+  return 1 + crust.crustAdd * severity;
+}
+
+/// Дополнительный множитель снега на льду озера.
+///
+/// Обычный `snowFactor` уже учитывает глубину и температуру, но на льду
+/// снег продавливается и даёт кашу/воду в следах. Добавка линейна выше
+/// [SnowProfile.snowOnIceStartCm].
+double snowOnIceFactor({
+  required double snowDepthM,
+  required FactorProfile profile,
+}) {
+  if (!snowDepthM.isFinite || snowDepthM <= 0) return 1.0;
+  final snowCm = snowDepthM * 100;
+  final excess = math.max(0.0, snowCm - profile.snow.snowOnIceStartCm);
+  return 1 + profile.snow.snowOnIcePerCm * excess;
+}
+
 /// Множитель снега, §5.5 и §8.3.
 ///
 /// [urbanity] — 0..1, [roadClass] — класс дороги, [groomed] — укатанность.
-/// [snowDepthM] — сырая глубина из прогноза/архива.
+/// [snowDepthM] — сырая глубина из прогноза/архива. [priorTmaxC] и
+/// [priorPrecipMm] включают корку после оттепели; без них корка не
+/// учитывается.
 double snowFactor({
   required double snowDepthM,
   required double tempC,
@@ -216,6 +264,8 @@ double snowFactor({
   required RoadClass roadClass,
   required bool groomed,
   required FactorProfile profile,
+  double priorTmaxC = 0,
+  double priorPrecipMm = 0,
 }) {
   if (snowDepthM <= 0 || !snowDepthM.isFinite) return 1.0;
 
@@ -271,6 +321,13 @@ double snowFactor({
   var factor = 1 + depthPart + freshPart;
   factor = math.min(factor, snow.deepCap);
   if (groomed) factor = math.min(factor, profile.groomed.factorCap);
+  factor *= crustFactor(
+    snowDepthM: effective,
+    tempC: tempC,
+    priorTmaxC: priorTmaxC,
+    priorPrecipMm: priorPrecipMm,
+    profile: profile,
+  );
   return clampDouble(factor, 1.0, profile.clampMax);
 }
 

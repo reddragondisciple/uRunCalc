@@ -72,8 +72,10 @@ void main() {
     expect(WorldCoverClass.fromCode(null), isNull);
   });
 
-  test('water has no candidate and wetland carries a weak bog hint', () {
-    expect(WorldCoverClass.water.toCandidate(), isNull);
+  test('water carries a mask and wetland carries a weak bog hint', () {
+    final water = WorldCoverClass.water.toCandidate()!;
+    expect(water.isWater, isTrue);
+    expect(water.type, SurfaceType.unknown);
 
     final grass = WorldCoverClass.grass.toCandidate()!;
     expect(grass.type, SurfaceType.grass);
@@ -112,11 +114,12 @@ void main() {
     });
     expect(result.warning, isNull);
     expect(result.candidates[0]!.type, SurfaceType.grass);
-    expect(result.candidates[1], isNull);
+    expect(result.candidates[1]!.isWater, isTrue);
+    expect(result.candidates[1]!.type, SurfaceType.unknown);
     expect(result.candidates[2]!.type, SurfaceType.ground);
   });
 
-  test('provider caches candidates and null water results', () async {
+  test('provider caches candidates and water results', () async {
     var calls = 0;
     final reader = _FakeTileReader((tile, points) async {
       calls++;
@@ -129,8 +132,8 @@ void main() {
     final second = await provider.sample(points: points);
 
     expect(calls, 1);
-    expect(first.candidates.single, isNull);
-    expect(second.candidates.single, isNull);
+    expect(first.candidates.single!.isWater, isTrue);
+    expect(second.candidates.single!.isWater, isTrue);
   });
 
   test('duplicate points in one call share a tile request', () async {

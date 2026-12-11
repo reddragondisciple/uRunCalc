@@ -52,7 +52,7 @@ void main() {
     expect(server.requests, isEmpty);
   });
 
-  test('provider maps codes and skips water', () async {
+  test('provider maps codes and marks water', () async {
     final server = RangeServer(_worldCoverTiff());
     final provider = WorldCoverProvider(
       reader: CogWorldCoverTileReader(client: server.client),
@@ -69,7 +69,7 @@ void main() {
 
     expect(result.warning, isNull);
     expect(result.candidates[0]?.type, SurfaceType.grass);
-    expect(result.candidates[1], isNull);
+    expect(result.candidates[1]?.isWater, isTrue);
     expect(result.candidates[2]?.type, SurfaceType.grass);
     expect(result.candidates[2]?.bogKind, 'worldCoverWetland');
     expect(result.candidates[3]?.type, SurfaceType.pavingStones);

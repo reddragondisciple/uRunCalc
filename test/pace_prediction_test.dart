@@ -215,6 +215,24 @@ void main() {
     expect(pace, closeTo(600 / dirt, 1e-9));
   });
 
+  test('множитель окружения нормализует трейл к сухому асфальту', () {
+    final track = _track(
+      name: 'snow',
+      scenario: CalibrationScenario.snow,
+      km: 10,
+      pace: 900,
+      classes: const {
+        SurfaceType.snowPacked: CalibrationAggregate(
+          distanceM: 10000,
+          flatSec: 9000,
+          environmentFactor: 1.5,
+        ),
+      },
+    );
+    final pace = asphaltEquivalentFlatPace(track, profile);
+    expect(pace, closeTo(900 / 1.5, 1e-9));
+  });
+
   test('без классов берётся покрытие сценария', () {
     final track = _track(
       name: 'trail',

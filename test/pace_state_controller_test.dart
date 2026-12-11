@@ -25,7 +25,7 @@ void main() {
 
       expect(controller.selectedEvent, 'GRUT');
       expect(controller.selectedDistance, 'T100');
-      expect(controller.events.length, 3);
+      expect(controller.events.length, 4);
       expect(controller.currentDistance!.checkpoints, 6);
       expect(controller.stateLoaded, isFalse);
     });
@@ -120,7 +120,7 @@ void main() {
       final controller = PaceStateController.defaults();
 
       expect(controller.addEvent('GRUT'), isFalse);
-      expect(controller.events.length, 3);
+      expect(controller.events.length, 4);
 
       expect(controller.addEvent('New race'), isTrue);
       expect(controller.events.last.name, 'New race');
@@ -146,7 +146,11 @@ void main() {
 
       expect(controller.removeEvent('Mad Fox Ultra'), isTrue);
 
-      expect(controller.events.map((event) => event.name), ['GRUT', 'RWT']);
+      expect(controller.events.map((event) => event.name), [
+        'GRUT',
+        'RWT',
+        'UTMB',
+      ]);
       expect(controller.selectedEvent, 'GRUT');
       expect(controller.selectedDistance, 'T100');
       expect(controller.tableFor('GRUT', 'T100')!.times.first, '0100');

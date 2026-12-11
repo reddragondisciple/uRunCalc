@@ -24,11 +24,13 @@ String _dailyBody() => jsonEncode({
   'properties': {
     'parameter': {
       'T2M': {'20260722': 16.0, '20260723': -1.5, '20260724': 18.5},
+      'T2M_MAX': {'20260722': 20.0, '20260723': 0.5, '20260724': 1.5},
       'RH2M': {'20260724': 82.0},
       'WS2M': {'20260724': 3.0},
-      'PRECTOTCORR': {'20260724': 2.4},
+      'PRECTOTCORR': {'20260722': 1.0, '20260723': 3.0, '20260724': 2.4},
       'GWETTOP': {'20260724': 0.41},
       'GWETROOT': {'20260724': 0.37},
+      'SNODP': {'20260724': 12.0},
     },
   },
 });
@@ -75,6 +77,9 @@ void main() {
     expect(sample.humidityPct, 82);
     expect(sample.windKmh, closeTo(10.8, 0.001));
     expect(sample.precipMm, 2.4);
+    expect(sample.snowDepthM, closeTo(0.12, 0.001));
+    expect(sample.priorTmaxC, 20.0);
+    expect(sample.priorPrecipMm, closeTo(4.0, 0.001));
     expect(sample.soilMoistureTop, 0.41);
     expect(sample.soilMoistureEff, closeTo(0.39, 0.001));
     expect(sample.freezingLevelM, greaterThan(130));

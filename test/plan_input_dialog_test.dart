@@ -379,6 +379,51 @@ void main() {
     );
   });
 
+  testWidgets('личная модель показывает треки, модель и ошибку', (
+    tester,
+  ) async {
+    const prediction = PacePrediction(
+      targetKm: 60,
+      flatPaceSecPerKm: 360,
+      exponent: 1.1,
+      quality: PacePredictionQuality.strong,
+      asphaltTracks: 0,
+      trailTracks: 8,
+      maxDataKm: 50,
+      extrapolated: false,
+      referenceKm: 60,
+      referenceFlatPaceSecPerKm: 360,
+      samplesUsed: 8,
+      model: PacePredictionModel.kmEffort,
+      looErrorPct: 0.06,
+    );
+
+    await _openDialog(
+      tester,
+      onResult: (_) {},
+      prediction: prediction,
+      draft: const PlanInputDraft(
+        mode: PlanInputMode.flatData,
+        useTracks: true,
+      ),
+    );
+
+    expect(
+      find.textContaining(AppStrings.pacePredictionTracksBasis),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(AppStrings.pacePredictionModelKm),
+      findsOneWidget,
+    );
+    expect(find.textContaining('6%'), findsOneWidget);
+    expect(find.textContaining(AppStrings.pacePredictionRange), findsOneWidget);
+    expect(
+      find.textContaining(AppStrings.pacePredictionTrailBasis),
+      findsNothing,
+    );
+  });
+
   test('parsePaceInput: форматы и ошибки', () {
     expect(parsePaceInput('4:30'), 270);
     expect(parsePaceInput('4:5'), 245);

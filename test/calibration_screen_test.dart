@@ -138,6 +138,58 @@ void main() {
     expect(applied!.surface[SurfaceType.dirt], closeTo(1.10, 0.001));
   });
 
+  testWidgets('галочка личной модели снимается и сохраняется', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      CalibrationTrackStore.tracksKey: jsonEncode([
+        _city().toJson(),
+        _dirt().toJson(),
+      ]),
+    });
+    await tester.pumpWidget(
+      MaterialApp(home: CalibrationScreen(profile: FactorProfile.defaults())),
+    );
+    await tester.pumpAndSettle();
+
+    final key = const ValueKey('calibration-track-model-city');
+    expect(find.byKey(key), findsOneWidget);
+    await tester.tap(find.byKey(key));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.calibrationTrackModelOff), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(CalibrationTrackStore.tracksKey);
+    final list = jsonDecode(raw!) as List;
+    final city = list.firstWhere((item) => (item as Map)['id'] == 'city');
+    expect((city as Map)['modelEnabled'], isFalse);
+  });
+
+  testWidgets('DNF-трек исключается из модели и сохраняется', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      CalibrationTrackStore.tracksKey: jsonEncode([
+        _city().toJson(),
+        _dirt().toJson(),
+      ]),
+    });
+    await tester.pumpWidget(
+      MaterialApp(home: CalibrationScreen(profile: FactorProfile.defaults())),
+    );
+    await tester.pumpAndSettle();
+
+    final key = const ValueKey('calibration-track-dnf-city');
+    expect(find.byKey(key), findsOneWidget);
+    await tester.tap(find.byKey(key));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.calibrationDnfOn), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(CalibrationTrackStore.tracksKey);
+    final list = jsonDecode(raw!) as List;
+    final city =
+        list.firstWhere((item) => (item as Map)['id'] == 'city') as Map;
+    expect(city['isDnf'], isTrue);
+    expect(city['modelEnabled'], isFalse);
+  });
+
   testWidgets('асфальтовый эталон добавляется вручную', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.pumpWidget(
@@ -193,14 +245,20 @@ void main() {
 
     // Перед выбором файлов спрашиваем обувь; отменяем, чтобы не дёргать
     // платформенный pickер в тесте.
-    await tester.tap(find.byKey(const ValueKey('calibration-add-city')));
+    final addCity = find.byKey(const ValueKey('calibration-add-city'));
+    await tester.ensureVisible(addCity);
+    await tester.pumpAndSettle();
+    await tester.tap(addCity);
     await tester.pumpAndSettle();
     expect(find.text(AppStrings.calibrationShoesTitle), findsOneWidget);
     expect(find.text(AppStrings.shoeTrail), findsOneWidget);
     await tester.tap(find.text(AppStrings.cancel));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('calibration-track-shoe-city')));
+    final shoe = find.byKey(const ValueKey('calibration-track-shoe-city'));
+    await tester.ensureVisible(shoe);
+    await tester.pumpAndSettle();
+    await tester.tap(shoe);
     await tester.pumpAndSettle();
     await tester.tap(find.text(AppStrings.shoeRoad));
     await tester.tap(find.byKey(const ValueKey('calibration-shoes-apply')));

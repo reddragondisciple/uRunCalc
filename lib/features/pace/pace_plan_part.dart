@@ -61,7 +61,11 @@ extension _PacePlanPart on _PaceViewState {
     final segments = _planSegments();
     if (segments.isEmpty) return null;
     final targetKm = totalDistanceKm(segments);
-    final prediction = await _predictAsphaltPace(targetKm);
+    final prediction = await _predictPaceFromTracks(
+      targetKm,
+      targetAscentM: _loadedTrack?.totalAscentM,
+      targetGapKm: _gapKmForSegments(segments),
+    );
     if (!mounted) return null;
     final stopsMin = _totalStopsMinutes;
     final stopsSec = stopsMin * 60.0;
@@ -100,7 +104,11 @@ extension _PacePlanPart on _PaceViewState {
       return;
     }
     _hideKeyboard();
-    final prediction = await _predictAsphaltPace(targetKm);
+    final prediction = await _predictPaceFromTracks(
+      targetKm,
+      targetAscentM: _loadedTrack?.totalAscentM,
+      targetGapKm: _gapKmForSegments(_planSegments()),
+    );
     if (!mounted) return;
     if (tourMode && _tourPhase != _TourPhase.menuPlan) return;
     final currentPace =
@@ -133,22 +141,105 @@ extension _PacePlanPart on _PaceViewState {
     if (tourMode) _enterTourPhase(_TourPhase.planRows);
   }
 
-  /// Прогноз плоского темпа по личным асфальтовым трекам.
+  /// Прогноз плоского темпа по личным трекам.
   ///
-  /// Треки и профиль читаются один раз и кэшируются в состоянии. Если
-  /// асфальтовых треков нет, возвращает `null` — диалог предложит ввести
-  /// недавний забег вручную.
-  Future<PacePrediction?> _predictAsphaltPace(double targetKm) async {
+  /// Сначала личная модель по всем трекам с временем (в том числе без
+  /// асфальта), затем старая асфальтовая. Треки и профиль читаются один
+  /// раз и кэшируются в состоянии.
+  Future<PacePrediction?> _predictPaceFromTracks(
+    double targetKm, {
+    double? targetAscentM,
+    double? targetGapKm,
+  }) async {
     if (!targetKm.isFinite || targetKm <= 0) return null;
     final tracks = _calibrationTracks ??= await CalibrationTrackStore().load();
     if (!mounted) return null;
     final profile = _factorProfile ??= await FactorProfileStore().load();
     if (!mounted) return null;
+    final personal = predictPersonalPace(
+      tracks: tracks,
+      profile: profile,
+      targetKm: targetKm,
+      targetAscentM: targetAscentM,
+      targetMaxEleM: _targetMaxEleM,
+      targetSurfaceShares: _targetSurfaceShares,
+      targetGapKm: targetGapKm,
+      targetStartLat: _targetStartLat,
+      targetStartLon: _targetStartLon,
+      targetFinishLat: _targetFinishLat,
+      targetFinishLon: _targetFinishLon,
+    );
+    if (personal != null) return personal;
     return predictAsphaltPace(
       tracks: tracks,
       profile: profile,
       targetKm: targetKm,
     );
+  }
+
+  /// Сумма длин сегментов с GAP и окружением, км: по ней прогноз по
+  /// km-effort переводится в плоский темп для целевого маршрута.
+  double? _gapKmForSegments(List<PlanSegment> segments) {
+    if (segments.isEmpty) return null;
+    var sum = 0.0;
+    for (final segment in segments) {
+      sum += segment.distanceKm * segment.gapFactor * segment.environmentFactor;
+    }
+    return sum > 0 ? sum : null;
+  }
+
+  /// Максимальная высота целевого трека, м. `null` — высот нет.
+  double? get _targetMaxEleM {
+    final track = _loadedTrack?.track;
+    if (track == null || !track.hasElevation) return null;
+    var maxEle = double.negativeInfinity;
+    for (final ele in track.eles) {
+      if (ele.isFinite && ele > maxEle) maxEle = ele;
+    }
+    return maxEle.isFinite ? maxEle : null;
+  }
+
+  /// Координаты старта целевого трека. `null` — трека нет.
+  double? get _targetStartLat {
+    final track = _loadedTrack?.track;
+    if (track == null || track.lats.isEmpty) return null;
+    return track.lats.first;
+  }
+
+  double? get _targetStartLon {
+    final track = _loadedTrack?.track;
+    if (track == null || track.lons.isEmpty) return null;
+    return track.lons.first;
+  }
+
+  double? get _targetFinishLat {
+    final track = _loadedTrack?.track;
+    if (track == null || track.lats.isEmpty) return null;
+    return track.lats.last;
+  }
+
+  double? get _targetFinishLon {
+    final track = _loadedTrack?.track;
+    if (track == null || track.lons.isEmpty) return null;
+    return track.lons.last;
+  }
+
+  /// Доли покрытия целевого маршрута по длине, 0…1. Пусто — данных нет.
+  Map<SurfaceType, double> get _targetSurfaceShares {
+    final runs = _environmentData?.surface ?? const <SurfaceRun>[];
+    if (runs.isEmpty) return const {};
+    final lengths = <SurfaceType, double>{};
+    var total = 0.0;
+    for (final run in runs) {
+      final length = run.endM - run.startM;
+      if (length <= 0) continue;
+      lengths[run.type] = (lengths[run.type] ?? 0) + length;
+      total += length;
+    }
+    if (total <= 0) return const {};
+    return {
+      for (final entry in lengths.entries) entry.key: entry.value / total,
+    };
   }
 
   /// Сегменты для плана. Кэш тот же, что и у D+/D−: один проход по треку на
@@ -477,6 +568,18 @@ extension _PacePlanPart on _PaceViewState {
 
   /// Источник для автозаполнения: самый длинный асфальтовый трек и Ригель.
   PlanSource _sourceFromPrediction(PacePrediction prediction) {
+    final samples = prediction.samplesUsed;
+    final usesPersonal =
+        samples != null &&
+        (prediction.trailTracks > 0 ||
+            prediction.model == PacePredictionModel.kmEffort);
+    if (usesPersonal) {
+      return PlanSource.personal(
+        paceSec: prediction.flatPaceSecPerKm,
+        tracks: samples,
+        kmEffort: prediction.model == PacePredictionModel.kmEffort,
+      );
+    }
     return PlanSource.reference(
       km: prediction.referenceKm,
       sec: prediction.referenceKm * prediction.referenceFlatPaceSecPerKm,

@@ -229,6 +229,7 @@ void main() {
         'GRUT',
         'Mad Fox Ultra',
         'RWT',
+        'UTMB',
       ]);
       expect(restored.selectedEvent, 'GRUT');
     });

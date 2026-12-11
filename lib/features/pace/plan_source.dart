@@ -18,6 +18,9 @@ enum PlanSourceKind {
 
   /// Итоговый (ходовой) темп — второй вариант диалога.
   adjusted,
+
+  /// Прогноз по личной модели треков.
+  personal,
 }
 
 class PlanSource {
@@ -27,6 +30,8 @@ class PlanSource {
     this.referenceSec,
     this.riegel = false,
     this.paceSec,
+    this.trackCount,
+    this.usesKmEffort = false,
   });
 
   const PlanSource.none() : this._(PlanSourceKind.none);
@@ -55,11 +60,31 @@ class PlanSource {
   const PlanSource.adjusted(double paceSecPerKm)
     : this._(PlanSourceKind.adjusted, paceSec: paceSecPerKm);
 
+  /// Прогноз личной модели: [paceSec] — плоский темп, [tracks] — сколько
+  /// треков учтено, [kmEffort] — какая модель выбрана.
+  const PlanSource.personal({
+    required double paceSec,
+    required int tracks,
+    required bool kmEffort,
+  }) : this._(
+         PlanSourceKind.personal,
+         paceSec: paceSec,
+         trackCount: tracks,
+         usesKmEffort: kmEffort,
+       );
+
   final PlanSourceKind kind;
   final double? referenceKm;
   final double? referenceSec;
   final bool riegel;
   final double? paceSec;
+
+  /// Сколько треков попало в личную модель. Только для
+  /// [PlanSourceKind.personal].
+  final int? trackCount;
+
+  /// Личная модель выбрана по km-effort, а не по дистанции.
+  final bool usesKmEffort;
 
   bool get isNone => kind == PlanSourceKind.none;
 
@@ -69,6 +94,8 @@ class PlanSource {
     if (referenceSec != null) 'referenceSec': referenceSec,
     if (kind == PlanSourceKind.reference) 'riegel': riegel,
     if (paceSec != null) 'paceSec': paceSec,
+    if (kind == PlanSourceKind.personal) 'trackCount': trackCount,
+    if (kind == PlanSourceKind.personal) 'usesKmEffort': usesKmEffort,
   };
 
   static PlanSource? tryFromJson(dynamic raw) {
@@ -95,6 +122,16 @@ class PlanSource {
         case PlanSourceKind.adjusted:
           final pace = _readDouble(raw['paceSec']);
           return pace == null || pace <= 0 ? null : PlanSource.adjusted(pace);
+        case PlanSourceKind.personal:
+          final pace = _readDouble(raw['paceSec']);
+          if (pace == null || pace <= 0) return null;
+          return PlanSource.personal(
+            paceSec: pace,
+            tracks: _readInt(raw['trackCount']) ?? 0,
+            kmEffort: raw['usesKmEffort'] is bool
+                ? raw['usesKmEffort'] as bool
+                : false,
+          );
       }
     }
     return null;
@@ -102,4 +139,7 @@ class PlanSource {
 
   static double? _readDouble(dynamic value) =>
       value is num && value.isFinite ? value.toDouble() : null;
+
+  static int? _readInt(dynamic value) =>
+      value is num && value.isFinite ? value.round() : null;
 }

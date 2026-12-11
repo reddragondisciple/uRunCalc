@@ -1,0 +1,471 @@
+import 'dart:math' as math;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ultra_run_calc/features/pace/calibration.dart';
+import 'package:ultra_run_calc/features/pace/environment_data.dart';
+import 'package:ultra_run_calc/features/pace/factor_profile.dart';
+import 'package:ultra_run_calc/features/pace/pace_prediction.dart';
+import 'package:ultra_run_calc/features/pace/reference_tracks.dart';
+
+ReferenceSample _sample({
+  required String id,
+  required double km,
+  required double pace,
+  double ascent = 0,
+  double? movingSec,
+  DateTime? date,
+  Map<SurfaceType, double> shares = const {},
+  bool asphalt = false,
+  double? startLat,
+  double? startLon,
+  double? finishLat,
+  double? finishLon,
+}) {
+  return ReferenceSample(
+    id: id,
+    name: id,
+    date: date ?? DateTime(2026, 1, 1),
+    distanceKm: km,
+    ascentM: ascent,
+    flatPaceSecPerKm: pace,
+    movingSec: movingSec ?? pace * km,
+    surfaceShares: shares,
+    isAsphalt: asphalt,
+    startLat: startLat,
+    startLon: startLon,
+    finishLat: finishLat,
+    finishLon: finishLon,
+  );
+}
+
+CalibrationTrack _track({
+  required String id,
+  required double km,
+  required double pace,
+  double ascent = 0,
+  double? movingSec,
+  DateTime? date,
+  double? startLat,
+  double? startLon,
+  double? finishLat,
+  double? finishLon,
+  String? city,
+  bool referenceOnly = false,
+  CalibrationScenario scenario = CalibrationScenario.dirtDry,
+}) {
+  return CalibrationTrack(
+    id: id,
+    name: id,
+    scenario: scenario,
+    totalKm: km,
+    movingKm: km,
+    ascentM: ascent,
+    flatPaceSecPerKm: pace,
+    classifiedShare: 0,
+    movingSec: movingSec ?? pace * km,
+    startLat: startLat,
+    startLon: startLon,
+    finishLat: finishLat,
+    finishLon: finishLon,
+    city: city,
+    referenceOnly: referenceOnly,
+    classes: const {},
+    createdAt: date ?? DateTime(2026, 1, 1),
+  );
+}
+
+void main() {
+  final profile = FactorProfile.defaults();
+  final now = DateTime(2026, 12, 9);
+
+  test('ручной результат использует заданный ровный темп', () {
+    final sample = referenceSampleFromTrack(
+      CalibrationTrack(
+        id: 'manual',
+        name: 'manual',
+        scenario: CalibrationScenario.snow,
+        totalKm: 40,
+        movingKm: 40,
+        ascentM: 455,
+        flatPaceSecPerKm: 377,
+        classifiedShare: 0,
+        movingSec: null,
+        referenceOnly: true,
+        classes: const {},
+        createdAt: DateTime(2026, 1, 1),
+      ),
+      profile,
+    )!;
+    expect(sample.flatPaceSecPerKm, 377);
+    expect(sample.surfaceShares, isEmpty);
+    expect(sample.movingSec, isNull);
+  });
+
+  test('один трейловый трек уже даёт прогноз', () {
+    final prediction = predictPersonalPace(
+      tracks: [_track(id: 'trail', km: 30, pace: 420, ascent: 800)],
+      profile: profile,
+      targetKm: 100,
+      targetAscentM: 3000,
+      now: now,
+    );
+    expect(prediction, isNotNull);
+    expect(prediction!.samplesUsed, 1);
+    expect(prediction.model, PacePredictionModel.flat);
+    expect(prediction.quality, PacePredictionQuality.rough);
+    expect(prediction.flatPaceSecPerKm, greaterThan(420));
+  });
+
+  test('показатель подбирается по нескольким трекам', () {
+    const exponent = 1.20;
+    final samples = <ReferenceSample>[];
+    for (var km = 5.0; km <= 100; km += 5) {
+      final time = 3000 * math.pow(km / 10, exponent).toDouble();
+      samples.add(_sample(id: 's$km', km: km, pace: time / km));
+    }
+    final result = fitReferenceModel(
+      samples: samples,
+      target: const ReferenceTarget(distanceKm: 100),
+      now: now,
+    );
+    expect(result, isNotNull);
+    expect(result!.fit.kind, ReferenceModelKind.flat);
+    expect(result.fit.b, closeTo(exponent, 0.04));
+    expect(result.prediction.flatPaceSecPerKm, greaterThan(300));
+  });
+
+  test('асфальтовый эталон задаёт абсолютный уровень', () {
+    List<ReferenceSample> build({required bool asphalt}) => [
+      _sample(id: 'asphalt', km: 21, pace: 406, asphalt: asphalt),
+      _sample(id: 'w25', km: 25.7, pace: 612, ascent: 400),
+      _sample(id: 'w37', km: 37.1, pace: 695, ascent: 404),
+      _sample(id: 'w40', km: 39.8, pace: 583, ascent: 312),
+      _sample(id: 'w40b', km: 40.1, pace: 614, ascent: 455),
+    ];
+    // Без рельефа выбирается плоская модель: так тест проверяет именно
+    // асфальтовый якорь, а не выбор flat/km-effort.
+    const target = ReferenceTarget(distanceKm: 40.5);
+
+    final anchored = fitReferenceModel(
+      samples: build(asphalt: true),
+      target: target,
+      now: now,
+    )!;
+    final unanchored = fitReferenceModel(
+      samples: build(asphalt: false),
+      target: target,
+      now: now,
+    )!;
+
+    expect(anchored.fit.kind, ReferenceModelKind.flat);
+    // Без якоря зимние треки дают заметно более медленный ровный темп.
+    expect(
+      anchored.prediction.flatPaceSecPerKm,
+      lessThan(unanchored.prediction.flatPaceSecPerKm),
+    );
+    // С якорем прогноз совпадает с асфальтовым забегом и наклоном b:
+    // 6:46 на 21 км → около 7:20 на 40.5 км, а не 8:27.
+    final expected = 406 * math.pow(40.5 / 21, anchored.fit.b - 1);
+    expect(anchored.prediction.flatPaceSecPerKm, closeTo(expected, 2));
+  });
+
+  test('трек с той же трассой весит больше похожего', () {
+    final sameCourse = _sample(
+      id: 'same',
+      km: 40,
+      pace: 500,
+      finishLat: 55.0,
+      finishLon: 37.0,
+    );
+    final otherCourse = _sample(
+      id: 'other',
+      km: 40,
+      pace: 400,
+      finishLat: 56.0,
+      finishLon: 38.0,
+    );
+
+    final onSame = fitReferenceModel(
+      samples: [sameCourse, otherCourse],
+      target: const ReferenceTarget(
+        distanceKm: 40.5,
+        finishLat: 55.0,
+        finishLon: 37.0,
+      ),
+      now: now,
+    )!;
+    final onOther = fitReferenceModel(
+      samples: [sameCourse, otherCourse],
+      target: const ReferenceTarget(
+        distanceKm: 40.5,
+        finishLat: 56.0,
+        finishLon: 38.0,
+      ),
+      now: now,
+    )!;
+
+    // Медленный трек на той же трассе должен перевесить быстрый «чужой».
+    expect(
+      onSame.prediction.flatPaceSecPerKm,
+      greaterThan(onOther.prediction.flatPaceSecPerKm),
+    );
+  });
+
+  test('свежий трек весит больше старого', () {
+    final prediction = predictPersonalPace(
+      tracks: [
+        _track(id: 'old', km: 50, pace: 300, date: DateTime(2018, 1, 1)),
+        _track(id: 'recent', km: 50, pace: 400, date: DateTime(2026, 6, 1)),
+      ],
+      profile: profile,
+      targetKm: 50,
+      now: now,
+    );
+    expect(prediction, isNotNull);
+    expect(prediction!.flatPaceSecPerKm, greaterThan(360));
+  });
+
+  test('похожий по km-effort трек весит больше', () {
+    final prediction = predictPersonalPace(
+      tracks: [
+        _track(id: 'flat', km: 50, pace: 360),
+        _track(id: 'hilly', km: 50, pace: 440, ascent: 3000),
+      ],
+      profile: profile,
+      targetKm: 50,
+      targetAscentM: 3000,
+      now: now,
+    );
+    expect(prediction, isNotNull);
+    expect(prediction!.flatPaceSecPerKm, greaterThan(400));
+  });
+
+  test('один выброс не уводит прогноз', () {
+    final samples = <ReferenceSample>[];
+    for (var km = 10.0; km <= 50; km += 10) {
+      final time = 3000 * math.pow(km / 10, 1.1).toDouble();
+      samples.add(_sample(id: 's$km', km: km, pace: time / km));
+    }
+    final baseline = fitReferenceModel(
+      samples: samples,
+      target: const ReferenceTarget(distanceKm: 50),
+      now: now,
+    )!;
+    final withOutlier = fitReferenceModel(
+      samples: [
+        ...samples,
+        _sample(id: 'bad', km: 40, pace: 1500),
+      ],
+      target: const ReferenceTarget(distanceKm: 50),
+      now: now,
+    )!;
+    final delta =
+        (withOutlier.prediction.flatPaceSecPerKm -
+                baseline.prediction.flatPaceSecPerKm)
+            .abs();
+    expect(delta / baseline.prediction.flatPaceSecPerKm, lessThan(0.08));
+  });
+
+  test('km-effort модель выбирается, когда она точнее', () {
+    final samples = <ReferenceSample>[];
+    final rows = [
+      (20.0, 60.0),
+      (30.0, 40.0),
+      (40.0, 50.0),
+      (50.0, 70.0),
+      (60.0, 65.0),
+      (70.0, 100.0),
+    ];
+    for (var i = 0; i < rows.length; i++) {
+      final km = rows[i].$1;
+      final effort = rows[i].$2;
+      final ascent = (effort - km) * 100;
+      final sec = 2400 * math.pow(effort / 20, 1.15).toDouble();
+      samples.add(
+        _sample(
+          id: 'k$i',
+          km: km,
+          pace: sec / km,
+          ascent: ascent,
+          movingSec: sec,
+        ),
+      );
+    }
+    final result = fitReferenceModel(
+      samples: samples,
+      target: const ReferenceTarget(distanceKm: 60, ascentM: 1000),
+      now: now,
+    );
+    expect(result, isNotNull);
+    expect(result!.fit.kind, ReferenceModelKind.kmEffort);
+    expect(result.prediction.model, PacePredictionModel.kmEffort);
+  });
+
+  test('km-effort переводится в плоский темп через gap-сумму', () {
+    const a = 6.0;
+    const b = 1.15;
+    const fit = ReferenceFit(
+      kind: ReferenceModelKind.kmEffort,
+      a: a,
+      b: b,
+      used: 6,
+      rms: 0.02,
+      looError: 0.03,
+      maxDistanceKm: 80,
+      maxKmEffort: 100,
+      extrapolated: false,
+      quality: PacePredictionQuality.strong,
+    );
+    const target = ReferenceTarget(distanceKm: 60, ascentM: 1000, gapKm: 75);
+    final pace = fit.predictedFlatPace(target);
+    final expected = math.exp(a + b * math.log(target.kmEffort));
+    expect(pace * 75, closeTo(expected, 1));
+  });
+
+  test('сводка калибровки хранит новые поля', () {
+    final track = _track(
+      id: 't',
+      km: 30,
+      pace: 400,
+      ascent: 900,
+      movingSec: 12000,
+      date: DateTime(2025, 5, 1),
+      startLat: 55.75,
+      startLon: 37.62,
+      finishLat: 55.76,
+      finishLon: 37.63,
+    );
+    final restored = CalibrationTrack.tryFromJson(track.toJson());
+    expect(restored, isNotNull);
+    expect(restored!.movingSec, 12000);
+    expect(restored.ascentM, 900);
+    expect(restored.startLat, closeTo(55.75, 1e-9));
+    expect(restored.startLon, closeTo(37.62, 1e-9));
+    expect(restored.finishLat, closeTo(55.76, 1e-9));
+    expect(restored.finishLon, closeTo(37.63, 1e-9));
+    expect(restored.modelEnabled, isTrue);
+  });
+
+  test('список треков сортируется по похожести на цель', () {
+    final flat = _track(id: 'flat', km: 50, pace: 360);
+    final hilly = _track(id: 'hilly', km: 50, pace: 440, ascent: 3000);
+    final infos = referenceTrackInfos(
+      tracks: [flat, hilly],
+      profile: profile,
+      target: const ReferenceTarget(distanceKm: 50, ascentM: 3000),
+    );
+    expect(infos.first.track.id, 'hilly');
+    expect(infos.first.similarity, greaterThan(infos.last.similarity));
+  });
+
+  test('повторяющиеся трассы группируются по финишу', () {
+    final long = _track(
+      id: 'long',
+      km: 40,
+      pace: 400,
+      ascent: 400,
+      startLat: 56.70,
+      startLon: 38.80,
+      finishLat: 56.75,
+      finishLon: 38.85,
+    );
+    final short = _track(
+      id: 'short',
+      km: 20,
+      pace: 390,
+      ascent: 200,
+      startLat: 56.72,
+      startLon: 38.82,
+      finishLat: 56.751,
+      finishLon: 38.851,
+    );
+    final same = _track(
+      id: 'same',
+      km: 41,
+      pace: 405,
+      ascent: 420,
+      startLat: 56.71,
+      startLon: 38.81,
+      finishLat: 56.75,
+      finishLon: 38.85,
+    );
+    final other = _track(
+      id: 'other',
+      km: 40,
+      pace: 400,
+      ascent: 400,
+      startLat: 55.0,
+      startLon: 37.0,
+      finishLat: 55.0,
+      finishLon: 37.0,
+    );
+    final infos = referenceTrackInfos(
+      tracks: [long, short, same, other],
+      profile: profile,
+      target: const ReferenceTarget(
+        distanceKm: 40,
+        ascentM: 400,
+        finishLat: 56.75,
+        finishLon: 38.85,
+      ),
+    );
+    final longInfo = infos.firstWhere((info) => info.track.id == 'long');
+    expect(longInfo.sameFinishCount, 3);
+    expect(longInfo.sameCourseCount, 2);
+    expect(longInfo.sameFinishMinKm, 20);
+    expect(longInfo.sameFinishMaxKm, 41);
+    expect(longInfo.sameCourseAsTarget, isTrue);
+
+    final shortInfo = infos.firstWhere((info) => info.track.id == 'short');
+    expect(shortInfo.sameFinishCount, 3);
+    expect(shortInfo.sameCourseCount, 1);
+    expect(shortInfo.sameCourseAsTarget, isFalse);
+    expect(shortInfo.sameFinishAsTarget, isTrue);
+
+    final otherInfo = infos.firstWhere((info) => info.track.id == 'other');
+    expect(otherInfo.sameFinishCount, 1);
+    expect(otherInfo.sameCourseAsTarget, isFalse);
+    expect(otherInfo.sameFinishAsTarget, isFalse);
+  });
+
+  test('трек можно исключить из личной модели', () {
+    final track = _track(id: 't', km: 30, pace: 400);
+    final disabled = track.withModelEnabled(false);
+    expect(disabled.modelEnabled, isFalse);
+    expect(disabled.withModelEnabled(true).modelEnabled, isTrue);
+
+    final restored = CalibrationTrack.tryFromJson(disabled.toJson());
+    expect(restored, isNotNull);
+    expect(restored!.modelEnabled, isFalse);
+
+    final samples = referenceSamplesFromTracks([disabled, track], profile);
+    expect(samples.length, 1);
+    expect(samples.single.id, 't');
+  });
+
+  test('DNF-трек не входит в модель и в группы', () {
+    final track = _track(
+      id: 'dnf',
+      km: 45,
+      pace: 500,
+      ascent: 400,
+      finishLat: 55.0,
+      finishLon: 37.0,
+    );
+    final dnf = track.withDnf(true);
+    expect(dnf.isDnf, isTrue);
+    expect(dnf.withDnf(false).isDnf, isFalse);
+
+    final restored = CalibrationTrack.tryFromJson(dnf.toJson());
+    expect(restored, isNotNull);
+    expect(restored!.isDnf, isTrue);
+
+    expect(referenceSamplesFromTracks([dnf], profile), isEmpty);
+    final infos = referenceTrackInfos(
+      tracks: [dnf],
+      profile: profile,
+      target: const ReferenceTarget(distanceKm: 45),
+    );
+    expect(infos, isEmpty);
+  });
+}

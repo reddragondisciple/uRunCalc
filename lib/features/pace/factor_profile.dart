@@ -22,6 +22,7 @@ enum ShoeSurfaceClass {
   sand,
   snowPacked,
   snowDeep,
+  ice,
   ford,
 }
 
@@ -86,6 +87,14 @@ class SnowProfile {
     required this.dirtFactorMax,
     required this.slushFactorMin,
     required this.slushFactorMax,
+    required this.crustAdd,
+    required this.crustMinSnowM,
+    required this.crustThawTempC,
+    required this.crustFreezeTempC,
+    required this.crustRainMm,
+    required this.crustRainFullMm,
+    required this.snowOnIcePerCm,
+    required this.snowOnIceStartCm,
   });
 
   final double thresholdM;
@@ -104,6 +113,38 @@ class SnowProfile {
   final double dirtFactorMax;
   final double slushFactorMin;
   final double slushFactorMax;
+
+  /// Корка после оттепели: добавка к снеговому множителю.
+  ///
+  /// Если перед гонкой был плюс и дождь, а на старте минус, снег
+  /// покрывается ледяной коркой. Она не описывается глубиной и текущей
+  /// температурой, поэтому учитывается отдельным множителем.
+  final double crustAdd;
+
+  /// Минимальная эффективная глубина снега, при которой возможна корка.
+  final double crustMinSnowM;
+
+  /// Порог дневной температуры, выше которого считаем, что был подтай.
+  final double crustThawTempC;
+
+  /// Температура на старте, ниже которой корка считается жёсткой.
+  final double crustFreezeTempC;
+
+  /// Осадки за два дня до старта, ниже которых корка не образуется.
+  final double crustRainMm;
+
+  /// Осадки, при которых корка достигает полной силы [crustAdd].
+  final double crustRainFullMm;
+
+  /// Добавка за снег на льду озера, доля на 1 см выше порога.
+  ///
+  /// На льду снег не просто лежит: он продавливается, даёт снежную кашу и
+  /// воду в следах. Обычный `snowFactor` этого не описывает, поэтому для
+  /// `lakeIce` добавляется отдельный множитель.
+  final double snowOnIcePerCm;
+
+  /// Порог снега на льду, см. Ниже него добавки нет.
+  final double snowOnIceStartCm;
 }
 
 /// Расчистка снега в населённых пунктах.
@@ -221,6 +262,7 @@ class FactorProfile {
         SurfaceType.snowDeep: 1.90,
         SurfaceType.rock: 1.28,
         SurfaceType.ice: 1.55,
+        SurfaceType.lakeIce: 1.05,
         SurfaceType.unknown: 1.05,
       },
       wetness: const {
@@ -269,6 +311,7 @@ class FactorProfile {
           ShoeSurfaceClass.sand: 1.11,
           ShoeSurfaceClass.snowPacked: 1.11,
           ShoeSurfaceClass.snowDeep: 1.15,
+          ShoeSurfaceClass.ice: 1.15,
           ShoeSurfaceClass.ford: 1.15,
         },
         ShoeKind.trail: {
@@ -281,6 +324,7 @@ class FactorProfile {
           ShoeSurfaceClass.sand: 1.00,
           ShoeSurfaceClass.snowPacked: 1.00,
           ShoeSurfaceClass.snowDeep: 1.00,
+          ShoeSurfaceClass.ice: 1.00,
           ShoeSurfaceClass.ford: 1.00,
         },
         ShoeKind.spikes: {
@@ -293,6 +337,7 @@ class FactorProfile {
           ShoeSurfaceClass.sand: 1.04,
           ShoeSurfaceClass.snowPacked: 0.97,
           ShoeSurfaceClass.snowDeep: 1.00,
+          ShoeSurfaceClass.ice: 0.95,
           ShoeSurfaceClass.ford: 0.95,
         },
       },
@@ -326,6 +371,14 @@ class FactorProfile {
         dirtFactorMax: 1.15,
         slushFactorMin: 1.15,
         slushFactorMax: 1.25,
+        crustAdd: 0.30,
+        crustMinSnowM: 0.15,
+        crustThawTempC: 0.0,
+        crustFreezeTempC: -2.0,
+        crustRainMm: 1.0,
+        crustRainFullMm: 6.0,
+        snowOnIcePerCm: 0.008,
+        snowOnIceStartCm: 22.0,
       ),
       settlement: const SettlementProfile(
         urbanity: {
@@ -422,6 +475,18 @@ class FactorProfile {
           'dirtFactor': [snow.dirtFactorMin, snow.dirtFactorMax],
           'slushFactor': [snow.slushFactorMin, snow.slushFactorMax],
         },
+        'crust': {
+          'add': snow.crustAdd,
+          'minSnowM': snow.crustMinSnowM,
+          'thawTempC': snow.crustThawTempC,
+          'freezeTempC': snow.crustFreezeTempC,
+          'rainMm': snow.crustRainMm,
+          'rainFullMm': snow.crustRainFullMm,
+        },
+        'snowOnIce': {
+          'perCm': snow.snowOnIcePerCm,
+          'startCm': snow.snowOnIceStartCm,
+        },
       },
       'settlement': {
         'urbanity': {
@@ -467,6 +532,8 @@ class FactorProfile {
     final soil = _map(raw['soil']);
     final snowRaw = _map(raw['snow']);
     final positive = _map(snowRaw['positiveTemp']);
+    final crust = _map(snowRaw['crust']);
+    final snowOnIce = _map(snowRaw['snowOnIce']);
     final settlementRaw = _map(raw['settlement']);
     final snowStateRaw = _map(raw['snowState']);
     final groomedRaw = _map(raw['groomed']);
@@ -511,6 +578,20 @@ class FactorProfile {
             _pair(positive['slushFactor'], 0) ?? fallback.snow.slushFactorMin,
         slushFactorMax:
             _pair(positive['slushFactor'], 1) ?? fallback.snow.slushFactorMax,
+        crustAdd: _double(crust['add']) ?? fallback.snow.crustAdd,
+        crustMinSnowM:
+            _double(crust['minSnowM']) ?? fallback.snow.crustMinSnowM,
+        crustThawTempC:
+            _double(crust['thawTempC']) ?? fallback.snow.crustThawTempC,
+        crustFreezeTempC:
+            _double(crust['freezeTempC']) ?? fallback.snow.crustFreezeTempC,
+        crustRainMm: _double(crust['rainMm']) ?? fallback.snow.crustRainMm,
+        crustRainFullMm:
+            _double(crust['rainFullMm']) ?? fallback.snow.crustRainFullMm,
+        snowOnIcePerCm:
+            _double(snowOnIce['perCm']) ?? fallback.snow.snowOnIcePerCm,
+        snowOnIceStartCm:
+            _double(snowOnIce['startCm']) ?? fallback.snow.snowOnIceStartCm,
       ),
       settlement: SettlementProfile(
         urbanity: _contextMap(

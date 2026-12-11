@@ -222,6 +222,7 @@ class AppStrings {
   static const String paceSettingsShoes = 'Кроссовки';
   static const String paceSettingsFactors = 'Коэффициенты окружения';
   static const String paceSettingsCalibration = 'Калибровка по трекам';
+  static const String paceSettingsPersonalModel = 'Личная модель по трекам';
   static const String paceSettingsNutrition = 'Расчёт воды/гелей';
   static const String paceSettingsBackup = 'Данные и резервная копия';
   static const String paceSettingsCache = 'Кэш и память';
@@ -377,6 +378,12 @@ class AppStrings {
   static const String calibrationApply = 'Применить выбранные';
   static const String calibrationResults = 'Результат';
   static const String calibrationDeleteTrack = 'Удалить трек';
+  static const String calibrationTrackModelTooltip =
+      'Учитывать трек в личной модели прогноза';
+  static const String calibrationTrackModelOff =
+      'не учитывается в личной модели';
+  static const String calibrationDnfOn = 'DNF — не финиш';
+  static const String calibrationDnfOff = 'Отметить DNF';
   static const String calibrationShoesTitle = 'Кроссовки в треке';
   static const String calibrationShoesHint =
       'Темп приводится к трейловым кроссовкам, поэтому разница обуви не '
@@ -397,10 +404,16 @@ class AppStrings {
       'Коэффициенты покрытия — вклад покрытия в ровный темп трейловых '
       'кроссовок; разница вашей обуви учитывается отдельно. Основа — '
       'сравнение с асфальтовым эталоном. Внутри трека — справочная оценка: '
-      'она зависит от того, как покрытия распределены по дистанции.';
+      'она зависит от того, как покрытия распределены по дистанции. Если '
+      'сравнение с городом грубое, а внутри трека больше данных, '
+      'внутритрековая оценка становится основной.';
   static String calibrationPaceActual(String pace) => 'факт. $pace/км';
   static String calibrationPaceFlat(String pace, {required bool trail}) =>
       trail ? 'ровный (трейл) $pace/км' : 'ровный $pace/км';
+  static const String calibrationWeatherNormalized = 'без погоды';
+  static const String calibrationWeatherNotNormalized =
+      'погода не нормализована';
+  static const String calibrationManualResult = 'результат вручную';
   static const String calibrationMountainCheck =
       'Контроль GAP и техничности: отношение ровного темпа горного трека '
       'к городскому. Коэффициент не применяется.';
@@ -417,6 +430,68 @@ class AppStrings {
       'В треке нет времени — калибровка невозможна.';
   static String calibrationTrackGapWarning(String timed, String path) =>
       '$timed км из $path км — в файле пропуски времени или скачки GPS';
+
+  // Личная модель по трекам.
+  static const String personalModelTitle = 'Личная модель по трекам';
+  static const String personalModelHint =
+      'Прогноз темпа по вашим трекам. Снимите галочку, если день был '
+      'нетипичным: трек останется в истории, но не попадёт в модель.';
+  static const String personalModelNoTracks =
+      'Нет треков с временем. Добавьте их в «Калибровку».';
+  static const String personalModelApply = 'Сохранить';
+  static const String personalModelApplied =
+      'Личная модель обновлена. Пересчитайте план.';
+  static const String personalModelAddManual = 'Добавить результат вручную';
+  static const String personalModelManualTitle = 'Результат вручную';
+  static const String personalModelManualHint =
+      'Для гонки без GPX. Ровный темп — в трейловых кроссовках на сухом '
+      'асфальте. Если не знаешь — оставь пустым, оценим по GAP. Время '
+      'можно указать общее: в модель оно пойдёт как фактический темп, '
+      'без km-effort.';
+  static const String personalModelManualDefaultName = 'Результат вручную';
+  static const String personalModelManualName = 'Название';
+  static const String personalModelManualDistance = 'Дистанция, км';
+  static const String personalModelManualTime = 'Время, ч:мм:сс';
+  static const String personalModelManualAscent = 'Набор, м';
+  static const String personalModelManualDate = 'Дата, ГГГГ-ММ-ДД';
+  static const String personalModelManualFlat =
+      'Ровный темп, мм:сс (необязательно)';
+  static const String personalModelManualSection = 'Раздел';
+  static const String personalModelManualInvalidDistance =
+      'Укажи дистанцию больше нуля';
+  static const String personalModelManualInvalidTime =
+      'Укажи время как ч:мм:сс';
+  static const String personalModelManualInvalidFlat =
+      'Ровный темп как мм:сс или ч:мм:сс';
+  static const String personalModelManualInvalidDate = 'Дата как ГГГГ-ММ-ДД';
+  static const String personalModelTarget = 'Цель';
+  static const String personalModelNoTerrain = 'без рельефа';
+  static const String personalModelError = 'ошибка';
+  static const String personalModelSimilarityHigh = 'похожесть высокая';
+  static const String personalModelSimilarityMedium = 'похожесть средняя';
+  static const String personalModelSimilarityLow = 'похожесть низкая';
+  static const String personalModelSameCourse = 'есть треки с этой трассы';
+  static const String personalModelSameFinishTarget =
+      'есть треки с тем же финишем';
+  static String personalModelSameFinish(
+    int tracks,
+    String lowKm,
+    String highKm,
+  ) =>
+      'тот же финиш · ещё $tracks ${_tracksWord(tracks)}, '
+      '$lowKm–$highKm км';
+  static String personalModelRepeat(int count) =>
+      'ещё $count ${_visitsWord(count)}';
+  static String personalModelSummary(
+    String model,
+    int tracks,
+    String error,
+    String exponent,
+  ) =>
+      '$model · $tracks ${_tracksWord(tracks)} в модели · '
+      '$personalModelError ≈ $error · b = $exponent';
+  static String personalModelPrediction(String pace, String range) =>
+      'Плоский темп $pace/км · диапазон $range';
 
   // Окружение: покрытие, погода, кроссовки.
   static const String environmentSurfaceTitle = 'Покрытие';
@@ -657,6 +732,16 @@ class AppStrings {
   static String weatherPrecipSum(String mm) => 'осадки $mm мм';
 
   static String weatherPrecipMax(String mm) => 'осадки до $mm мм';
+
+  static String weatherIceEstimate(
+    String rangeCm, {
+    String? snowCm,
+    bool forecast = false,
+  }) {
+    final snow = snowCm == null ? '' : ' · снег на льду $snowCm см';
+    final suffix = forecast ? 'прогноз' : 'оценка';
+    return 'Лёд на озере: $rangeCm см ($suffix)$snow';
+  }
 
   static String weatherWindMax(String kmh) => 'ветер до $kmh км/ч';
 
@@ -1102,7 +1187,7 @@ class AppStrings {
   static const String paceInputUseTracks =
       'Использовать данные загруженных треков';
   static const String paceInputUseTracksHint =
-      'Заполнит дистанцию, темп и время по вашим асфальтовым трекам';
+      'Заполнит дистанцию, темп и время по вашим загруженным трекам';
   static const String paceInputRiegel =
       'Рассчитать падение темпа по формуле Ригеля';
   static const String paceInputRiegelHint =
@@ -1111,10 +1196,15 @@ class AppStrings {
   static const String pacePredictionSummary = 'Прогноз ровного темпа';
   static const String pacePredictionAsphaltBasis = 'асфальтовых треков';
   static const String pacePredictionTrailBasis = 'трейловых длиннее';
+  static const String pacePredictionTracksBasis = 'треков в модели';
+  static const String pacePredictionModelFlat = 'по дистанции';
+  static const String pacePredictionModelKm = 'по km-effort';
+  static const String pacePredictionError = 'ошибка';
+  static const String pacePredictionRange = 'диапазон';
   static const String pacePredictionRough = 'грубая оценка';
   static const String pacePredictionExtrapolated = 'далеко за пределами данных';
   static const String pacePredictionUnavailable =
-      'Нет асфальтовых треков. Загрузите их в «Калибровку».';
+      'Нет загруженных треков с временем. Добавьте их в «Калибровку».';
   static const String paceInputStopsLabel = 'Стоянки, мин';
   static const String paceInputPreviewFlat = 'Плоский';
   static const String paceInputPreviewCalc = 'расчётный';
@@ -1136,6 +1226,37 @@ class AppStrings {
   /// Подпись плана по итоговому (ходовому) темпу.
   static String pacePlanSourceAdjusted(String pace) =>
       'для итогового темпа $pace';
+
+  /// Подпись плана по личной модели треков.
+  static String pacePlanSourcePersonal({
+    required String pace,
+    required int tracks,
+    required bool kmEffort,
+  }) {
+    final model = kmEffort ? 'km-effort' : 'дистанция';
+    return 'по личной модели ($model, $tracks ${_tracksWord(tracks)}): $pace';
+  }
+
+  static String _tracksWord(int count) {
+    final mod100 = count % 100;
+    if (mod100 >= 11 && mod100 <= 14) return 'треков';
+    return switch (count % 10) {
+      1 => 'трек',
+      2 || 3 || 4 => 'трека',
+      _ => 'треков',
+    };
+  }
+
+  static String _visitsWord(int count) {
+    final mod100 = count % 100;
+    if (mod100 >= 11 && mod100 <= 14) return 'заходов';
+    return switch (count % 10) {
+      1 => 'заход',
+      2 || 3 || 4 => 'захода',
+      _ => 'заходов',
+    };
+  }
+
   static const String paceRecalcTitle = 'Пересчитать план?';
   static const String paceRecalcAction = 'Пересчитать';
 

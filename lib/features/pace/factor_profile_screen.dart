@@ -265,6 +265,7 @@ String _shoeClassLabel(ShoeSurfaceClass item) => switch (item) {
   ShoeSurfaceClass.sand => 'Песок',
   ShoeSurfaceClass.snowPacked => 'Укатанный снег',
   ShoeSurfaceClass.snowDeep => 'Глубокий снег',
+  ShoeSurfaceClass.ice => 'Лёд озера',
   ShoeSurfaceClass.ford => 'Брод',
 };
 
@@ -406,6 +407,46 @@ List<_FactorEntry> _buildEntries(FactorProfile p) {
     'slushFactor',
     1,
   ], p.snow.slushFactorMax);
+  add('Погода: снег (корка)', 'Добавка', [
+    'snow',
+    'crust',
+    'add',
+  ], p.snow.crustAdd);
+  add('Погода: снег (корка)', 'Минимальный снег, м', [
+    'snow',
+    'crust',
+    'minSnowM',
+  ], p.snow.crustMinSnowM);
+  add('Погода: снег (корка)', 'Порог оттепели, °C', [
+    'snow',
+    'crust',
+    'thawTempC',
+  ], p.snow.crustThawTempC);
+  add('Погода: снег (корка)', 'Порог мороза, °C', [
+    'snow',
+    'crust',
+    'freezeTempC',
+  ], p.snow.crustFreezeTempC);
+  add('Погода: снег (корка)', 'Осадки от, мм', [
+    'snow',
+    'crust',
+    'rainMm',
+  ], p.snow.crustRainMm);
+  add('Погода: снег (корка)', 'Осадки полной силы, мм', [
+    'snow',
+    'crust',
+    'rainFullMm',
+  ], p.snow.crustRainFullMm);
+  add('Погода: снег на льду', 'Добавка на 1 см', [
+    'snow',
+    'snowOnIce',
+    'perCm',
+  ], p.snow.snowOnIcePerCm);
+  add('Погода: снег на льду', 'Порог, см', [
+    'snow',
+    'snowOnIce',
+    'startCm',
+  ], p.snow.snowOnIceStartCm);
 
   add('Почва и мокрость', 'Верхний слой', ['soil', 'weightTop'], p.weightTop);
   add('Почва и мокрость', 'Глубокий слой', [

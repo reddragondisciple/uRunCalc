@@ -8,6 +8,8 @@ import 'package:ultra_run_calc/features/gpx/track_metrics.dart';
 import 'package:ultra_run_calc/features/pace/environment_data.dart';
 import 'package:ultra_run_calc/features/pace/environment_sampling.dart';
 import 'package:ultra_run_calc/features/pace/environment_service.dart';
+import 'package:ultra_run_calc/features/pace/ice_estimate.dart';
+import 'package:ultra_run_calc/features/pace/ice_provider.dart';
 import 'package:ultra_run_calc/features/pace/factor_profile.dart';
 import 'package:ultra_run_calc/features/pace/osm_provider.dart';
 import 'package:ultra_run_calc/features/pace/raster_coverage.dart';
@@ -57,6 +59,62 @@ class _TrackOsm implements OsmProvider {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _WaterOsm implements OsmProvider {
+  const _WaterOsm();
+
+  @override
+  Future<OsmData> fetch({required List<TrackSamplePoint> points}) async {
+    final lats = points.map((point) => point.lat);
+    final lons = points.map((point) => point.lon);
+    final minLat = lats.reduce((a, b) => a < b ? a : b) - 0.001;
+    final maxLat = lats.reduce((a, b) => a > b ? a : b) + 0.001;
+    final minLon = lons.reduce((a, b) => a < b ? a : b) - 0.001;
+    final maxLon = lons.reduce((a, b) => a > b ? a : b) + 0.001;
+    return OsmData(
+      features: [
+        OsmFeature(
+          id: 2,
+          tags: const {'natural': 'water'},
+          geometry: [
+            OsmPoint(minLat, minLon),
+            OsmPoint(minLat, maxLon),
+            OsmPoint(maxLat, maxLon),
+            OsmPoint(maxLat, minLon),
+            OsmPoint(minLat, minLon),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _FakeIce implements IceEstimateProvider {
+  double? lat;
+  double? lon;
+
+  @override
+  Future<IceEstimate?> estimate({
+    required double lat,
+    required double lon,
+    required DateTime startLocal,
+  }) async {
+    this.lat = lat;
+    this.lon = lon;
+    return IceEstimate(
+      lat: lat,
+      lon: lon,
+      startDate: startLocal,
+      freezeDate: DateTime(2026, 11, 10),
+      fdd: 300,
+      thicknessCm: 17.8,
+      thicknessMinCm: 13.4,
+      thicknessMaxCm: 22.3,
+      snowCm: 53,
+      source: 'test',
     );
   }
 }
@@ -320,6 +378,8 @@ WeatherSample _sample({
   double soil = 0.45,
   double snowDepth = 0,
   double snowfall = 0,
+  double priorTmax = 0,
+  double priorPrecip = 0,
   WeatherMode mode = WeatherMode.historical,
 }) {
   return WeatherSample(
@@ -337,6 +397,8 @@ WeatherSample _sample({
     windKmh: 5,
     snowfallCm: snowfall,
     snowDepthM: snowDepth,
+    priorTmaxC: priorTmax,
+    priorPrecipMm: priorPrecip,
     soilMoistureTop: soil,
     soilMoistureDeep: soil,
     soilMoistureEff: soil,
@@ -411,6 +473,127 @@ void main() {
 
     expect(hot.surface.first.heatFactor, closeTo(1.20, 0.001));
     expect(hot.hasForecast, isTrue);
+  });
+
+  test('winter water becomes lake ice, summer water stays dirt', () async {
+    Future<SurfaceType> typeAt(double temp, DateTime start) async {
+      final data =
+          await EnvironmentService(
+            osm: const _WaterOsm(),
+            weather: _FakeWeather(
+              samples: [_sample(temp: temp, snowDepth: 0.2)],
+            ),
+          ).compute(
+            parsed: _track(),
+            settings: EnvironmentSettings(
+              surfaceEnabled: true,
+              weatherEnabled: true,
+              startUtc: start,
+            ),
+            profile: profile,
+            flatPaceSecPerKm: 360,
+          );
+      return data.surface.first.type;
+    }
+
+    expect(
+      await typeAt(-5, DateTime.utc(2026, 12, 20, 4, 7)),
+      SurfaceType.lakeIce,
+    );
+    expect(
+      await typeAt(5, DateTime.utc(2026, 7, 24, 4, 7)),
+      isNot(SurfaceType.lakeIce),
+    );
+    // Оттепель в декабре не превращает лёд в грунт.
+    expect(
+      await typeAt(2, DateTime.utc(2026, 12, 20, 4, 7)),
+      SurfaceType.lakeIce,
+    );
+  });
+
+  test('water track gets an ice estimate, land track does not', () async {
+    Future<EnvironmentData> dataFor(OsmProvider osm) {
+      final ice = _FakeIce();
+      return EnvironmentService(
+        osm: osm,
+        weather: _FakeWeather(samples: [_sample(temp: -5, snowDepth: 0.53)]),
+        ice: ice,
+      ).compute(
+        parsed: _track(),
+        settings: EnvironmentSettings(
+          surfaceEnabled: true,
+          weatherEnabled: true,
+          startUtc: DateTime.utc(2026, 12, 20, 4, 7),
+        ),
+        profile: profile,
+        flatPaceSecPerKm: 360,
+      );
+    }
+
+    final water = await dataFor(const _WaterOsm());
+    expect(water.ice, isNotNull);
+    expect(water.ice!.snowCm, 53);
+    expect(water.ice!.hasIce, isTrue);
+
+    final land = await dataFor(const _TrackOsm());
+    expect(land.ice, isNull);
+  });
+
+  test('летом вода не получает оценку льда', () async {
+    final ice = _FakeIce();
+    final data =
+        await EnvironmentService(
+          osm: const _WaterOsm(),
+          weather: _FakeWeather(samples: [_sample(temp: 12, snowDepth: 0)]),
+          ice: ice,
+        ).compute(
+          parsed: _track(),
+          settings: EnvironmentSettings(
+            surfaceEnabled: true,
+            weatherEnabled: true,
+            startUtc: DateTime.utc(2026, 7, 24, 4, 7),
+          ),
+          profile: profile,
+          flatPaceSecPerKm: 360,
+        );
+
+    expect(data.ice, isNull);
+    expect(ice.lat, isNull);
+  });
+
+  test('crust uses thaw and rain from the two days before the start', () async {
+    Future<double> factorFor({
+      required double priorTmax,
+      required double priorPrecip,
+    }) async {
+      final data =
+          await EnvironmentService(
+            osm: const _TrackOsm(),
+            weather: _FakeWeather(
+              samples: [
+                _sample(
+                  temp: -11.6,
+                  snowDepth: 0.63,
+                  priorTmax: priorTmax,
+                  priorPrecip: priorPrecip,
+                ),
+              ],
+            ),
+          ).compute(
+            parsed: _track(),
+            settings: EnvironmentSettings(
+              weatherEnabled: true,
+              startUtc: DateTime.utc(2026, 7, 24, 4, 7),
+            ),
+            profile: profile,
+            flatPaceSecPerKm: 360,
+          );
+      return data.surface.first.snowFactor;
+    }
+
+    final dryCold = await factorFor(priorTmax: -6, priorPrecip: 0);
+    final crust = await factorFor(priorTmax: 0.6, priorPrecip: 9.8);
+    expect(crust / dryCold, closeTo(1.30, 0.01));
   });
 
   test('normals hide the weather band', () async {

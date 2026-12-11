@@ -96,6 +96,76 @@ String _mapXml() => '''
 </osm>
 ''';
 
+/// Карта, где озеро описано отношением, а в рамку попали только два
+/// его пути из четырёх.
+String _mapWithWaterRelationXml() => '''
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="openstreetmap-cgimap">
+  <node id="1" lat="56.4300" lon="40.4200"/>
+  <node id="2" lat="56.4310" lon="40.4210"/>
+  <node id="3" lat="56.4320" lon="40.4220"/>
+  <way id="100">
+    <nd ref="1"/>
+    <nd ref="2"/>
+    <nd ref="3"/>
+    <tag k="highway" v="track"/>
+  </way>
+  <way id="200">
+    <nd ref="20"/>
+    <nd ref="21"/>
+  </way>
+  <way id="201">
+    <nd ref="21"/>
+    <nd ref="22"/>
+  </way>
+  <relation id="900">
+    <member type="way" ref="200" role="outer"/>
+    <member type="way" ref="201" role="outer"/>
+    <member type="way" ref="202" role="outer"/>
+    <member type="way" ref="203" role="outer"/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="natural" v="water"/>
+    <tag k="water" v="lake"/>
+  </relation>
+</osm>
+''';
+
+/// Полный ответ `/relation/900/full`: все узлы и пути кольца.
+String _waterRelationXml() => '''
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="openstreetmap-cgimap">
+  <node id="20" lat="56.4200" lon="40.4100"/>
+  <node id="21" lat="56.4200" lon="40.4300"/>
+  <node id="22" lat="56.4400" lon="40.4300"/>
+  <node id="23" lat="56.4400" lon="40.4100"/>
+  <way id="200">
+    <nd ref="20"/>
+    <nd ref="21"/>
+  </way>
+  <way id="201">
+    <nd ref="21"/>
+    <nd ref="22"/>
+  </way>
+  <way id="202">
+    <nd ref="22"/>
+    <nd ref="23"/>
+  </way>
+  <way id="203">
+    <nd ref="23"/>
+    <nd ref="20"/>
+  </way>
+  <relation id="900">
+    <member type="way" ref="200" role="outer"/>
+    <member type="way" ref="201" role="outer"/>
+    <member type="way" ref="202" role="outer"/>
+    <member type="way" ref="203" role="outer"/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="natural" v="water"/>
+    <tag k="water" v="lake"/>
+  </relation>
+</osm>
+''';
+
 class _FakeOsm implements OsmProvider {
   _FakeOsm({this.data, this.error});
 
@@ -299,6 +369,31 @@ void main() {
 
       final data = await provider.fetch(points: _points());
       expect(data.warning, contains('не вернул объектов'));
+    });
+
+    test('водное отношение догружается целиком и даёт кольцо', () async {
+      final paths = <String>[];
+      final provider = OsmApiProvider(
+        client: MockClient((request) async {
+          paths.add(request.url.path);
+          if (request.url.path.contains('/relation/900/full')) {
+            return http.Response(_waterRelationXml(), 200);
+          }
+          return http.Response(_mapWithWaterRelationXml(), 200);
+        }),
+      );
+
+      final data = await provider.fetch(points: _points());
+
+      expect(paths.any((path) => path.endsWith('/relation/900/full')), isTrue);
+      final water = data.features.where(
+        (feature) => feature.tags['natural'] == 'water',
+      );
+      expect(water, hasLength(1));
+      final ring = water.single.geometry;
+      expect(ring, hasLength(5));
+      expect(ring.first.lat, closeTo(ring.last.lat, 1e-12));
+      expect(ring.first.lon, closeTo(ring.last.lon, 1e-12));
     });
   });
 
