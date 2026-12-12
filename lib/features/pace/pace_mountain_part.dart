@@ -1422,6 +1422,7 @@ extension _PaceMountainPart on _PaceViewState {
       environment: _environmentData,
       surfaceRuns: _coverageRunsWithMarks(),
       manualMarks: _manualMarks,
+      isBackupTrack: _activeTrackSlot == 'backup',
       onMap: _mapTrackSlot == null ? null : _openTrackMap,
     );
   }
@@ -1519,6 +1520,7 @@ extension _PaceMountainPart on _PaceViewState {
                     toKm: data.profile.last.km,
                     markers: data.markers,
                     environment: _environmentData,
+                    showBackupBadge: data.isBackupTrack,
                   ),
                 )
               : Center(

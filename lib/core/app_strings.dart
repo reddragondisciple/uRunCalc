@@ -684,6 +684,7 @@ class AppStrings {
   static const String shoeSpikes = 'Трейловые с шипами';
 
   static const String elevationChartTitle = 'Профиль трассы';
+  static const String elevationChartBackup = 'Резерв';
   static const String elevationChartNoData = 'Нет данных о высоте';
   static const String elevationChartWholeDistance = '← вся дистанция';
   static const String elevationChartClose = 'Закрыть';

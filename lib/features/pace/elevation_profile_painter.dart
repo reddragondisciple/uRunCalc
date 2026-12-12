@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_strings.dart';
+import '../../theme/app_colors.dart';
 import '../gpx/elevation_profile.dart';
 import '../map/manual_coverage_mark.dart';
 import 'elevation_chart_models.dart';
@@ -25,6 +26,7 @@ class ElevationProfilePainter extends CustomPainter {
     this.fillColor,
     this.showWeatherBand = true,
     this.showDistanceLabels = true,
+    this.showBackupBadge = false,
   });
 
   final List<ProfilePoint> profile;
@@ -56,6 +58,9 @@ class ElevationProfilePainter extends CustomPainter {
   /// Подписи километров внутри полотна. В графике ось общая и рисуется под
   /// профилем, поэтому внутренние подписи отключаются.
   final bool showDistanceLabels;
+
+  /// Активен резервный слот: в углу профиля красная метка «Резерв».
+  final bool showBackupBadge;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -135,7 +140,84 @@ class ElevationProfilePainter extends CustomPainter {
           ..strokeWidth = 1,
       );
     }
+
+    if (showBackupBadge) {
+      _paintBackupBadge(canvas, size, visible, xOf, yOf);
+    }
     canvas.restore();
+  }
+
+  /// Красная метка «Резерв» в левом верхнем углу профиля.
+  ///
+  /// Если угол занят погодной полосой, линией профиля или подписью ПП, метка
+  /// уходит вниз — над подписями километров. Цвет остаётся заметным и там.
+  void _paintBackupBadge(
+    Canvas canvas,
+    Size size,
+    List<ProfilePoint> visible,
+    double Function(double) xOf,
+    double Function(double) yOf,
+  ) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: AppStrings.elevationChartBackup,
+        style: const TextStyle(
+          color: AppColors.danger,
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    const pad = 4.0;
+    final topRect = Rect.fromLTWH(pad, pad, tp.width, tp.height);
+    final free = _backupBadgeTopFree(size, topRect, visible, xOf, yOf);
+    final bottom = size.height - tp.height - 2;
+    // Если снизу есть место над подписями километров, ставим там; в узкой
+    // встроенной полосе подписи уже некуда девать — прижимаем к низу.
+    final aboveLabels = size.height - 18 - tp.height;
+    final offset = free
+        ? const Offset(pad, pad)
+        : Offset(pad, aboveLabels >= 14 ? aboveLabels : bottom);
+    tp.paint(canvas, offset);
+  }
+
+  /// Свободен ли левый верхний угол под метку резервного трека.
+  bool _backupBadgeTopFree(
+    Size size,
+    Rect rect,
+    List<ProfilePoint> visible,
+    double Function(double) xOf,
+    double Function(double) yOf,
+  ) {
+    final env = environment;
+    if (showWeatherBand &&
+        env != null &&
+        env.hasForecast &&
+        env.weather.isNotEmpty) {
+      final bandHeight = math.min(18.0, size.height * 0.12);
+      if (bandHeight > rect.top) return false;
+    }
+
+    // Подписи ПП идут по верхнему краю от вертикальной линии.
+    for (final marker in markers) {
+      if (!marker.isCheckpoint || marker.label.isEmpty) continue;
+      if (marker.km < fromKm || marker.km > toKm) continue;
+      final x = xOf(marker.km);
+      if (x > rect.right) continue;
+      return false;
+    }
+
+    // Линия профиля проходит через угол.
+    for (final point in visible) {
+      final x = xOf(point.km);
+      if (x > rect.right) break;
+      if (x < rect.left) continue;
+      final y = yOf(point.eleM);
+      if (y >= rect.top - 2 && y <= rect.bottom + 2) return false;
+    }
+    return true;
   }
 
   /// Полупрозрачная полоса по `apparent_temperature`. Нет прогноза — нет
@@ -463,7 +545,8 @@ class ElevationProfilePainter extends CustomPainter {
       old.showAuxiliaryLabels != showAuxiliaryLabels ||
       old.fillColor != fillColor ||
       old.showWeatherBand != showWeatherBand ||
-      old.showDistanceLabels != showDistanceLabels;
+      old.showDistanceLabels != showDistanceLabels ||
+      old.showBackupBadge != showBackupBadge;
 }
 
 /// Данные для карты, собранные экраном таблицы.

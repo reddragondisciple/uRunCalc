@@ -55,7 +55,7 @@
 - `pace_toolbar_part.dart`, `pace_print_part.dart` — кнопки панели и печать;
 - `elevation_chart_view.dart` — экран профиля трассы, `ElevationChartData` и
   открытие окна; модели и подписи — `elevation_chart_models.dart`, отрисовка —
-  `elevation_profile_painter.dart`;
+  `elevation_profile_painter.dart` (метка активного резервного слота);
 - `pace_mountain_part.dart` — горный режим, высоты и профиль;
 - `pace_gels_part.dart`, `pace_gel_dialogs.dart` — гели и питание;
 - `pace_nutrition_part.dart`, `pace_nutrition_dialog.dart` — расчёт воды и

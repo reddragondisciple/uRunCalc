@@ -15,6 +15,7 @@ ElevationChartData _data({
   List<double?> boundariesPlanSeconds = const <double?>[],
   double totalAscentM = 400,
   double totalDescentM = 0,
+  bool isBackupTrack = false,
 }) {
   final profile = <ProfilePoint>[
     for (var i = 0; i <= 40; i++)
@@ -35,6 +36,7 @@ ElevationChartData _data({
     boundariesPlanSeconds: boundariesPlanSeconds,
     environment: environment,
     manualMarks: manualMarks,
+    isBackupTrack: isBackupTrack,
     onMap: onMap,
   );
 }
@@ -219,6 +221,20 @@ void main() {
       expect(painters, isNotEmpty);
       expect(painters.first.manualMarks, hasLength(1));
       expect(painters.first.manualMarks.first.kind, ManualCoverageKind.ford);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('резервный трек включает метку на профиле', (tester) async {
+      await _pumpHost(tester, size: portrait, data: _data(isBackupTrack: true));
+
+      final painters = tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((paint) => paint.painter)
+          .whereType<ElevationProfilePainter>()
+          .toList();
+
+      expect(painters, isNotEmpty);
+      expect(painters.first.showBackupBadge, isTrue);
       expect(tester.takeException(), isNull);
     });
 

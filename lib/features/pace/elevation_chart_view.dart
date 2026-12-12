@@ -35,6 +35,7 @@ class ElevationChartData {
     this.surfaceRuns,
     this.manualMarks = const <ManualCoverageMark>[],
     this.flatPaceSecPerKm = 360,
+    this.isBackupTrack = false,
     this.onMap,
   });
 
@@ -62,6 +63,9 @@ class ElevationChartData {
 
   /// Плоский темп для перевода процентов погоды в часы и минуты.
   final double flatPaceSecPerKm;
+
+  /// Активен резервный слот трека: на профиле красная метка «Резерв».
+  final bool isBackupTrack;
 
   /// Открыть карту трека. `null` — кнопки карты нет.
   final VoidCallback? onMap;
@@ -684,6 +688,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                                       : gradeColor(climbBand),
                                   showWeatherBand: false,
                                   showDistanceLabels: false,
+                                  showBackupBadge: data.isBackupTrack,
                                 ),
                               ),
                             );
@@ -747,6 +752,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                               environment: data.environment,
                               surfaceRuns: data.surfaceRuns,
                               manualMarks: data.manualMarks,
+                              showBackupBadge: data.isBackupTrack,
                             ),
                           ),
                         );
