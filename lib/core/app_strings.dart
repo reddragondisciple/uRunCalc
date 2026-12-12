@@ -837,6 +837,7 @@ class AppStrings {
   static const String weatherGraphPrecipitation = 'Осадки, мм/ч';
   static const String weatherGraphSoil = 'Почва, м³/м³';
   static const String weatherGraphSnow = 'снег';
+  static const String weatherGraphSnowTitle = 'Снег';
   static const String weatherGraphWind = 'Ветер, м/с';
   static const String weatherGraphSnowUnit = 'см';
 
@@ -863,13 +864,22 @@ class AppStrings {
     required String apparent,
   }) => '$km км · $time · $temp °C (ощущ. $apparent)';
 
-  /// Вторая строка под графиком: осадки, почва, снег и ветер.
+  /// Вторая строка под графиком: осадки, почва (если она уместна), снег и
+  /// ветер.
   static String weatherGraphConditions({
     required String precip,
-    required String soil,
+    String? soil,
     required String snow,
     required String wind,
-  }) => 'осадки $precip мм/ч · почва $soil · снег $snow см · ветер $wind м/с';
+  }) {
+    final parts = [
+      'осадки $precip мм/ч',
+      if (soil != null) 'почва $soil',
+      'снег $snow см',
+      'ветер $wind м/с',
+    ];
+    return parts.join(' · ');
+  }
 
   static String weatherSegmentLine({
     required String km,

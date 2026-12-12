@@ -1,8 +1,11 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ultra_run_calc/features/gpx/elevation_profile.dart';
 import 'package:ultra_run_calc/features/pace/environment_data.dart';
 import 'package:ultra_run_calc/features/pace/weather_chart.dart';
+import 'package:ultra_run_calc/features/pace/weather_graph_view.dart';
 
 WeatherSample _sample({
   required double km,
@@ -222,6 +225,61 @@ void main() {
         weatherSymbolGlyph(WeatherSymbol.clear, isDay: true),
         isNot(weatherSymbolGlyph(WeatherSymbol.clear, isDay: false)),
       );
+    });
+  });
+
+  group('влажность под снегом', () {
+    final base = DateTime.utc(2026, 12, 6, 8);
+
+    test('скрывается только при морозе и снеге глубже сантиметра', () {
+      expect(
+        soilMoistureHidden(_sample(km: 0, time: base, temp: -2, snowM: 0.005)),
+        isFalse,
+      );
+      expect(
+        soilMoistureHidden(_sample(km: 0, time: base, temp: -2, snowM: 0.02)),
+        isTrue,
+      );
+      expect(
+        soilMoistureHidden(_sample(km: 0, time: base, temp: 1, snowM: 0.5)),
+        isFalse,
+      );
+      // Ровно 1 см — ещё не сугроб: порог строгий.
+      expect(
+        soilMoistureHidden(_sample(km: 0, time: base, temp: -2, snowM: 0.01)),
+        isFalse,
+      );
+    });
+
+    test('урбанизация не влияет: смотрим прогнозную глубину', () {
+      // Расчистка могла бы обнулить эффективную глубину, но правило смотрит
+      // на сырой прогноз.
+      final sample = _sample(km: 1, time: base, temp: -3, snowM: 0.2);
+      expect(soilMoistureHidden(sample), isTrue);
+    });
+  });
+
+  group('painter почвы и снега', () {
+    test('зимой без почвы панель рисует только снег и не падает', () {
+      final base = DateTime.utc(2026, 12, 6, 8);
+      final painter = WeatherGraphPainter(
+        samples: [
+          _sample(km: 0, time: base, temp: -5, snowM: 0.2),
+          _sample(
+            km: 5,
+            time: base.add(const Duration(hours: 1)),
+            temp: -6,
+            snowM: 0.3,
+          ),
+        ],
+        fromKm: 0,
+        toKm: 5,
+        checkpoints: const [],
+        touchKm: null,
+      );
+      final recorder = ui.PictureRecorder();
+      painter.paint(ui.Canvas(recorder), const Size(400, 400));
+      recorder.endRecording();
     });
   });
 

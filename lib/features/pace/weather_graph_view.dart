@@ -183,7 +183,13 @@ class _GraphReadout extends StatelessWidget {
           : AppStrings.weatherWindDirection(reading.windDirectionDeg!);
       second = AppStrings.weatherGraphConditions(
         precip: _decimal(reading.precipMm, 1),
-        soil: _decimal(reading.soilMoistureEff ?? 0, 2),
+        soil:
+            soilMoistureHiddenAt(
+              tempC: reading.tempC,
+              snowDepthM: reading.snowDepthM ?? 0,
+            )
+            ? null
+            : _decimal(reading.soilMoistureEff ?? 0, 2),
         snow: _decimal(
           effectiveSnowDepthAtDistance(
                 snowRuns,
@@ -461,7 +467,17 @@ class WeatherGraphPainter extends CustomPainter {
     );
 
     // --- почва и снег ---
-    final soilValues = [for (final sample in visible) sample.soilMoistureEff];
+    // Под морозом и сугробом глубже сантиметра влажность почвы недостоверна:
+    // в этих точках линию не рисуем. Если скрыт весь видимый участок, панель
+    // целиком отдаём снегу — двум линиям, прогнозу и после укатки.
+    final soilHidden = [
+      for (final sample in visible) soilMoistureHidden(sample),
+    ];
+    final showSoil = soilHidden.contains(false);
+    final soilValues = [
+      for (var i = 0; i < visible.length; i++)
+        if (!soilHidden[i]) visible[i].soilMoistureEff,
+    ];
     final soilAx = soilAxis(soilValues);
     final snowCm = [
       for (final sample in visible) effectiveSnowDepthM(sample, snowRuns) * 100,
@@ -485,24 +501,32 @@ class WeatherGraphPainter extends CustomPainter {
               '${labelMin.round()}…${labelMax.round()} '
               '${AppStrings.weatherGraphSnowUnit}'
         : '';
-    _panelTitle(
-      canvas,
-      '${AppStrings.weatherGraphSoil} · '
-      '${_decimal(soilValues.reduce(math.min), 2)}…'
-      '${_decimal(soilValues.reduce(math.max), 2)}$snowPart',
-      Offset(2, soilTop - _titleH + 1),
-    );
-    _paintGrid(
-      canvas,
-      size,
-      soilAx,
-      soilTop,
-      soilH,
-      (v) => _decimal(v, 2),
-      maxLabels: 4,
-    );
+    final String panelTitle;
+    if (showSoil) {
+      panelTitle =
+          '${AppStrings.weatherGraphSoil} · '
+          '${_decimal(soilValues.reduce(math.min), 2)}…'
+          '${_decimal(soilValues.reduce(math.max), 2)}$snowPart';
+    } else {
+      panelTitle =
+          '${AppStrings.weatherGraphSnowTitle} · '
+          '${labelMin.round()}…${labelMax.round()} '
+          '${AppStrings.weatherGraphSnowUnit}';
+    }
+    _panelTitle(canvas, panelTitle, Offset(2, soilTop - _titleH + 1));
+    if (showSoil) {
+      _paintGrid(
+        canvas,
+        size,
+        soilAx,
+        soilTop,
+        soilH,
+        (v) => _decimal(v, 2),
+        maxLabels: 4,
+      );
+    }
     if (showSnow) {
-      final bandTop = soilTop + soilH * 0.48;
+      final bandTop = showSoil ? soilTop + soilH * 0.48 : soilTop;
       final bandH = soilTop + soilH - bandTop;
       final path = Path()..moveTo(0, soilTop + soilH);
       for (var i = 0; i < visible.length; i++) {
@@ -578,30 +602,34 @@ class WeatherGraphPainter extends CustomPainter {
         background: true,
       );
     }
-    _clipPaint(
-      canvas,
-      Rect.fromLTRB(0, soilTop, size.width, soilTop + soilH),
-      () {
-        for (var i = 1; i < visible.length; i++) {
-          final a = visible[i - 1];
-          final b = visible[i];
-          canvas.drawLine(
-            Offset(
-              xOf(a.distanceM / 1000),
-              _y(soilAx, a.soilMoistureEff, soilTop, soilH),
-            ),
-            Offset(
-              xOf(b.distanceM / 1000),
-              _y(soilAx, b.soilMoistureEff, soilTop, soilH),
-            ),
-            Paint()
-              ..color = const Color(0xFFA1887F)
-              ..strokeWidth = 2.6
-              ..strokeCap = StrokeCap.round,
-          );
-        }
-      },
-    );
+    if (showSoil) {
+      _clipPaint(
+        canvas,
+        Rect.fromLTRB(0, soilTop, size.width, soilTop + soilH),
+        () {
+          for (var i = 1; i < visible.length; i++) {
+            // Разрыв на участках, где почва скрыта под снегом.
+            if (soilHidden[i - 1] || soilHidden[i]) continue;
+            final a = visible[i - 1];
+            final b = visible[i];
+            canvas.drawLine(
+              Offset(
+                xOf(a.distanceM / 1000),
+                _y(soilAx, a.soilMoistureEff, soilTop, soilH),
+              ),
+              Offset(
+                xOf(b.distanceM / 1000),
+                _y(soilAx, b.soilMoistureEff, soilTop, soilH),
+              ),
+              Paint()
+                ..color = const Color(0xFFA1887F)
+                ..strokeWidth = 2.6
+                ..strokeCap = StrokeCap.round,
+            );
+          }
+        },
+      );
+    }
 
     // --- ветер ---
     final winds = [for (final sample in visible) sample.windKmh / 3.6];
@@ -669,7 +697,13 @@ class WeatherGraphPainter extends CustomPainter {
       );
       final reading = weatherAtDistance(samples, touch * 1000);
       if (reading != null) {
-        final soil = reading.soilMoistureEff;
+        final soil =
+            soilMoistureHiddenAt(
+              tempC: reading.tempC,
+              snowDepthM: reading.snowDepthM ?? 0,
+            )
+            ? null
+            : reading.soilMoistureEff;
         for (final dot in [
           (reading.tempC, tempAxis, tempTop, tempH),
           if (soil != null) (soil, soilAx, soilTop, soilH),

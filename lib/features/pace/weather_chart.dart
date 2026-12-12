@@ -275,6 +275,21 @@ double solarElevationDeg(DateTime timeUtc, double lat, double lon) {
 double _radians(double degrees) => degrees * math.pi / 180;
 double _degrees(double radians) => radians * 180 / math.pi;
 
+/// Скрыта ли влажность почвы в точке.
+///
+/// Под морозом и слоем снега больше сантиметра модель меряет мёрзлый грунт:
+/// влажность почвы там недостоверна, и график её не показывает. Снег берётся
+/// из прогноза — [WeatherSample.snowDepthM], без поправок на урбанизацию.
+bool soilMoistureHidden(WeatherSample sample) =>
+    soilMoistureHiddenAt(tempC: sample.tempC, snowDepthM: sample.snowDepthM);
+
+/// То же для значений точки, где нет самого сэмпла (например, `WeatherReading`
+/// под тапом).
+bool soilMoistureHiddenAt({
+  required double tempC,
+  required double snowDepthM,
+}) => tempC < 0 && snowDepthM > 0.01;
+
 /// Глубина снега в точке после расчистки и укатки.
 ///
 /// [runs] — оценки `EnvironmentData.snow` по участкам покрытия: в них уже
