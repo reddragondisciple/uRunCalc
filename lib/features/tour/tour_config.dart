@@ -11,3 +11,10 @@ bool ultraTourAutostartEnabled = false;
 /// не успевает за виртуальным временем `pumpAndSettle`. Тест подставляет
 /// текст трека напрямую, а на устройстве работает обычное чтение ассета.
 String? debugUltraTourGpxContent;
+
+/// Готовое окружение T100 (покрытие и погода) для тестов тура.
+///
+/// На устройстве тур читает `assets/tour/grut_t100_environment.json`.
+/// В виджетных тестах ассет подставляется строкой: `rootBundle` не успевает
+/// за виртуальным временем.
+String? debugUltraTourEnvironmentJson;

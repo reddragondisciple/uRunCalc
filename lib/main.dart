@@ -17,7 +17,8 @@ import 'widgets/app_error_view.dart';
 
 export 'features/gpx/track_parse_async.dart' show debugParseTrackSynchronously;
 export 'features/map/track_map_screen.dart' show debugMapTileCacheOverride;
-export 'features/tour/tour_config.dart' show debugUltraTourGpxContent;
+export 'features/tour/tour_config.dart'
+    show debugUltraTourEnvironmentJson, debugUltraTourGpxContent;
 export 'features/pace/pace_view.dart'
     show
         debugEnvironmentServiceOverride,

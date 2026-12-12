@@ -93,6 +93,12 @@ extension _PaceTourPart on _PaceViewState {
   static const String _tourDistanceName = 'GRUT T100';
   static const String _tourGpxAsset = 'assets/tour/grut_t100.gpx';
 
+  /// Посчитанное на устройстве окружение T100: покрытие IO LULC 2021 и
+  /// погода на дату тура. Встроено в приложение, чтобы шаги 12–15 работали
+  /// сразу после установки, без сети и без заранее посчитанной настоящей T100.
+  static const String _tourEnvironmentAsset =
+      'assets/tour/grut_t100_environment.json';
+
   /// Предельные времена и километраж GRUT T100 с устройства. Тур показывает,
   /// как эти данные вводятся с нуля, поэтому значения записаны в сценарии.
   static const List<String> _tourLimits = <String>[
@@ -190,6 +196,7 @@ extension _PaceTourPart on _PaceViewState {
       return _TourSource(
         originalEvent: originalEvent,
         originalDistance: originalDistance,
+        environment: await _loadBundledTourEnvironment(),
       );
     }
 
@@ -265,18 +272,25 @@ extension _PaceTourPart on _PaceViewState {
     });
   }
 
-  /// Окружение T100: живое, из кэша или — как крайний случай — посчитанное
-  /// заново. Обычно хватает кэша, поэтому шаги тура не ждут сеть.
+  /// Окружение T100: живое, из кэша, встроенное или — как крайний случай —
+  /// посчитанное заново. Встроенный снимок гарантирует покрытие и погоду на
+  /// чистом устройстве, поэтому сеть при показе шагов не нужна.
   Future<EnvironmentData?> _captureTourEnvironment() async {
     final live = _environmentData;
-    if (live != null) return live;
-    if (!_environment.anyEnabled) return null;
+    if (_hasTourEnvironmentContent(live) &&
+        _environmentKey == _environmentCacheKey() &&
+        live!.settings.sameCalculationInputs(_environment)) {
+      return live;
+    }
     try {
       final cached = await _environmentCache.read(_environmentCacheKey());
-      if (cached != null) return cached;
+      if (_hasTourEnvironmentContent(cached)) return cached;
     } catch (error) {
       debugPrint('uRunCalc: кэш окружения T100 недоступен: $error');
     }
+    final bundled = await _loadBundledTourEnvironment();
+    if (bundled != null) return bundled;
+    if (!_environment.anyEnabled) return null;
     if (!mounted) return null;
     if (_loadedTrack == null) {
       try {
@@ -292,6 +306,37 @@ extension _PaceTourPart on _PaceViewState {
     if (!mounted) return null;
     await _restoreEnvironmentOrRefresh(force: true);
     return _environmentData;
+  }
+
+  /// Нужны оба слоя: и покрытие, и погода. Если на устройстве посчитан только
+  /// один, тур берёт встроенный снимок целиком, а не показывает пустой шаг.
+  bool _hasTourEnvironmentContent(EnvironmentData? data) =>
+      data != null && data.weather.isNotEmpty && data.surface.isNotEmpty;
+
+  /// Читает встроенное окружение T100. Ошибка ассета не роняет тур: шаги
+  /// просто останутся без покрытия и погоды, как раньше.
+  Future<EnvironmentData?> _loadBundledTourEnvironment() async {
+    var content = debugUltraTourEnvironmentJson;
+    if (content == null) {
+      try {
+        content = await rootBundle.loadString(_tourEnvironmentAsset);
+      } catch (error) {
+        debugPrint('uRunCalc: встроенное окружение T100 не найдено: $error');
+        return null;
+      }
+    }
+    try {
+      final decoded = jsonDecode(content);
+      final data = EnvironmentData.tryFromJson(decoded);
+      if (data == null || !data.hasContent) {
+        debugPrint('uRunCalc: встроенное окружение T100 пустое');
+        return null;
+      }
+      return data;
+    } catch (error) {
+      debugPrint('uRunCalc: встроенное окружение T100 повреждено: $error');
+      return null;
+    }
   }
 
   /// Создаёт мероприятие «Обучение» с пустой таблицей на 6 ПП (8 колонок).

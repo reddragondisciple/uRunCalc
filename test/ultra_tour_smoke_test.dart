@@ -73,6 +73,10 @@ Future<void> _pumpTour(WidgetTester tester) async {
   // тот же трек, что лежит в ассетах, напрямую.
   debugUltraTourGpxContent = File('assets/tour/grut_t100.gpx')
       .readAsStringSync();
+  // Покрытие и погода тура тоже читаются из ассета: на чистом устройстве
+  // их неоткуда взять, а тест должен пройти шаги 12–15.
+  debugUltraTourEnvironmentJson = File('assets/tour/grut_t100_environment.json')
+      .readAsStringSync();
   SharedPreferences.setMockInitialValues({
     'ultra_state_v1': jsonEncode({
       'tables': {
@@ -135,6 +139,7 @@ void main() {
     debugParseTrackSynchronously = false;
     debugUltraTourAutostart = null;
     debugUltraTourGpxContent = null;
+    debugUltraTourEnvironmentJson = null;
     debugTrackFileStoreOverride = null;
     debugMapTileCacheOverride = null;
     UltraTourController.instance.resetForTest();
@@ -239,6 +244,12 @@ void main() {
 
     await _next(tester);
     expect(find.text(AppStrings.ultraTourProfileLegend), findsOneWidget);
+    // Встроенное окружение T100 должно дать легенду покрытия: иначе на
+    // чистом устройстве шаг 15 остаётся пустым.
+    expect(
+      find.byKey(const ValueKey('elevation-chart-surface-legend')),
+      findsOneWidget,
+    );
     // Нажатие на профиль показывается усиленной волной, а легенда покрытия —
     // без затемнения остального экрана.
     expect(UltraTourController.instance.pulseStrength, 2);
