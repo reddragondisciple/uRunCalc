@@ -312,13 +312,20 @@ double snowFactor({
   }
 
   final tempCoeff = snow.tempCoeff.at(tempC);
-  final depthPart =
-      snow.depthCoeff * math.min(effective, snow.maxDepthM) * tempCoeff;
+  final depth = math.min(effective, snow.maxDepthM);
+  final depthPart = snow.depthCoeff * depth * tempCoeff;
   final freshPart = math.min(
     snow.freshAddMax,
     freshSnowCm * snow.freshAddPerCm,
   );
   var factor = 1 + depthPart + freshPart;
+  // Глубокий снег выше 30 см замедляет сильнее, чем даёт линейная формула:
+  // в рыхлом снегу проваливаются и на каждом шаге тратят больше. Добавка
+  // не трогает мелкий/средний снег и отключается в экстремальный мороз,
+  // где снег обычно жёсткий или укатанный.
+  if (depth > snow.deepFromM && tempC >= snow.deepMinTempC) {
+    factor += snow.deepCoeff * (depth - snow.deepFromM) * tempCoeff;
+  }
   factor = math.min(factor, snow.deepCap);
   if (groomed) factor = math.min(factor, profile.groomed.factorCap);
   factor *= crustFactor(

@@ -346,6 +346,21 @@ List<_FactorEntry> _buildEntries(FactorProfile p) {
     'maxDepthM',
   ], p.snow.maxDepthM);
   add('Погода: снег', 'Потолок множителя', ['snow', 'deepCap'], p.snow.deepCap);
+  add('Погода: снег (глубокий)', 'Добавка на метр', [
+    'snow',
+    'deep',
+    'coeff',
+  ], p.snow.deepCoeff);
+  add('Погода: снег (глубокий)', 'Порог глубины, м', [
+    'snow',
+    'deep',
+    'fromM',
+  ], p.snow.deepFromM);
+  add('Погода: снег (глубокий)', 'Нижняя температура, °C', [
+    'snow',
+    'deep',
+    'minTempC',
+  ], p.snow.deepMinTempC);
   add('Погода: снег', 'Свежий снег за см', [
     'snow',
     'freshAddPerCm',

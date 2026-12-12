@@ -467,7 +467,7 @@ smEff = clamp(smBase + rainCorr + trendCorr + meltTerm, 0, 0.55)
 | 0.02–0.10 м | `T ≤ 0`, город/посёлок | `packed` | 1.05–1.15 |
 | 0.02–0.10 м | `T ≤ 0`, вне населённых пунктов | `loose` | по формуле ниже |
 | 0.10–0.30 м | `T ≤ 0` | `loose` | по формуле, до ~1.45 |
-| > 0.30 м | `T ≤ 0` | `loose`/`deep` | по формуле, cap 1.90 |
+| > 0.30 м | `T ≤ 0` | `loose`/`deep` | по формуле + добавка, cap 1.90 |
 | около 0 °C | город, следы таяния/замерзания | `ice` | 1.15–1.30 |
 | `T > +1 °C` | снег ещё лежит | `slush` | 1.15–1.25 |
 | ≥ 0.15 м, был плюс и дождь, `T ≤ −2 °C` | корка после оттепели | `crust` | до 1.30 |
@@ -476,11 +476,14 @@ smEff = clamp(smBase + rainCorr + trendCorr + meltTerm, 0, 0.55)
 
 ```
 snowFactor = 1 + depthCoeff × min(effectiveSnowM, maxDepthM) × tempCoeff(T)
+            + deepCoeff × max(0, min(effectiveSnowM, maxDepthM) − deepFromM)
+              × tempCoeff(T)
             + min(freshAddMax, freshSnowCm × freshAddPerCm)
 ```
 
 ```
-depthCoeff = 0.21, maxDepthM = 1.00
+depthCoeff = 0.21, maxDepthM = 1.00, deepCap = 1.90
+deepCoeff = 0.30, deepFromM = 0.30, deepMinTempC = −18 °C
 tempCoeff: −15 °C → 2.60, −12 → 2.40, −8 → 2.00, −5 → 1.73,
            −2 → 1.15, 0 → 0.50, +2 → 0.50
 freshAddPerCm = 0.025, freshAddMax = 0.25
@@ -491,10 +494,13 @@ freshAddPerCm = 0.025, freshAddMax = 0.25
 глубже, а просто идёте медленно. Итог всё равно зажимается глобальным
 `clamp` 0.70…2.00.
 
-**Глубокий снег.** При глубине > 0.30 м формула продолжает расти, но
-медленнее из-за `maxDepthM`. На практике это означает: 30 см холодного
-снега — тяжело, 50 см — тяжелее, но не вдвое. Для очень глубокого снега
-(> 1 м) множитель упирается в 1.90, а не уходит в бесконечность.
+**Глубокий снег.** При глубине > 0.30 м включается отдельная добавка
+`deepCoeff`: в рыхлом снегу проваливаются и тратят больше на каждом шаге,
+поэтому одна линейная формула занижает замедление. Добавка не трогает
+мелкий и средний снег и отключается ниже −18 °C: в экстремальный мороз
+снег обычно жёсткий или укатанный .
+
+Калибровка дала `deepCoeff = 0.30`. Глобально поднимать `depthCoeff` до 0.32 хуже.
 
 **`freezing_level_height = null`.** Зимой поле часто пустое. Тогда
 оцениваем высоту нуля изотермы сами:
@@ -1138,6 +1144,7 @@ segmentTime = lengthKm × flatPaceSecPerKm × gapFactor
     "depthCoeff": 0.21,
     "maxDepthM": 1.00,
     "deepCap": 1.90,
+    "deep": {"coeff": 0.30, "fromM": 0.30, "minTempC": -18.0},
     "tempCoeff": [[-15, 2.60], [-12, 2.40], [-8, 2.00], [-5, 1.73],
                   [-2, 1.15], [0, 0.50], [2, 0.50]],
     "freshAddPerCm": 0.025,
@@ -1180,8 +1187,10 @@ segmentTime = lengthKm × flatPaceSecPerKm × gapFactor
 }
 ```
 
-`snow.crust` — корка после оттепели: `add` — добавка при полной силе,
-`minSnowM` — минимальная глубина, `thawTempC`/`freezeTempC` — пороги
+`snow.deep` — добавка за глубокий снег: `coeff` — доля на метр выше
+`fromM`, `minTempC` — нижняя температура, ниже которой добавка не
+действует. `snow.crust` — корка после оттепели: `add` — добавка при полной
+силе, `minSnowM` — минимальная глубина, `thawTempC`/`freezeTempC` — пороги
 температуры, `rainMm`/`rainFullMm` — осадки за два дня. Без истории
 погоды корка не включается.
 
@@ -1216,6 +1225,8 @@ effectiveSnow = snowDepth × clearance(settlement)
               × (groomed ? 0.65 : 1.00)
 
 snowFactor = 1 + depthCoeff × min(effectiveSnowM, maxDepthM) × tempCoeff(T)
+            + deepCoeff × max(0, min(effectiveSnowM, maxDepthM) − deepFromM)
+              × tempCoeff(T)          // при T ≤ 0 и T ≥ deepMinTempC
             + min(freshAddMax, freshSnowCm × freshAddPerCm)
 
 // при T > 0:
@@ -1236,9 +1247,11 @@ snowFactor = 1 + depthCoeff × min(effectiveSnowM, maxDepthM) × tempCoeff(T)
 `p(loose) −= packedShift`.
 
 `tempCoeff` уменьшается к 0 °C: тёплый плотный снег почти не тормозит,
-холодный рыхлый — тормозит сильно. Коэффициенты подобраны по зимам 2023/2024
-и требуют проверки на других трассах. `maxDepthM = 1.00` не даёт
-очень глубокому снегу уйти в бесконечность, `deepCap = 1.90` — потолок.
+холодный рыхлый — тормозит сильно. Коэффициенты подобраны по зимам
+2023/2024.
+`maxDepthM = 1.00` не даёт очень глубокому снегу уйти в бесконечность,
+`deepCap = 1.90` — потолок. `deepCoeff` добавляет замедление только
+выше 30 см; ниже −18 °C он выключен, потому что там снег обычно жёсткий.
 
 Чтобы не удвоить эффект: сезонный снег учитывается **только** через
 `snowFactor`, а тип покрытия остаётся базовым (асфальт/грунт/трава).

@@ -77,6 +77,9 @@ class SnowProfile {
     required this.depthCoeff,
     required this.maxDepthM,
     required this.deepCap,
+    required this.deepCoeff,
+    required this.deepFromM,
+    required this.deepMinTempC,
     required this.tempCoeff,
     required this.freshAddPerCm,
     required this.freshAddMax,
@@ -101,6 +104,20 @@ class SnowProfile {
   final double depthCoeff;
   final double maxDepthM;
   final double deepCap;
+
+  /// Добавка за глубокий снег: доля на метр выше [deepFromM].
+  ///
+  /// Основная формула растёт линейно по глубине, но в реальных гонках
+  /// глубокий снег замедляет сильнее, чем даёт один `depthCoeff`. Добавка
+  /// включает это только выше [deepFromM] и не трогает мелкий/средний снег.
+  final double deepCoeff;
+
+  /// Порог эффективной глубины, с которого включается [deepCoeff].
+  final double deepFromM;
+
+  /// Нижняя температура добавки: ниже неё снег считаем жёстким/укатанным.
+  final double deepMinTempC;
+
   final ProfileCurve tempCoeff;
   final double freshAddPerCm;
   final double freshAddMax;
@@ -353,6 +370,9 @@ class FactorProfile {
         depthCoeff: 0.21,
         maxDepthM: 1.00,
         deepCap: 1.90,
+        deepCoeff: 0.30,
+        deepFromM: 0.30,
+        deepMinTempC: -18.0,
         tempCoeff: ProfileCurve([
           (x: -15, y: 2.60),
           (x: -12, y: 2.40),
@@ -465,6 +485,11 @@ class FactorProfile {
         'depthCoeff': snow.depthCoeff,
         'maxDepthM': snow.maxDepthM,
         'deepCap': snow.deepCap,
+        'deep': {
+          'coeff': snow.deepCoeff,
+          'fromM': snow.deepFromM,
+          'minTempC': snow.deepMinTempC,
+        },
         'tempCoeff': snow.tempCoeff.toJson(),
         'freshAddPerCm': snow.freshAddPerCm,
         'freshAddMax': snow.freshAddMax,
@@ -534,6 +559,7 @@ class FactorProfile {
     final positive = _map(snowRaw['positiveTemp']);
     final crust = _map(snowRaw['crust']);
     final snowOnIce = _map(snowRaw['snowOnIce']);
+    final deep = _map(snowRaw['deep']);
     final settlementRaw = _map(raw['settlement']);
     final snowStateRaw = _map(raw['snowState']);
     final groomedRaw = _map(raw['groomed']);
@@ -559,6 +585,9 @@ class FactorProfile {
         depthCoeff: _double(snowRaw['depthCoeff']) ?? fallback.snow.depthCoeff,
         maxDepthM: _double(snowRaw['maxDepthM']) ?? fallback.snow.maxDepthM,
         deepCap: _double(snowRaw['deepCap']) ?? fallback.snow.deepCap,
+        deepCoeff: _double(deep['coeff']) ?? fallback.snow.deepCoeff,
+        deepFromM: _double(deep['fromM']) ?? fallback.snow.deepFromM,
+        deepMinTempC: _double(deep['minTempC']) ?? fallback.snow.deepMinTempC,
         tempCoeff:
             ProfileCurve.tryFromJson(snowRaw['tempCoeff']) ??
             fallback.snow.tempCoeff,

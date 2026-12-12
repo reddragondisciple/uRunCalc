@@ -235,6 +235,34 @@ void main() {
       expect(factor, closeTo(1.14, 0.02));
     });
 
+    test('deep snow above 30 cm gets the deep addition', () {
+      final factor = snowFactor(
+        snowDepthM: 0.52,
+        tempC: -8.12,
+        freshSnowCm: 0,
+        urbanity: 0,
+        roadClass: RoadClass.unpaved,
+        groomed: false,
+        profile: profile,
+      );
+      // 1 + 0.21 × 0.52 × 2.01 + 0.30 × 0.22 × 2.01 ≈ 1.35
+      expect(factor, closeTo(1.35, 0.01));
+    });
+
+    test('extreme frost disables the deep addition', () {
+      final factor = snowFactor(
+        snowDepthM: 0.60,
+        tempC: -20,
+        freshSnowCm: 0,
+        urbanity: 0,
+        roadClass: RoadClass.unpaved,
+        groomed: false,
+        profile: profile,
+      );
+      // Только базовая формула: 1 + 0.21 × 0.60 × 2.60 ≈ 1.33
+      expect(factor, closeTo(1.33, 0.01));
+    });
+
     test('fresh snow adds up to 0.25', () {
       final withFresh = snowFactor(
         snowDepthM: 0.30,
@@ -495,6 +523,9 @@ void main() {
       expect(restored.heat.at(35), closeTo(1.20, 0.001));
       expect(restored.bog['frozenTop'], 1.20);
       expect(restored.snow.depthCoeff, 0.21);
+      expect(restored.snow.deepCoeff, 0.30);
+      expect(restored.snow.deepFromM, 0.30);
+      expect(restored.snow.deepMinTempC, -18.0);
       expect(restored.snow.crustAdd, 0.30);
       expect(restored.snow.crustMinSnowM, 0.15);
       expect(restored.snow.snowOnIcePerCm, 0.008);
