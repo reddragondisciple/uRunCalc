@@ -57,9 +57,11 @@ class SupplementedWeatherProvider
     // История и нормы — не сильная сторона прогнозных источников.
     if (mode != WeatherMode.forecast) {
       final result = await supplement.fetch(queries: queries, profile: profile);
+      final actual = result.sourceLabel ?? supplementLabel;
       return _prefixed(
         result,
-        '$primaryLabel не умеет историю и нормы, использован $supplementLabel',
+        '$primaryLabel не умеет историю и нормы, использован $actual',
+        actual,
       );
     }
 
@@ -77,12 +79,14 @@ class SupplementedWeatherProvider
           queries: queries,
           profile: profile,
         );
+        final actual = result.sourceLabel ?? supplementLabel;
         return _prefixed(
           result,
           primaryError == null
-              ? '$primaryLabel не вернул прогноз, использован $supplementLabel'
+              ? '$primaryLabel не вернул прогноз, использован $actual'
               : '$primaryLabel: ${_reason(primaryError)}, '
-                    'использован $supplementLabel',
+                    'использован $actual',
+          actual,
         );
       } catch (fallbackError) {
         if (primaryError != null) {
@@ -121,6 +125,7 @@ class SupplementedWeatherProvider
         supplementResult?.warning,
         supplementError,
       ),
+      sourceLabel: primaryResult.sourceLabel ?? primaryLabel,
     );
   }
 
@@ -253,6 +258,7 @@ class SupplementedWeatherProvider
   static WeatherFetchResult _prefixed(
     WeatherFetchResult result,
     String prefix,
+    String sourceLabel,
   ) {
     return WeatherFetchResult(
       samples: result.samples,
@@ -260,6 +266,7 @@ class SupplementedWeatherProvider
       hasWeatherBand: result.hasWeatherBand,
       outlook: result.outlook,
       warning: result.warning == null ? prefix : '$prefix: ${result.warning}',
+      sourceLabel: result.sourceLabel ?? sourceLabel,
     );
   }
 }

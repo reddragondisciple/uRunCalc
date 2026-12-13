@@ -68,24 +68,26 @@ class FallbackWeatherProvider implements WeatherProvider, WeatherPointLimit {
 
     if (mode == WeatherMode.forecast && !fallbackForForecast) {
       if (primaryError != null) throw primaryError;
-      return primaryResult!;
+      return _withSourceLabel(primaryResult!, primaryLabel);
     }
     // Основной источник ответил непустыми данными — резерв не нужен.
     if (primaryResult != null && primaryResult.samples.isNotEmpty) {
-      return primaryResult;
+      return _withSourceLabel(primaryResult, primaryLabel);
     }
 
     try {
       final result = await fallback.fetch(queries: queries, profile: profile);
+      final actual = result.sourceLabel ?? fallbackLabel;
       final prefix = primaryError == null
-          ? '$primaryLabel не вернул данные, использован $fallbackLabel'
-          : '$primaryLabel недоступен, использован $fallbackLabel';
+          ? '$primaryLabel не вернул данные, использован $actual'
+          : '$primaryLabel недоступен, использован $actual';
       return WeatherFetchResult(
         samples: result.samples,
         mode: result.mode,
         hasWeatherBand: result.hasWeatherBand,
         outlook: result.outlook,
         warning: result.warning == null ? prefix : '$prefix: ${result.warning}',
+        sourceLabel: actual,
       );
     } catch (fallbackError) {
       if (primaryError != null) {
@@ -96,6 +98,22 @@ class FallbackWeatherProvider implements WeatherProvider, WeatherPointLimit {
       }
       throw WeatherException('$fallbackLabel недоступен: $fallbackError');
     }
+  }
+
+  /// Помечает результат источником, который его действительно отдал.
+  static WeatherFetchResult _withSourceLabel(
+    WeatherFetchResult result,
+    String label,
+  ) {
+    if (result.sourceLabel != null) return result;
+    return WeatherFetchResult(
+      samples: result.samples,
+      mode: result.mode,
+      hasWeatherBand: result.hasWeatherBand,
+      outlook: result.outlook,
+      warning: result.warning,
+      sourceLabel: label,
+    );
   }
 
   WeatherMode _modeFor(DateTime startUtc) {

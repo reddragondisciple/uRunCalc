@@ -57,7 +57,7 @@ void main() {
     expect(find.text('Как считать план?'), findsOneWidget);
     expect(find.text('withAdjustment 0'), findsOneWidget);
 
-    await tester.tap(find.text('Плоские данные'));
+    await tester.tap(find.text('Из асфальта/истории'));
     await tester.pumpAndSettle();
     expect(find.text('flatData 0'), findsOneWidget);
 
@@ -240,6 +240,48 @@ void main() {
     await tester.tap(find.text('Отмена'));
     await tester.pumpAndSettle();
     expect(result, isNull);
+  });
+
+  testWidgets('диалог занимает весь экран', (tester) async {
+    await _openDialog(tester, onResult: (_) {});
+
+    expect(find.byType(AlertDialog), findsNothing);
+    final dialog = find.byType(Dialog);
+    expect(dialog, findsOneWidget);
+
+    final size = tester.getSize(dialog);
+    final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+    expect(size.width, closeTo(screen.width, 0.5));
+    expect(size.height, closeTo(screen.height, 0.5));
+  });
+
+  testWidgets('подписи режимов видны в кнопках целиком на узком экране', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320 * 2, 640 * 2);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+
+    await _openDialog(tester, onResult: (_) {});
+    expect(tester.takeException(), isNull);
+
+    for (final label in [
+      AppStrings.paceInputModeFlat,
+      AppStrings.paceInputModeAdjusted,
+    ]) {
+      final text = find.text(label);
+      expect(text, findsOneWidget);
+      final button = find.ancestor(
+        of: text,
+        matching: find.byType(OutlinedButton),
+      );
+      expect(button, findsOneWidget);
+      final buttonSize = tester.getSize(button);
+      final textSize = tester.getSize(text);
+      expect(textSize.width, lessThanOrEqualTo(buttonSize.width));
+      // Кнопка обнимает перенесённый текст, а не обрезает его.
+      expect(buttonSize.height, greaterThan(textSize.height));
+    }
   });
 
   testWidgets('режим с поправкой: темп, стоянки и время', (tester) async {

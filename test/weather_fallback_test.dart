@@ -111,6 +111,7 @@ void main() {
     expect(fallback.calls, 1);
     expect(result.samples, hasLength(1));
     expect(result.warning, contains('NASA POWER'));
+    expect(result.sourceLabel, 'NASA POWER');
   });
 
   test('прогноз: резервный источник не используется', () async {
@@ -169,6 +170,7 @@ void main() {
     expect(primary.calls, 1);
     expect(fallback.calls, 0);
     expect(result.samples, hasLength(1));
+    expect(result.sourceLabel, 'Open-Meteo');
   });
 
   test('Visual Crossing: прогноз тоже уходит в Open-Meteo', () async {
@@ -193,5 +195,6 @@ void main() {
     expect(result.mode, WeatherMode.forecast);
     expect(result.warning, contains('Visual Crossing'));
     expect(result.warning, contains('Open-Meteo'));
+    expect(result.sourceLabel, 'Open-Meteo');
   });
 }

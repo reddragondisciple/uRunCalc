@@ -127,6 +127,7 @@ void main() {
     expect(sample.avgTemp5C, -3);
     expect(sample.frozenDays, 2);
     expect(result.warning, isNull);
+    expect(result.sourceLabel, 'MET Norway (yr.no)');
     expect(primary.calls, 1);
     expect(supplement.calls, 1);
   });
@@ -152,6 +153,7 @@ void main() {
     expect(result.samples.single.snowDepthM, 0.1);
     expect(result.warning, contains('MET Norway'));
     expect(result.warning, contains('Open-Meteo'));
+    expect(result.sourceLabel, 'Open-Meteo');
   });
 
   test(
@@ -201,6 +203,7 @@ void main() {
     expect(result.mode, WeatherMode.historical);
     expect(result.samples.single.tempC, 18);
     expect(result.warning, contains('историю'));
+    expect(result.sourceLabel, 'Open-Meteo');
   });
 
   test('лимит точек берётся у основного источника', () {

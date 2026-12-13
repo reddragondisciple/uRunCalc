@@ -750,6 +750,34 @@ void main() {
       );
     });
 
+    testWidgets('погодная строка называет реальный источник при резерве', (
+      tester,
+    ) async {
+      final base = _environment();
+      final environment = base.copyWith(
+        settings: base.settings.copyWith(
+          weatherSource: WeatherSource.visualCrossing,
+        ),
+        weatherSourceLabel: AppStrings.environmentWeatherSourceOpenMeteo,
+      );
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(environment: environment),
+      );
+
+      expect(
+        find.text(
+          AppStrings.elevationChartWeather(
+            time: '+0:12',
+            percent: '+10%',
+            source: AppStrings.environmentWeatherSourceOpenMeteo,
+          ),
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('строка дня показывает температуру, осадки и ветер', (
       tester,
     ) async {

@@ -747,102 +747,155 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
     if (tour != null) {
       tour.bindAdvance(() => Navigator.pop(context, choice));
     }
-    return AlertDialog(
-      title: const Text(AppStrings.paceInputModeTitle),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              key: const ValueKey('plan-input-mode'),
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final mode in PlanInputMode.values)
-                  ChoiceChip(
-                    label: Text(_modeLabel(mode)),
-                    selected: _mode == mode,
-                    onSelected: (_) => setState(() => _mode = mode),
+    return Dialog.fullscreen(
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text(AppStrings.paceInputModeTitle),
+          leading: IconButton(
+            tooltip: AppStrings.cancel,
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.close),
+          ),
+        ),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _modeButtons(),
+              const SizedBox(height: 16),
+              if (_mode == PlanInputMode.flatData) ...[
+                _flatFields(),
+                const SizedBox(height: 4),
+                SwitchListTile(
+                  key: const ValueKey('plan-input-use-tracks'),
+                  value: _useTracks,
+                  onChanged: prediction == null
+                      ? null
+                      : (enabled) {
+                          setState(() {
+                            _useTracks = enabled;
+                            if (enabled) _fillFromPrediction();
+                          });
+                        },
+                  title: const Text(AppStrings.paceInputUseTracks),
+                  subtitle: Text(
+                    prediction == null
+                        ? AppStrings.pacePredictionUnavailable
+                        : AppStrings.paceInputUseTracksHint,
                   ),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
+                if (_useTracks && prediction != null)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8, bottom: 4),
+                    child: Text(
+                      _predictionText(prediction),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                CheckboxListTile(
+                  key: const ValueKey('plan-input-riegel'),
+                  value: _riegel,
+                  onChanged: (value) =>
+                      setState(() => _riegel = value ?? false),
+                  title: const Text(AppStrings.paceInputRiegel),
+                  subtitle: const Text(AppStrings.paceInputRiegelHint),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                ),
+              ] else ...[
+                _adjustedFields(),
+              ],
+              const SizedBox(height: 8),
+              TextField(
+                key: const ValueKey('plan-input-stops'),
+                controller: _stopsController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: AppStrings.paceInputStopsLabel,
+                  isDense: true,
+                ),
+                onChanged: _onStopsChanged,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                widget.previewFor(choice),
+                key: const ValueKey('plan-input-preview'),
+              ),
+            ],
+          ),
+        ),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: OverflowBar(
+              alignment: MainAxisAlignment.end,
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text(AppStrings.cancel),
+                ),
+                FilledButton(
+                  key: const ValueKey('plan-input-apply'),
+                  onPressed: !_canConfirm
+                      ? null
+                      : () => Navigator.pop(context, _buildChoice()),
+                  child: const Text(AppStrings.paceRecalcAction),
+                ),
               ],
             ),
-            const SizedBox(height: 12),
-            if (_mode == PlanInputMode.flatData) ...[
-              _flatFields(),
-              const SizedBox(height: 4),
-              SwitchListTile(
-                key: const ValueKey('plan-input-use-tracks'),
-                value: _useTracks,
-                onChanged: prediction == null
-                    ? null
-                    : (enabled) {
-                        setState(() {
-                          _useTracks = enabled;
-                          if (enabled) _fillFromPrediction();
-                        });
-                      },
-                title: const Text(AppStrings.paceInputUseTracks),
-                subtitle: Text(
-                  prediction == null
-                      ? AppStrings.pacePredictionUnavailable
-                      : AppStrings.paceInputUseTracksHint,
-                ),
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-              ),
-              if (_useTracks && prediction != null)
-                Padding(
-                  padding: const EdgeInsets.only(left: 8, bottom: 4),
-                  child: Text(
-                    _predictionText(prediction),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-              CheckboxListTile(
-                key: const ValueKey('plan-input-riegel'),
-                value: _riegel,
-                onChanged: (value) => setState(() => _riegel = value ?? false),
-                title: const Text(AppStrings.paceInputRiegel),
-                subtitle: const Text(AppStrings.paceInputRiegelHint),
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-              ),
-            ] else ...[
-              _adjustedFields(),
-            ],
-            const SizedBox(height: 8),
-            TextField(
-              key: const ValueKey('plan-input-stops'),
-              controller: _stopsController,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: AppStrings.paceInputStopsLabel,
-                isDense: true,
-              ),
-              onChanged: _onStopsChanged,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              widget.previewFor(choice),
-              key: const ValueKey('plan-input-preview'),
-            ),
-          ],
+          ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text(AppStrings.cancel),
-        ),
-        FilledButton(
-          key: const ValueKey('plan-input-apply'),
-          onPressed: !_canConfirm
-              ? null
-              : () => Navigator.pop(context, _buildChoice()),
-          child: const Text(AppStrings.paceRecalcAction),
-        ),
+    );
+  }
+
+  /// Переключатель режимов: подпись всегда видна целиком.
+  ///
+  /// Кнопки идут во всю ширину: при нехватке места текст переносится на
+  /// второй ряд, и кнопка растёт по высоте, а не обрезает подпись.
+  Widget _modeButtons() {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      key: const ValueKey('plan-input-mode'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final mode in PlanInputMode.values) ...[
+          if (mode != PlanInputMode.values.first) const SizedBox(height: 8),
+          Semantics(
+            selected: _mode == mode,
+            child: OutlinedButton(
+              key: ValueKey('plan-input-mode-${mode.name}'),
+              onPressed: () => setState(() => _mode = mode),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                backgroundColor: _mode == mode
+                    ? scheme.secondaryContainer
+                    : null,
+                foregroundColor: _mode == mode
+                    ? scheme.onSecondaryContainer
+                    : scheme.onSurface,
+                side: BorderSide(
+                  color: _mode == mode ? scheme.primary : scheme.outlineVariant,
+                ),
+                shape: const StadiumBorder(),
+              ),
+              child: Text(
+                _modeLabel(mode),
+                textAlign: TextAlign.center,
+                softWrap: true,
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }

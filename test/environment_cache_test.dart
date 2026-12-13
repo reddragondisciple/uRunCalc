@@ -12,6 +12,7 @@ EnvironmentData _data({
 }) {
   return EnvironmentData(
     settings: settings,
+    weatherSourceLabel: 'Open-Meteo',
     weather: [
       WeatherSample(
         distanceM: 1200,
@@ -151,6 +152,7 @@ void main() {
 
       expect(restored, isNotNull);
       expect(restored!.settings, original.settings);
+      expect(restored.weatherSourceLabel, 'Open-Meteo');
       expect(restored.surfaceCoverage, closeTo(0.92, 0.0001));
       expect(restored.rasterCoverage, closeTo(0.48, 0.0001));
       expect(restored.hasForecast, isTrue);

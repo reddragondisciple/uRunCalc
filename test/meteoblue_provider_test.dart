@@ -223,6 +223,73 @@ void main() {
     expect(requests, 0);
   });
 
+  test('седьмые сутки просят без урезания forecastDays', () async {
+    http.Request? requested;
+    final provider = MeteoblueProvider(
+      apiKeyProvider: () async => 'secret',
+      client: _client(
+        _payload(times: [DateTime.utc(2026, 7, 27, 4)]),
+        onRequest: (request) => requested = request,
+      ),
+      now: () => DateTime.utc(2026, 7, 20, 12),
+    );
+
+    final result = await provider.fetch(
+      queries: [_query(DateTime.utc(2026, 7, 27, 4))],
+      profile: profile,
+    );
+
+    // API сам обрежет ответ, если восьмых суток у него нет.
+    expect(requested!.url.queryParameters['forecastDays'], '8');
+    expect(result.samples.single.tempC, 12);
+  });
+
+  test('восьмые сутки не запрашиваются', () async {
+    var requests = 0;
+    final provider = MeteoblueProvider(
+      apiKeyProvider: () async => 'secret',
+      client: _client(_payload(), onRequest: (_) => requests++),
+      now: () => DateTime.utc(2026, 7, 20, 12),
+    );
+
+    await expectLater(
+      provider.fetch(
+        queries: [_query(DateTime.utc(2026, 7, 28, 4))],
+        profile: profile,
+      ),
+      throwsA(
+        isA<WeatherException>().having(
+          (error) => error.message,
+          'message',
+          contains('7 дней'),
+        ),
+      ),
+    );
+    expect(requests, 0);
+  });
+
+  test('короткий ответ объясняет, что дата вне семи суток', () async {
+    final provider = MeteoblueProvider(
+      apiKeyProvider: () async => 'secret',
+      client: _client(_payload(times: [DateTime.utc(2026, 7, 26, 23)])),
+      now: () => DateTime.utc(2026, 7, 20, 12),
+    );
+
+    await expectLater(
+      provider.fetch(
+        queries: [_query(DateTime.utc(2026, 7, 27, 4))],
+        profile: profile,
+      ),
+      throwsA(
+        isA<WeatherException>().having(
+          (error) => error.message,
+          'message',
+          contains('7 дней'),
+        ),
+      ),
+    );
+  });
+
   test('без ключа запрос не выполняется', () async {
     var requests = 0;
     final provider = MeteoblueProvider(

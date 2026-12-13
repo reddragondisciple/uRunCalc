@@ -1187,8 +1187,8 @@ class AppStrings {
       'Заполните расстояние в ряду «Расстояние, км»';
   static const String paceFillStartTime = 'Заполните время старта';
   static const String paceInputModeTitle = 'Как считать план?';
-  static const String paceInputModeFlat = 'Плоские данные';
-  static const String paceInputModeAdjusted = 'Уже с поправкой на высоты';
+  static const String paceInputModeFlat = 'Из асфальта/истории';
+  static const String paceInputModeAdjusted = 'Задать время/темп';
   static const String paceInputDistance = 'Дистанция, км';
   static const String paceInputPace = 'Темп, мин/км';
   static const String paceInputTime = 'Время на дистанции';

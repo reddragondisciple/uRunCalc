@@ -62,6 +62,7 @@ class WeatherFetchResult {
     required this.hasWeatherBand,
     this.outlook,
     this.warning,
+    this.sourceLabel,
   });
 
   final List<WeatherSample> samples;
@@ -69,6 +70,10 @@ class WeatherFetchResult {
 
   /// `false` — только нормы, погодную полосу не рисуем.
   final bool hasWeatherBand;
+
+  /// Оператор, который фактически отдал данные: выбранный источник или
+  /// резервный, если основной не ответил. `null` — провайдер не сообщил.
+  final String? sourceLabel;
 
   /// Подробности вокруг старта из того же ответа. `null` — данных нет.
   final WeatherOutlook? outlook;

@@ -22,7 +22,12 @@ import 'environment_sampling.dart';
 import 'factor_profile.dart';
 import 'weather_provider.dart';
 
-/// Горизонт бесплатного прогноза meteoblue в днях.
+/// Горизонт бесплатного прогноза meteoblue в сутках, включая сегодняшние.
+///
+/// `basic-1h` отдаёт семь суток. Последние гарантированные сутки — сегодня
+/// плюс шесть, но запрос на сегодня плюс семь не отсекаем: `forecastDays`
+/// передаётся без урезания, и если сервис уже отдал восьмые сутки, они не
+/// потеряются. Лишние сутки кредитов не стоят — тариф фиксированный.
 const int meteoblueForecastHorizonDays = 7;
 
 /// Сколько точек запрашивать за один расчёт. Пять точек — компромисс между
@@ -167,7 +172,10 @@ class MeteoblueProvider implements WeatherProvider, WeatherPointLimit {
         break;
       }
       if (error != null) throw error;
-      throw const WeatherException('meteoblue не вернул прогноз');
+      throw const WeatherException(
+        'meteoblue: на эту дату прогноза нет, '
+        'бесплатный тариф даёт 7 дней',
+      );
     }
 
     final samples = interpolateWeatherSamples(sorted, fetched);
@@ -307,12 +315,16 @@ class MeteoblueProvider implements WeatherProvider, WeatherPointLimit {
     return _client.get(uri).timeout(effective);
   }
 
-  /// Сколько дней прогноза просить: от сегодняшних суток до времени прибытия.
+  /// Сколько суток прогноза просить: от сегодняшних до времени прибытия.
+  ///
+  /// Не урезаем до семи: API сам вернёт столько суток, сколько у него есть,
+  /// а фиксированный тариф от длины ответа не зависит. Иначе гонка ровно
+  /// через семь дней теряла последние часы, хотя они ещё попадают в окно.
   int _forecastDays({required DateTime now, required DateTime latest}) {
     final today = DateTime.utc(now.year, now.month, now.day);
     final last = DateTime.utc(latest.year, latest.month, latest.day);
     return (last.difference(today).inDays + 1)
-        .clamp(1, meteoblueForecastHorizonDays)
+        .clamp(1, forecastHorizonDays)
         .toInt();
   }
 

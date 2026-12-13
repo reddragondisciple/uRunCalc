@@ -350,6 +350,7 @@ class EnvironmentService {
 
     var weatherSamples = <WeatherSample>[];
     var hasWeatherBand = false;
+    String? weatherSourceLabel;
     WeatherOutlook? weatherOutlook;
     if (settings.weatherEnabled) {
       if (startUtc == null) {
@@ -395,6 +396,7 @@ class EnvironmentService {
           ..sort((a, b) => a.distanceM.compareTo(b.distanceM));
         hasWeatherBand = result.hasWeatherBand;
         weatherOutlook = result.outlook;
+        weatherSourceLabel = result.sourceLabel;
       }
     }
 
@@ -557,6 +559,7 @@ class EnvironmentService {
     return EnvironmentData(
       settings: settings,
       weather: weatherSamples,
+      weatherSourceLabel: weatherSourceLabel,
       surface: runs,
       settlements: surfaceResult.settlements,
       snow: snowEstimates,
@@ -848,7 +851,16 @@ class EnvironmentService {
       mode: base.mode,
       hasWeatherBand: base.hasWeatherBand,
       outlook: first.outlook ?? second.outlook,
+      sourceLabel: _mergeSourceLabels(first.sourceLabel, second.sourceLabel),
     );
+  }
+
+  /// Один оператор — как есть; разные (пакеты ушли в резерв по-разному) —
+  /// перечисляем через плюс, чтобы подсказка не приписывала данные одному.
+  static String? _mergeSourceLabels(String? first, String? second) {
+    if (first == null) return second;
+    if (second == null || second == first) return first;
+    return '$first + $second';
   }
 
   /// Погода кэшируется по точкам, времени и источнику. Ошибки не кэшируются:

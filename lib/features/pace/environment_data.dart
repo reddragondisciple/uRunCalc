@@ -694,6 +694,7 @@ class EnvironmentData {
   const EnvironmentData({
     required this.settings,
     this.weather = const [],
+    this.weatherSourceLabel,
     this.surface = const [],
     this.settlements = const [],
     this.snow = const [],
@@ -709,10 +710,16 @@ class EnvironmentData {
 
   /// Версия JSON-кэша окружения. Старые записи не читаются: это производные
   /// данные, их дешевле пересчитать, чем показывать без новых полей.
-  static const int jsonSchemaVersion = 7;
+  static const int jsonSchemaVersion = 8;
 
   final EnvironmentSettings settings;
   final List<WeatherSample> weather;
+
+  /// Оператор, который фактически отдал погоду для этой сводки. Может
+  /// отличаться от [EnvironmentSettings.weatherSource], если выбранный
+  /// источник не ответил и сработал резервный. `null` — старые или
+  /// тестовые данные без сведений: показываем выбранный источник.
+  final String? weatherSourceLabel;
 
   /// Подробности вокруг старта: дни до него и день/ночь старта.
   final WeatherOutlook? outlook;
@@ -743,6 +750,7 @@ class EnvironmentData {
   EnvironmentData copyWith({
     EnvironmentSettings? settings,
     List<WeatherSample>? weather,
+    String? weatherSourceLabel,
     List<SurfaceRun>? surface,
     double? surfaceCoverage,
     double? rasterCoverage,
@@ -756,6 +764,7 @@ class EnvironmentData {
     return EnvironmentData(
       settings: settings ?? this.settings,
       weather: weather ?? this.weather,
+      weatherSourceLabel: weatherSourceLabel ?? this.weatherSourceLabel,
       surface: surface ?? this.surface,
       settlements: settlements,
       snow: snow,
@@ -831,6 +840,7 @@ class EnvironmentData {
     'schemaVersion': jsonSchemaVersion,
     'settings': settings.toJson(),
     'weather': [for (final sample in weather) _weatherToJson(sample)],
+    if (weatherSourceLabel != null) 'weatherSourceLabel': weatherSourceLabel,
     'surface': [for (final run in surface) _runToJson(run)],
     'settlements': [
       for (final run in settlements)
@@ -928,6 +938,9 @@ class EnvironmentData {
     return EnvironmentData(
       settings: EnvironmentSettings.tryFromJson(rawSettings),
       weather: weather,
+      weatherSourceLabel: raw['weatherSourceLabel'] is String
+          ? raw['weatherSourceLabel'] as String
+          : null,
       surface: surface,
       settlements: settlements,
       snow: snow,

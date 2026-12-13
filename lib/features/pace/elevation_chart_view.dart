@@ -278,7 +278,8 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
     );
     final weatherSource = data.environment == null
         ? null
-        : weatherSourceLabel(data.environment!.settings.weatherSource);
+        : data.environment!.weatherSourceLabel ??
+              weatherSourceLabel(data.environment!.settings.weatherSource);
 
     final samples = data.environment?.weather ?? const <WeatherSample>[];
     final hasWeather = samples.isNotEmpty;
