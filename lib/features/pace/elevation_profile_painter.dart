@@ -168,7 +168,8 @@ class ElevationProfilePainter extends CustomPainter {
 
   /// Красная метка «Резерв» в левом верхнем углу профиля.
   ///
-  /// Если угол занят погодной полосой, линией профиля или подписью ПП, метка
+  /// Если есть погодная полоса, метка стоит сразу под ней. Иначе — в левом
+  /// верхнем углу; если угол занят линией профиля или подписью ПП, метка
   /// уходит вниз — над подписями километров. Цвет остаётся заметным и там.
   void _paintBackupBadge(
     Canvas canvas,
@@ -191,34 +192,35 @@ class ElevationProfilePainter extends CustomPainter {
 
     const pad = 4.0;
     final topRect = Rect.fromLTWH(pad, pad, tp.width, tp.height);
-    final free = _backupBadgeTopFree(size, topRect, visible, xOf, yOf);
-    final bottom = size.height - tp.height - 2;
-    // Если снизу есть место над подписями километров, ставим там; в узкой
-    // встроенной полосе подписи уже некуда девать — прижимаем к низу.
-    final aboveLabels = size.height - 18 - tp.height;
-    final offset = free
-        ? const Offset(pad, pad)
-        : Offset(pad, aboveLabels >= 14 ? aboveLabels : bottom);
+    final bandHeight = _weatherBandHeight(size);
+    final offset = backupBadgeOffset(
+      size: size,
+      badgeSize: Size(tp.width, tp.height),
+      weatherBandHeight: bandHeight,
+      topLeftFree: _backupBadgeTopFree(topRect, visible, xOf, yOf),
+    );
     tp.paint(canvas, offset);
+  }
+
+  /// Высота погодной полосы, если она рисуется. `0` — полосы нет.
+  double _weatherBandHeight(Size size) {
+    final env = environment;
+    if (!showWeatherBand ||
+        env == null ||
+        !env.hasForecast ||
+        env.weather.isEmpty) {
+      return 0;
+    }
+    return math.min(18.0, size.height * 0.12);
   }
 
   /// Свободен ли левый верхний угол под метку резервного трека.
   bool _backupBadgeTopFree(
-    Size size,
     Rect rect,
     List<ProfilePoint> visible,
     double Function(double) xOf,
     double Function(double) yOf,
   ) {
-    final env = environment;
-    if (showWeatherBand &&
-        env != null &&
-        env.hasForecast &&
-        env.weather.isNotEmpty) {
-      final bandHeight = math.min(18.0, size.height * 0.12);
-      if (bandHeight > rect.top) return false;
-    }
-
     // Подписи ПП идут по верхнему краю от вертикальной линии.
     for (final marker in markers) {
       if (!marker.isCheckpoint || marker.label.isEmpty) continue;
@@ -578,6 +580,33 @@ class ElevationProfilePainter extends CustomPainter {
       old.showDistanceLabels != showDistanceLabels ||
       old.showBackupBadge != showBackupBadge ||
       old.hasElevation != hasElevation;
+}
+
+/// Смещение метки «Резерв» в координатах профиля.
+///
+/// Если есть погодная полоса, метка стоит сразу под ней. Иначе — в левом
+/// верхнем углу, если он свободен; занятый угол уводит метку вниз, над
+/// подписями километров.
+@visibleForTesting
+Offset backupBadgeOffset({
+  required Size size,
+  required Size badgeSize,
+  required double weatherBandHeight,
+  required bool topLeftFree,
+  double pad = 4,
+}) {
+  if (weatherBandHeight > 0) {
+    final bottom = size.height - badgeSize.height - 2;
+    return Offset(pad, math.max(0.0, math.min(weatherBandHeight + 2, bottom)));
+  }
+  if (topLeftFree) return Offset(pad, pad);
+  // В узкой встроенной полосе подписи километров уже некуда девать —
+  // прижимаем метку к нижнему краю.
+  final aboveLabels = size.height - 18 - badgeSize.height;
+  return Offset(
+    pad,
+    aboveLabels >= 14 ? aboveLabels : size.height - badgeSize.height - 2,
+  );
 }
 
 /// Данные для карты, собранные экраном таблицы.
