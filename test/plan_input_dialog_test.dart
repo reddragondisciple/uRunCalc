@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ultra_run_calc/core/app_strings.dart';
 import 'package:ultra_run_calc/features/gpx/plan_math.dart';
@@ -282,6 +283,39 @@ void main() {
       // Кнопка обнимает перенесённый текст, а не обрезает его.
       expect(buttonSize.height, greaterThan(textSize.height));
     }
+  });
+
+  testWidgets('перенесённая подпись режима рисуется полностью', (tester) async {
+    tester.view.physicalSize = const Size(200 * 2, 640 * 2);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+
+    await _openDialog(tester, onResult: (_) {});
+    expect(tester.takeException(), isNull);
+
+    final label = AppStrings.paceInputModeAdjusted;
+    final text = find.text(label);
+    final paragraph = tester.renderObject<RenderParagraph>(text);
+
+    // Строки не обрезаны: painter видит все переставленные строки.
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: 0, extentOffset: label.length),
+    );
+    expect(boxes.length, greaterThan(1));
+    for (final box in boxes) {
+      expect(box.right, lessThanOrEqualTo(paragraph.size.width + 0.5));
+      expect(box.bottom, lessThanOrEqualTo(paragraph.size.height + 0.5));
+    }
+    expect(paragraph.didExceedMaxLines, isFalse);
+
+    final button = find.ancestor(
+      of: text,
+      matching: find.byType(OutlinedButton),
+    );
+    expect(
+      tester.getSize(button).height,
+      greaterThanOrEqualTo(paragraph.size.height),
+    );
   });
 
   testWidgets('режим с поправкой: темп, стоянки и время', (tester) async {
