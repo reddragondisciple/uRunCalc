@@ -21,6 +21,7 @@ export 'features/tour/tour_config.dart'
     show debugUltraTourEnvironmentJson, debugUltraTourGpxContent;
 export 'features/pace/pace_view.dart'
     show
+        debugElevationLookupOverride,
         debugEnvironmentServiceOverride,
         debugPaceStateLoaderOverride,
         debugTrackFileStoreOverride,

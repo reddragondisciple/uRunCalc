@@ -43,5 +43,6 @@ flutter:
   assets:
     - assets/fonts/DejaVuSans.ttf
     - assets/fonts/DejaVuSans-Bold.ttf
+    - assets/images/save_as_gpx.jpg
     - assets/tour/grut_t100.gpx
     - assets/tour/grut_t100_environment.json

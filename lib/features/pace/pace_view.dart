@@ -21,6 +21,7 @@ import '../../widgets/blinking_cursor.dart';
 import '../backup/backup_dialog.dart';
 import '../cache/cache_dialog.dart';
 import '../gpx/checkpoint_matching.dart';
+import '../gpx/dem_elevation.dart';
 import '../gpx/elevation_format.dart';
 import '../gpx/elevation_profile.dart';
 import '../gpx/elevation_segments.dart';
@@ -78,6 +79,7 @@ import 'pace_state_codec.dart';
 import 'pace_state_controller.dart';
 import 'pace_table_data.dart';
 import 'plan_source.dart';
+import 'track_elevation_dialog.dart';
 import 'meteoblue_provider.dart';
 import 'raster_comparison_screen.dart';
 import 'weather_comparison_screen.dart';
@@ -205,6 +207,10 @@ debugPaceStateLoaderOverride;
 /// обновления без реальной сети.
 @visibleForTesting
 EnvironmentService? debugEnvironmentServiceOverride;
+
+/// Тестовая подмена получения примерных высот при импорте трека без `ele`.
+@visibleForTesting
+ElevationLookup? debugElevationLookupOverride;
 
 class PaceView extends StatefulWidget {
   const PaceView({

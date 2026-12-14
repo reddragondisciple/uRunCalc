@@ -52,6 +52,73 @@ extension _PaceMountainPart on _PaceViewState {
     }
   }
 
+  /// Запрашивает примерные высоты по рельефу и записывает их в GPX.
+  ///
+  /// Возвращает пересобранный трек и новое содержимое файла. При любой
+  /// ошибке показывает сообщение и возвращает `null`: импорт продолжится без
+  /// высот, как и до этой функции.
+  Future<({ParsedTrack parsed, String content})?> _addApproximateElevations(
+    ParsedTrack track,
+    String content,
+  ) async {
+    final lookup = debugElevationLookupOverride ?? ElevationLookup();
+    final ownsLookup = debugElevationLookupOverride == null;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const PopScope(
+          canPop: false,
+          child: AlertDialog(
+            content: Row(
+              children: [
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: 16),
+                Expanded(child: Text(AppStrings.paceTrackElevationFetching)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    try {
+      final samples = sampleDemPoints(track);
+      final heights = await lookup.lookup(samples);
+      if (!mounted) return null;
+
+      final allHeights = interpolateDemElevations(
+        samples: samples,
+        elevations: heights,
+        targetDistances: track.metrics.cumDist2d,
+      );
+      final rewritten = gpxWithElevations(content, allHeights);
+      final reparsed = await parseTrackFileAsync(
+        PickedTrackFile(name: 'track.gpx', content: rewritten),
+      );
+      if (!mounted) return null;
+      if (reparsed.parsed == null) {
+        throw GpxFormatException(
+          reparsed.error ?? AppStrings.paceTrackReadError,
+        );
+      }
+      return (parsed: reparsed.parsed!, content: rewritten);
+    } catch (error) {
+      debugPrint('uRunCalc: примерные высоты не получены: $error');
+      if (mounted) {
+        _showMessage(AppStrings.paceTrackElevationFailed);
+      }
+      return null;
+    } finally {
+      if (mounted) navigator.pop();
+      if (ownsLookup) lookup.close();
+    }
+  }
+
   /// Выбор основного/резервного слота. Сам трек пока не переключается:
   /// это сделает импорт (следующий шаг).
   Future<void> _chooseTrackSlot() async {
@@ -108,6 +175,22 @@ extension _PaceMountainPart on _PaceViewState {
       return;
     }
     var track = parsed.parsed!;
+    var content = picked.content;
+
+    // Трек без высот: предупреждаем до выбора режима импорта. Примерные
+    // высоты по рельефу можно запросить сразу; без них профиль будет ровным.
+    if (!track.track.hasElevation) {
+      final approximate = await showTrackNoElevationDialog(context);
+      if (approximate == null || !mounted) return;
+      if (approximate) {
+        final result = await _addApproximateElevations(track, content);
+        if (!mounted) return;
+        if (result != null) {
+          track = result.parsed;
+          content = result.content;
+        }
+      }
+    }
 
     // Трек начинается далеко от точки Start: спрашиваем, что считать стартом.
     final startOffset = trackStartOffsetMeters(track.track);
@@ -169,11 +252,7 @@ extension _PaceMountainPart on _PaceViewState {
       _controller.selectedDistance,
     );
     try {
-      await files.write(
-        distanceKey: key,
-        fileName: fileName,
-        content: picked.content,
-      );
+      await files.write(distanceKey: key, fileName: fileName, content: content);
     } catch (error) {
       debugPrint('uRunCalc: не удалось сохранить трек: $error');
       _showMessage(AppStrings.paceTrackReadError);

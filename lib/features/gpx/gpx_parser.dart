@@ -34,32 +34,12 @@ GpxTrack parseGpx(String source) {
 
   final waypoints = readGpxWaypoints(root);
 
-  List<List<XmlElement>>? segments;
-  XmlElement? trackElement;
-  for (final trk in _children(root, 'trk')) {
-    final candidates = [
-      for (final seg in _children(trk, 'trkseg'))
-        _children(seg, 'trkpt').toList(),
-    ];
-    if (candidates.any((points) => points.isNotEmpty)) {
-      segments = candidates;
-      trackElement = trk;
-      break;
-    }
-  }
-  // Suunto и другие планировщики часто отдают маршрут как `rte/rtept`,
-  // без `trk`. Для расчёта высот и покрытия такой файл подходит так же,
-  // как трек: времени в нём нет, поэтому hasTime останется false.
-  if (segments == null) {
-    final routes = [
-      for (final rte in _children(root, 'rte'))
-        _children(rte, 'rtept').toList(),
-    ];
-    if (routes.any((points) => points.isNotEmpty)) segments = routes;
-  }
-  if (segments == null) {
+  final selected = _selectTrackPoints(root);
+  if (selected == null) {
     throw const GpxFormatException('В файле нет трека с точками');
   }
+  final segments = selected.segments;
+  final trackElement = selected.track;
 
   final lats = <double>[];
   final lons = <double>[];
@@ -117,6 +97,108 @@ GpxTrack parseGpx(String source) {
     deviceTotalDistanceM: totals.distanceM,
     deviceTotalTimeSec: totals.timeSec,
   );
+}
+
+/// Выбирает точки первого трека с точками; если треков нет — `rte/rtept`.
+///
+/// Возвращает сегменты в порядке файла и сам `trk` (для `<extensions>`).
+/// `null` — в файле нет ни трека, ни маршрута с точками.
+({List<List<XmlElement>> segments, XmlElement? track})? _selectTrackPoints(
+  XmlElement root,
+) {
+  for (final trk in _children(root, 'trk')) {
+    final candidates = [
+      for (final seg in _children(trk, 'trkseg'))
+        _children(seg, 'trkpt').toList(),
+    ];
+    if (candidates.any((points) => points.isNotEmpty)) {
+      return (segments: candidates, track: trk);
+    }
+  }
+  // Suunto и другие планировщики часто отдают маршрут как `rte/rtept`,
+  // без `trk`. Для расчёта высот и покрытия такой файл подходит так же,
+  // как трек: времени в нём нет, поэтому hasTime останется false.
+  final routes = [
+    for (final rte in _children(root, 'rte')) _children(rte, 'rtept').toList(),
+  ];
+  if (routes.any((points) => points.isNotEmpty)) {
+    return (segments: routes, track: null);
+  }
+  return null;
+}
+
+/// Возвращает GPX с добавленными или заменёнными `<ele>` в точках трека.
+///
+/// [elevations] — по одной высоте на точку в порядке [parseGpx]: после
+/// отбрасывания битых координат и дубликатов ближе [gpxMinStepMeters].
+/// Остальные элементы, атрибуты и `<extensions>` сохраняются. Нужен для
+/// импорта: примерные высоты из рельефа записываются в сохранённый GPX.
+String gpxWithElevations(String source, List<double> elevations) {
+  if (source.length > gpxMaxBytes) {
+    throw const GpxFormatException('Файл больше 50 МБ');
+  }
+
+  final XmlDocument document;
+  try {
+    document = XmlDocument.parse(source);
+  } on XmlException catch (error) {
+    throw GpxFormatException('Не удалось разобрать XML: ${error.message}');
+  }
+
+  final root = document.rootElement;
+  if (root.name.local != 'gpx') {
+    throw const GpxFormatException('Это не GPX-файл');
+  }
+  final selected = _selectTrackPoints(root);
+  if (selected == null) {
+    throw const GpxFormatException('В файле нет трека с точками');
+  }
+
+  var index = 0;
+  for (final points in selected.segments) {
+    var hasPrevious = false;
+    var previousLat = 0.0;
+    var previousLon = 0.0;
+    for (final point in points) {
+      final lat = _number(point, 'lat');
+      final lon = _number(point, 'lon');
+      if (lat == null || lon == null) continue;
+      if (hasPrevious &&
+          haversineMeters(previousLat, previousLon, lat, lon) <
+              gpxMinStepMeters) {
+        continue;
+      }
+      if (index >= elevations.length) {
+        throw const GpxFormatException('Не хватает высот для точек трека');
+      }
+      final elevation = elevations[index++];
+      if (!elevation.isFinite) {
+        throw const GpxFormatException('Высота точки не является числом');
+      }
+      _setElevation(point, elevation);
+      hasPrevious = true;
+      previousLat = lat;
+      previousLon = lon;
+    }
+  }
+  if (index != elevations.length) {
+    throw const GpxFormatException('Высот больше, чем точек трека');
+  }
+
+  final result = document.toXmlString();
+  if (result.length > gpxMaxBytes) {
+    throw const GpxFormatException('Файл с высотами больше 50 МБ');
+  }
+  return result;
+}
+
+void _setElevation(XmlElement point, double elevation) {
+  final text = elevation.toStringAsFixed(1);
+  for (final child in _children(point, 'ele')) {
+    child.innerText = text;
+    return;
+  }
+  point.prepend(XmlElement(XmlName('ele'), [], [XmlText(text)]));
 }
 
 /// Итоги из `<extensions>` первого трека: `totalDistance`, `totalTime`.

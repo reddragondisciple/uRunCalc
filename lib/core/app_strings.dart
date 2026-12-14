@@ -1094,6 +1094,21 @@ class AppStrings {
   static const String paceTrackFileTooLarge =
       'Файл больше 50 МБ — выберите трек меньшего размера';
   static const String paceTrackParseErrorPrefix = 'Трек не загружен: ';
+  static const String paceTrackNoElevationTitle = 'В треке нет высот';
+  static const String paceTrackNoElevationWarning =
+      'Профиль будет условной ровной линией, а подъёмы и спуски не будут '
+      'учтены в плане.';
+  static const String paceTrackNoElevationHint =
+      'Трек с сохранёнными высотами (ELE) позволит точно показать и учесть '
+      'все подъёмы и спуски.';
+  static const String paceTrackNoElevationCheckbox =
+      'Получить примерные высоты';
+  static const String paceTrackNoElevationCheckboxHint =
+      'Open-Meteo / Copernicus DEM, около 90 м. Займёт несколько секунд.';
+  static const String paceTrackContinue = 'Продолжить';
+  static const String paceTrackElevationFetching = 'Получаем примерные высоты…';
+  static const String paceTrackElevationFailed =
+      'Не удалось получить примерные высоты. Трек сохранён без высот.';
   static const String paceTrackImportModeTitle = 'Что обновить из трека';
   static const String paceTrackImportFinishOnly = 'Только общую дистанцию';
   static const String paceTrackImportCheckpoints =

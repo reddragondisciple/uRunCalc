@@ -4,9 +4,13 @@ import 'dart:typed_data';
 
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ultra_run_calc/core/app_strings.dart';
+import 'package:ultra_run_calc/features/gpx/dem_elevation.dart';
+import 'package:ultra_run_calc/features/gpx/gpx_parser.dart';
 import 'package:ultra_run_calc/features/gpx/track_store.dart';
 import 'package:ultra_run_calc/main.dart';
 
@@ -161,6 +165,20 @@ String _gpxWithElevations(List<int> elevations) {
       '<trk><trkseg>$points</trkseg></trk></gpx>';
 }
 
+/// Тот же трек, но без `<ele>`: импорт должен спросить про высоты.
+String _gpxWithoutElevations(int count) {
+  final points = StringBuffer();
+  for (var i = 0; i < count; i++) {
+    final lat = 56.0 + i * 0.0045;
+    points.writeln(
+      '<trkpt lat="${lat.toStringAsFixed(4)}" lon="38.0"></trkpt>',
+    );
+  }
+  return '<?xml version="1.0" encoding="UTF-8"?>'
+      '<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">'
+      '<trk><trkseg>$points</trkseg></trk></gpx>';
+}
+
 Future<void> _pumpApp(
   WidgetTester tester,
   Map<String, dynamic> state, {
@@ -214,6 +232,7 @@ void main() {
     FileSelectorPlatform.instance = originalSelector;
     debugParseTrackSynchronously = false;
     debugTrackFileStoreOverride = null;
+    debugElevationLookupOverride = null;
   });
 
   testWidgets('primary import writes the track and enables mountain mode', (
@@ -233,6 +252,73 @@ void main() {
     expect(store.files[_fileKey('GRUT', 'T100', 'primary.gpx')], isNotNull);
     expect(find.byKey(const ValueKey('pace-elevation-label')), findsOneWidget);
     expect(find.text(AppStrings.paceTotalAscentLine('100')), findsOneWidget);
+  });
+
+  testWidgets('трек без высот спрашивает и сохраняет примерные высоты', (
+    tester,
+  ) async {
+    usePhoneSize(tester);
+    final store = _MemoryTrackStore(<String, String>{});
+    debugTrackFileStoreOverride = store;
+    FileSelectorPlatform.instance = _FakeFileSelector(
+      single: _gpxFile('no_ele.gpx', _gpxWithoutElevations(6)),
+    );
+    debugElevationLookupOverride = ElevationLookup(
+      client: MockClient((request) async {
+        final count = request.url.queryParameters['latitude']!
+            .split(',')
+            .length;
+        return http.Response(
+          jsonEncode({
+            'elevation': [for (var i = 0; i < count; i++) 100.0 + i * 10],
+          }),
+          200,
+        );
+      }),
+    );
+
+    await _pumpApp(tester, _state());
+    await _importGpx(tester, slot: 'primary');
+
+    // Сначала предупреждение о высотах, диалог режима ещё не открыт.
+    expect(find.text(AppStrings.paceTrackNoElevationTitle), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('track-elevation-hint-image')),
+      findsOneWidget,
+    );
+    expect(find.text(AppStrings.paceTrackImportModeTitle), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('track-elevation-continue')));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.paceTrackImportModeTitle), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('gpx-mode-finish')));
+    await tester.pumpAndSettle();
+
+    final saved = store.files[_fileKey('GRUT', 'T100', 'primary.gpx')]!;
+    final track = parseGpx(saved);
+    expect(track.hasElevation, isTrue);
+    expect(track.eles.every((value) => value.isFinite), isTrue);
+  });
+
+  testWidgets('отмена предупреждения не сохраняет трек без высот', (
+    tester,
+  ) async {
+    usePhoneSize(tester);
+    final store = _MemoryTrackStore(<String, String>{});
+    debugTrackFileStoreOverride = store;
+    FileSelectorPlatform.instance = _FakeFileSelector(
+      single: _gpxFile('no_ele.gpx', _gpxWithoutElevations(6)),
+    );
+
+    await _pumpApp(tester, _state());
+    await _importGpx(tester, slot: 'primary');
+
+    expect(find.text(AppStrings.paceTrackNoElevationTitle), findsOneWidget);
+    await tester.tap(find.text(AppStrings.cancel));
+    await tester.pumpAndSettle();
+
+    expect(store.files, isEmpty);
   });
 
   testWidgets('backup import plus slot switch reloads the other track', (
