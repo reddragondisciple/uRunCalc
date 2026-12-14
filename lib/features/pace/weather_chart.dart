@@ -277,18 +277,22 @@ double _degrees(double radians) => radians * 180 / math.pi;
 
 /// Скрыта ли влажность почвы в точке.
 ///
-/// Под морозом и слоем снега больше сантиметра модель меряет мёрзлый грунт:
-/// влажность почвы там недостоверна, и график её не показывает. Снег берётся
-/// из прогноза — [WeatherSample.snowDepthM], без поправок на урбанизацию.
+/// Под морозом и слоем снега больше сантиметра модель меряет мёрзлый грунт, а
+/// в оттепель 0…+10 °C сугроб глубже 10 см укрывает почву от прогрева:
+/// влажность в обоих случаях недостоверна, и график её не показывает. Снег
+/// берётся из прогноза — [WeatherSample.snowDepthM], без поправок на
+/// урбанизацию.
 bool soilMoistureHidden(WeatherSample sample) =>
     soilMoistureHiddenAt(tempC: sample.tempC, snowDepthM: sample.snowDepthM);
 
 /// То же для значений точки, где нет самого сэмпла (например, `WeatherReading`
 /// под тапом).
-bool soilMoistureHiddenAt({
-  required double tempC,
-  required double snowDepthM,
-}) => tempC < 0 && snowDepthM > 0.01;
+bool soilMoistureHiddenAt({required double tempC, required double snowDepthM}) {
+  // Мороз: даже тонкий слой снега означает мёрзлый грунт.
+  if (tempC < 0 && snowDepthM > 0.01) return true;
+  // Оттепель: почву скрывает уже основательный сугроб.
+  return tempC >= 0 && tempC <= 10 && snowDepthM > 0.10;
+}
 
 /// Глубина снега в точке после расчистки и укатки.
 ///

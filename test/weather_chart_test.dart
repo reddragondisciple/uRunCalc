@@ -241,7 +241,7 @@ void main() {
         isTrue,
       );
       expect(
-        soilMoistureHidden(_sample(km: 0, time: base, temp: 1, snowM: 0.5)),
+        soilMoistureHidden(_sample(km: 0, time: base, temp: 1, snowM: 0.005)),
         isFalse,
       );
       // Ровно 1 см — ещё не сугроб: порог строгий.
@@ -256,6 +256,31 @@ void main() {
       // на сырой прогноз.
       final sample = _sample(km: 1, time: base, temp: -3, snowM: 0.2);
       expect(soilMoistureHidden(sample), isTrue);
+    });
+
+    test('в оттепель 0…+10 °C скрывается при снеге глубже 10 см', () {
+      for (final temp in [0.0, 5.0, 10.0]) {
+        expect(
+          soilMoistureHidden(
+            _sample(km: 0, time: base, temp: temp, snowM: 0.11),
+          ),
+          isTrue,
+          reason: 'T = $temp °C',
+        );
+      }
+      // Ровно 10 см и за пределами оттепели почва остаётся.
+      expect(
+        soilMoistureHidden(_sample(km: 0, time: base, temp: 5, snowM: 0.1)),
+        isFalse,
+      );
+      expect(
+        soilMoistureHidden(_sample(km: 0, time: base, temp: -2, snowM: 0.2)),
+        isTrue,
+      );
+      expect(
+        soilMoistureHidden(_sample(km: 0, time: base, temp: 10.1, snowM: 0.2)),
+        isFalse,
+      );
     });
   });
 
