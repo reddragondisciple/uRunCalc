@@ -36,6 +36,7 @@ class ElevationChartData {
     this.manualMarks = const <ManualCoverageMark>[],
     this.flatPaceSecPerKm = 360,
     this.isBackupTrack = false,
+    this.hasElevation = true,
     this.onMap,
   });
 
@@ -66,6 +67,9 @@ class ElevationChartData {
 
   /// Активен резервный слот трека: на профиле красная метка «Резерв».
   final bool isBackupTrack;
+
+  /// В треке есть настоящие высоты. `false` — профиль условный, ровный.
+  final bool hasElevation;
 
   /// Открыть карту трека. `null` — кнопки карты нет.
   final VoidCallback? onMap;
@@ -481,6 +485,20 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
             ],
           ),
         ),
+        if (hasData && !data.hasElevation)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                AppStrings.elevationChartNoElevationNote,
+                key: const ValueKey('elevation-chart-no-elevation'),
+                style: detailStyle?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
         if (weather != null && !showGraph)
           weatherLine(
             AppStrings.elevationChartWeather(
@@ -572,10 +590,12 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                AppStrings.elevationChartSummary(
-                  ascent: formatElevationMeters(data.totalAscentM),
-                  descent: formatElevationMeters(data.totalDescentM),
-                ),
+                data.hasElevation
+                    ? AppStrings.elevationChartSummary(
+                        ascent: formatElevationMeters(data.totalAscentM),
+                        descent: formatElevationMeters(data.totalDescentM),
+                      )
+                    : AppStrings.elevationChartSummaryNoElevation,
                 key: const ValueKey('elevation-chart-summary'),
                 style: detailStyle,
               ),
@@ -628,11 +648,13 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                   constraints.maxHeight * 0.70,
                   maxGraph,
                 );
-                final climbBand = dominantClimbBand(
-                  data.profile,
-                  fromKm: _fromKm,
-                  toKm: _toKm,
-                );
+                final climbBand = data.hasElevation
+                    ? dominantClimbBand(
+                        data.profile,
+                        fromKm: _fromKm,
+                        toKm: _toKm,
+                      )
+                    : null;
                 return Column(
                   children: [
                     SizedBox(
@@ -690,6 +712,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                                   showWeatherBand: false,
                                   showDistanceLabels: false,
                                   showBackupBadge: data.isBackupTrack,
+                                  hasElevation: data.hasElevation,
                                 ),
                               ),
                             );
@@ -754,6 +777,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                               surfaceRuns: data.surfaceRuns,
                               manualMarks: data.manualMarks,
                               showBackupBadge: data.isBackupTrack,
+                              hasElevation: data.hasElevation,
                             ),
                           ),
                         );
@@ -768,14 +792,22 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  AppStrings.elevationChartPoint(
-                    km: touch.km.toStringAsFixed(2),
-                    ele: touch.eleM.round().toString(),
-                    grade: '${(touch.gradeFraction * 100).toStringAsFixed(1)}%',
-                    surface: touchRun == null
-                        ? null
-                        : surfaceTypeLabel(touchRun.type),
-                  ),
+                  data.hasElevation
+                      ? AppStrings.elevationChartPoint(
+                          km: touch.km.toStringAsFixed(2),
+                          ele: touch.eleM.round().toString(),
+                          grade:
+                              '${(touch.gradeFraction * 100).toStringAsFixed(1)}%',
+                          surface: touchRun == null
+                              ? null
+                              : surfaceTypeLabel(touchRun.type),
+                        )
+                      : AppStrings.elevationChartPointNoElevation(
+                          km: touch.km.toStringAsFixed(2),
+                          surface: touchRun == null
+                              ? null
+                              : surfaceTypeLabel(touchRun.type),
+                        ),
                   key: const ValueKey('elevation-chart-touch'),
                 ),
               ),

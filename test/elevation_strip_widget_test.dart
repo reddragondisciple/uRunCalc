@@ -14,14 +14,13 @@ import 'elevation_row_widget_test.dart' show usePhoneSize;
 ///
 /// Нужен, чтобы колонка ПП №5 (94 км) попадала внутрь трека и фокус окна
 /// действительно отличался от «всей дистанции».
-String _longGpx() {
+String _longGpx({bool withElevation = true}) {
   final points = StringBuffer();
   for (var i = 0; i < 210; i++) {
     final lat = 56.0 + i * 0.0045;
-    final ele = 300 + (i * 37) % 200;
+    final ele = withElevation ? '<ele>${300 + (i * 37) % 200}</ele>' : '';
     points.writeln(
-      '<trkpt lat="${lat.toStringAsFixed(4)}" lon="38.0">'
-      '<ele>$ele</ele></trkpt>',
+      '<trkpt lat="${lat.toStringAsFixed(4)}" lon="38.0">$ele</trkpt>',
     );
   }
   return '<?xml version="1.0" encoding="UTF-8"?>'
@@ -29,26 +28,27 @@ String _longGpx() {
       '<trk><trkseg>$points</trkseg></trk></gpx>';
 }
 
-Map<String, dynamic> _trackMeta() => {
+Map<String, dynamic> _trackMeta({bool hasElevation = true}) => {
   'relativePath': 'primary.gpx',
   'originalName': 'long.gpx',
   'importedAtMs': 1,
   'points': 210,
   'lengthM': 104000,
-  'ascentM': 5000,
-  'descentM': 5000,
-  'hasElevation': true,
+  'ascentM': hasElevation ? 5000 : 0,
+  'descentM': hasElevation ? 5000 : 0,
+  'hasElevation': hasElevation,
   'offsetM': 0,
 };
 
-Map<String, dynamic> _tracks() => {
+Map<String, dynamic> _tracks({bool hasElevation = true}) => {
   'active': 'primary',
-  'primary': _trackMeta(),
+  'primary': _trackMeta(hasElevation: hasElevation),
 };
 
 Map<String, dynamic> _table({
   bool mountain = true,
   bool withTrack = true,
+  bool hasElevation = true,
   int columns = 8,
 }) {
   const distances = ['0', '11', '18.8', '30', '70.2', '94', '102.2', '109.5'];
@@ -62,13 +62,17 @@ Map<String, dynamic> _table({
     'notes': List.filled(columns, ''),
     'water': List.filled(columns, ''),
     'food': List.filled(columns, ''),
-    'mountain': {'enabled': mountain, if (withTrack) 'tracks': _tracks()},
+    'mountain': {
+      'enabled': mountain,
+      if (withTrack) 'tracks': _tracks(hasElevation: hasElevation),
+    },
   };
 }
 
 Map<String, dynamic> _state({
   bool mountain = true,
   bool withTrack = true,
+  bool hasElevation = true,
   Map<String, dynamic>? tables,
 }) => {
   'events': [
@@ -84,7 +88,13 @@ Map<String, dynamic> _state({
   'tables':
       tables ??
       {
-        'GRUT': {'T100': _table(mountain: mountain, withTrack: withTrack)},
+        'GRUT': {
+          'T100': _table(
+            mountain: mountain,
+            withTrack: withTrack,
+            hasElevation: hasElevation,
+          ),
+        },
       },
 };
 
@@ -140,6 +150,7 @@ Future<void> _pumpApp(WidgetTester tester, Map<String, dynamic> state) async {
 Future<void> _pumpWithTrack(
   WidgetTester tester, {
   Map<String, dynamic>? state,
+  bool hasElevation = true,
   Size size = const Size(390, 844),
 }) async {
   if (size == const Size(390, 844)) {
@@ -151,10 +162,12 @@ Future<void> _pumpWithTrack(
     addTearDown(tester.view.resetDevicePixelRatio);
   }
   debugTrackFileStoreOverride = _MemoryTrackStore({
-    '${trackDistanceKey('GRUT', 'T100')}/primary.gpx': _longGpx(),
+    '${trackDistanceKey('GRUT', 'T100')}/primary.gpx': _longGpx(
+      withElevation: hasElevation,
+    ),
   });
   addTearDown(() => debugTrackFileStoreOverride = null);
-  await _pumpApp(tester, state ?? _state());
+  await _pumpApp(tester, state ?? _state(hasElevation: hasElevation));
 }
 
 final Finder _strip = find.byKey(const ValueKey('pace-elevation-chart-inline'));
@@ -183,6 +196,19 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('pace-elevation-1')));
     await tester.pumpAndSettle();
     expect(_strip, findsNothing);
+  });
+
+  testWidgets('трек без высот раскрывает полосу с ровной линией', (
+    tester,
+  ) async {
+    await _pumpWithTrack(tester, hasElevation: false);
+
+    await tester.tap(find.byKey(const ValueKey('pace-elevation-1')));
+    await tester.pumpAndSettle();
+
+    expect(_strip, findsOneWidget);
+    expect(find.text(AppStrings.elevationChartNoData), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('раскрытие полосы даёт виброотклик', (tester) async {

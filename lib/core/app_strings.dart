@@ -686,6 +686,10 @@ class AppStrings {
   static const String elevationChartTitle = 'Профиль трассы';
   static const String elevationChartBackup = 'Резерв';
   static const String elevationChartNoData = 'Нет данных о высоте';
+  static const String elevationChartNoElevationNote =
+      'Высота в треке не указана — линия условная';
+  static const String elevationChartSummaryNoElevation =
+      'Набор и сброс не рассчитаны: в треке нет высот';
   static const String elevationChartWholeDistance = '← вся дистанция';
   static const String elevationChartClose = 'Закрыть';
   static const String elevationChartHint =
@@ -702,6 +706,13 @@ class AppStrings {
     required String grade,
     String? surface,
   }) => '$km км · $ele м · $grade${surface == null ? '' : ' · $surface'}';
+
+  static String elevationChartPointNoElevation({
+    required String km,
+    String? surface,
+  }) =>
+      '$km км · высота не указана'
+      '${surface == null ? '' : ' · $surface'}';
 
   static String elevationChartWeather({
     required String time,

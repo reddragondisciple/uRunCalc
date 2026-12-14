@@ -32,6 +32,7 @@ class PrintTableData {
     this.totalAscent = '',
     this.totalDescent = '',
     this.profile = const [],
+    this.hasElevation = true,
     this.elevationKms = const [],
   });
 
@@ -71,6 +72,10 @@ class PrintTableData {
 
   /// Профиль высот для карты. Пустой список — карту не печатаем.
   final List<ProfilePoint> profile;
+
+  /// В треке есть настоящие высоты. `false` — профиль рисуется условной
+  /// ровной линией без подписей метров.
+  final bool hasElevation;
 
   /// Километраж колонок от старта. Нужен для маркеров и диапазона страницы.
   final List<double> elevationKms;
@@ -427,6 +432,7 @@ pw.Widget _elevationChart(
         toKm: range.toKm,
         markers: markers,
         font: pdfFont,
+        hasElevation: data.hasElevation,
       ),
     ),
   );
@@ -452,6 +458,7 @@ void _paintElevationChart({
   required double toKm,
   required List<_ChartMarker> markers,
   required PdfFont font,
+  required bool hasElevation,
 }) {
   if (profile.isEmpty || toKm <= fromKm || size.x <= 0 || size.y <= 0) {
     return;
@@ -469,19 +476,25 @@ void _paintElevationChart({
   final rangeE = math.max(1.0, topE - floorE);
 
   double xOf(double km) => (km - fromKm) / (toKm - fromKm) * size.x;
-  double yOf(double ele) => (ele - floorE) / rangeE * size.y;
+  double yOf(double ele) =>
+      hasElevation ? (ele - floorE) / rangeE * size.y : size.y * 0.5;
 
-  // Сетка: светлее графика, чтобы не конкурировать с линией высот.
+  // Сетка: светлее графика, чтобы не конкурировать с линией высот. Без
+  // высот подписывать нечего — оставляем только километровую сетку.
   const gridColor = PdfColorGrey(0.82);
   canvas.setFillColor(const PdfColorGrey(0.35));
-  for (
-    var elevation = floorE;
-    elevation <= topE + 0.001;
-    elevation += altStep
-  ) {
-    final y = yOf(elevation);
-    _strokeLine(canvas, gridColor, 0.4, 0, y, size.x, y);
-    canvas.drawString(font, 6, '${elevation.round()}', 2, y + 1);
+  if (hasElevation) {
+    for (
+      var elevation = floorE;
+      elevation <= topE + 0.001;
+      elevation += altStep
+    ) {
+      final y = yOf(elevation);
+      _strokeLine(canvas, gridColor, 0.4, 0, y, size.x, y);
+      canvas.drawString(font, 6, '${elevation.round()}', 2, y + 1);
+    }
+  } else {
+    _strokeLine(canvas, gridColor, 0.4, 0, size.y * 0.5, size.x, size.y * 0.5);
   }
 
   final kmStep = _distanceStep(toKm - fromKm);

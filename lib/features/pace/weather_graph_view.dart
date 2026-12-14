@@ -52,7 +52,7 @@ class WeatherGraph extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final samples = environment?.weather ?? const <WeatherSample>[];
-    if (samples.isEmpty) {
+    if (samples.isEmpty || toKm <= fromKm) {
       return Center(
         child: Text(
           AppStrings.weatherGraphNoData,

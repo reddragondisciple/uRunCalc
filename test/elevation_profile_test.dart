@@ -35,9 +35,25 @@ void main() {
   });
 
   group('buildElevationProfile', () {
-    test('без высот профиля нет', () {
+    test('без высот профиль ровный и покрывает всю дистанцию', () {
       final parsed = _parsedFrom('test/fixtures/no_ele.gpx');
-      expect(buildElevationProfile(parsed), isEmpty);
+      final profile = buildElevationProfile(parsed, maxPoints: 100);
+      expect(profile, isNotEmpty);
+      expect(profile.length, lessThanOrEqualTo(100));
+      expect(profile.first.km, closeTo(0, 0.01));
+      expect(profile.last.km, closeTo(parsed.lengthKm, 0.01));
+      expect(profile.every((p) => p.eleM == 0), isTrue);
+      expect(profile.every((p) => p.gradeFraction == 0), isTrue);
+    });
+
+    test('без высот профиль не зависит от D+/D− трека', () {
+      final parsed = _parsedFrom('test/fixtures/no_ele.gpx');
+      final profile = buildElevationProfile(
+        parsed,
+        maxPoints: 40,
+        fallbackElevationM: 150,
+      );
+      expect(profile.every((p) => p.eleM == 150), isTrue);
     });
 
     test('на холме профиль покрывает всю дистанцию от 0 до конца', () {

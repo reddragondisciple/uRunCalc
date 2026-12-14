@@ -151,7 +151,8 @@ extension _PacePrintPart on _PaceViewState {
       totalDescent: elevation == null
           ? ''
           : formatElevationMeters(elevation.totalDescentM),
-      profile: _hasElevationData ? _elevationProfile() : const [],
+      profile: _elevationProfile(),
+      hasElevation: _hasElevationData,
       elevationKms: [
         for (var index = 0; index < _columns; index++)
           parseDecimal(_tableDistances[index]) ?? 0,

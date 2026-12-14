@@ -681,8 +681,12 @@ extension _PaceMountainPart on _PaceViewState {
     return value;
   }
 
-  /// Есть ли по текущему треку высоты, которыми можно поделиться в таблице.
+  /// Есть ли по текущему треку настоящие высоты для D+/D− и GAP.
   bool get _hasElevationData => _loadedTrack?.track.hasElevation ?? false;
+
+  /// Есть ли трек, для которого можно нарисовать профиль. Без высот профиль
+  /// условный и ровный, но диапазон километража у него настоящий.
+  bool get _hasProfileData => (_loadedTrack?.track.length ?? 0) >= 2;
 
   /// Профиль для карты строится один раз на трек: открытие окна и встроенная
   /// полоса используют один и тот же список точек.
@@ -1113,24 +1117,28 @@ extension _PaceMountainPart on _PaceViewState {
       break;
     }
 
-    final profile =
-        identical(_cachedProfileTrack, parsed) && _cachedProfile != null
-        ? _cachedProfile!
-        : buildElevationProfile(parsed, maxPoints: 1000);
-    final profilePoint = nearestProfilePoint(profile, km);
-    if (profilePoint != null) {
-      rows.add(
-        TrackMapInfoRow(
-          AppStrings.trackMapPointElevation,
-          '${profilePoint.eleM.round()} м',
-        ),
-      );
-      rows.add(
-        TrackMapInfoRow(
-          AppStrings.trackMapPointGrade,
-          '${(profilePoint.gradeFraction * 100).toStringAsFixed(1)}%',
-        ),
-      );
+    // Без высот уклон и абсолютная высота не определены: условную ровную
+    // линию профиля на карте не показываем как измерение.
+    if (parsed.track.hasElevation) {
+      final profile =
+          identical(_cachedProfileTrack, parsed) && _cachedProfile != null
+          ? _cachedProfile!
+          : buildElevationProfile(parsed, maxPoints: 1000);
+      final profilePoint = nearestProfilePoint(profile, km);
+      if (profilePoint != null) {
+        rows.add(
+          TrackMapInfoRow(
+            AppStrings.trackMapPointElevation,
+            '${profilePoint.eleM.round()} м',
+          ),
+        );
+        rows.add(
+          TrackMapInfoRow(
+            AppStrings.trackMapPointGrade,
+            '${(profilePoint.gradeFraction * 100).toStringAsFixed(1)}%',
+          ),
+        );
+      }
     }
 
     final environment = _environmentData;
@@ -1407,9 +1415,11 @@ extension _PaceMountainPart on _PaceViewState {
   /// Данные для профиля трассы по текущему треку и дистанциям.
   ElevationChartData _elevationChartData({bool includeStartLabel = true}) {
     final elevation = _elevationSegments;
+    final parsed = _loadedTrack;
     final kms = <double?>[for (final v in _tableDistances) parseDecimal(v)];
     return ElevationChartData(
       profile: _elevationProfile(),
+      hasElevation: parsed?.track.hasElevation ?? false,
       markers: [
         for (var i = 0; i < kms.length; i++)
           ?_elevationMarker(i, kms[i], includeStartLabel: includeStartLabel),
@@ -1457,10 +1467,11 @@ extension _PaceMountainPart on _PaceViewState {
     );
   }
 
-  /// Раскрывает/сворачивает встроенную полосу профиля. Без трека с высотами
-  /// полоса не раскрывается: в окне останется «нет данных».
+  /// Раскрывает/сворачивает встроенную полосу профиля. Без трека полоса не
+  /// раскрывается: в окне останется «нет данных». Трек без высот даёт ровную
+  /// условную линию на всю дистанцию.
   void _toggleElevationRow() {
-    if (!_hasElevationData) return;
+    if (!_hasProfileData) return;
     _hideKeyboard();
     unawaited(HapticFeedback.selectionClick());
     _update(() => _elevationRowOpen = !_elevationRowOpen, persist: false);
@@ -1521,6 +1532,7 @@ extension _PaceMountainPart on _PaceViewState {
                     markers: data.markers,
                     environment: _environmentData,
                     showBackupBadge: data.isBackupTrack,
+                    hasElevation: data.hasElevation,
                   ),
                 )
               : Center(

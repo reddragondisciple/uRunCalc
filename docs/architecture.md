@@ -165,7 +165,9 @@ IO LULC 2021 и погода на дату тура. GPX — из слота T10
 - `parsed_track.dart`, `gpx_track.dart` — модель трека;
 - `track_metrics.dart` — расстояния, скорости, сегменты;
 - `elevation_profile.dart`, `elevation_segments.dart`,
-  `elevation_format.dart` — профиль, D+/D− и форматирование;
+  `elevation_format.dart` — профиль, D+/D− и форматирование. Для трека без
+  `ele` профиль синтетический и ровный: он сохраняет диапазон километража
+  для погодного графика, но не участвует в D+/D− и GAP;
 - `checkpoint_matching.dart`, `checkpoint_names.dart` — сопоставление
   чекпойнтов из `wpt` и границ `trkseg`;
 - `plan_math.dart` — GAP/Minetti, опоры плана и пересчёт;

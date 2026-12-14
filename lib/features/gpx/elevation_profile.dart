@@ -46,19 +46,31 @@ GradeBand gradeBand(double gradeFraction) {
 /// сохраняем минимум и максимум высоты (в порядке следования), чтобы пики
 /// не сглаживались. Уклон считается по сырому треку в окне [gradeWindowM].
 ///
-/// Для трека без высот возвращает пустой список.
+/// Для трека без высот возвращает ровный профиль на [fallbackElevationM]:
+/// так график сохраняет диапазон километража, а погодный график продолжает
+/// работать. Высота такой линии условна и не участвует в D+/D−.
 List<ProfilePoint> buildElevationProfile(
   ParsedTrack parsed, {
   int maxPoints = 1000,
+  double fallbackElevationM = 0,
 }) {
   final track = parsed.track;
-  if (!track.hasElevation || track.length < 2 || maxPoints < 2) {
+  if (track.length < 2 || maxPoints < 2) {
     return const [];
   }
   final metrics = parsed.metrics;
   final cum = metrics.cumDist2d;
   final total = cum.last;
   if (total <= 0) return const [];
+
+  if (!track.hasElevation) {
+    return _flatProfile(
+      parsed,
+      total: total,
+      maxPoints: maxPoints,
+      elevationM: fallbackElevationM,
+    );
+  }
 
   // Бакеты по расстоянию: не больше maxPoints/2 бакетов, в каждом min и max.
   final buckets = math.max(1, maxPoints ~/ 2);
@@ -85,6 +97,31 @@ List<ProfilePoint> buildElevationProfile(
     for (final i in ordered.toSet()) {
       out.add(_pointAt(parsed, i));
     }
+  }
+  return out;
+}
+
+/// Ровный профиль для трека без высот: точки по всей 2D-дистанции.
+///
+/// Километраж считается от `Start`, как и у обычного профиля. Число точек
+/// достаточно, чтобы любой сегмент таблицы попадал между соседними точками.
+List<ProfilePoint> _flatProfile(
+  ParsedTrack parsed, {
+  required double total,
+  required int maxPoints,
+  required double elevationM,
+}) {
+  final count = math.min(maxPoints, math.max(2, maxPoints ~/ 2));
+  final out = <ProfilePoint>[];
+  for (var i = 0; i < count; i++) {
+    final distanceM = total * i / (count - 1);
+    out.add(
+      ProfilePoint(
+        km: parsed.distanceFromStartM(distanceM) / 1000,
+        eleM: elevationM,
+        gradeFraction: 0,
+      ),
+    );
   }
   return out;
 }

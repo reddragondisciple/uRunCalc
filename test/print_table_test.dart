@@ -95,4 +95,32 @@ void main() {
       expect(String.fromCharCodes(portrait.take(4)), '%PDF');
     },
   );
+
+  test('buildTablePdf draws a flat profile without elevation', () async {
+    final data = PrintTableData(
+      event: 'GRUT · T100',
+      columns: const ['Start', '1', '2', 'Finish'],
+      times: const ['05:00', '07:00', '08:00', '23:00'],
+      distances: const ['0', '11', '18.8', '109.5'],
+      segmentPaces: const ['PACE', '10:54', '12:48', '15:30'],
+      planTimes: const ['05:00', '07:00', '08:00', '23:00'],
+      planPaces: const ['PACE', '10:54', '12:48', '15:30'],
+      water: const ['', '500 мл', '1 л', ''],
+      food: const ['', 'гель', 'батончик', ''],
+      limitTime: '18:00',
+      limitPace: '9:51',
+      plannedPace: '9:51',
+      plannedTime: '18:00',
+      activeTrack: 'Основной',
+      hasElevation: false,
+      elevationKms: const [0, 11, 18.8, 109.5],
+      profile: const [
+        ProfilePoint(km: 0, eleM: 0, gradeFraction: 0),
+        ProfilePoint(km: 109.5, eleM: 0, gradeFraction: 0),
+      ],
+    );
+
+    final pdf = await buildTablePdf(data, landscape: false);
+    expect(String.fromCharCodes(pdf.take(4)), '%PDF');
+  });
 }

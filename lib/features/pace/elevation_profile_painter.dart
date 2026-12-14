@@ -27,6 +27,7 @@ class ElevationProfilePainter extends CustomPainter {
     this.showWeatherBand = true,
     this.showDistanceLabels = true,
     this.showBackupBadge = false,
+    this.hasElevation = true,
   });
 
   final List<ProfilePoint> profile;
@@ -62,6 +63,10 @@ class ElevationProfilePainter extends CustomPainter {
   /// Активен резервный слот: в углу профиля красная метка «Резерв».
   final bool showBackupBadge;
 
+  /// В треке есть настоящие высоты. `false` — рисуем условную ровную линию
+  /// по центру и не подписываем выдуманные метры.
+  final bool hasElevation;
+
   @override
   void paint(Canvas canvas, Size size) {
     if (profile.isEmpty || toKm <= fromKm) return;
@@ -80,8 +85,12 @@ class ElevationProfilePainter extends CustomPainter {
     final rangeE = math.max(1.0, topE - floorE);
 
     double xOf(double km) => (km - fromKm) / (toKm - fromKm) * size.width;
-    double yOf(double ele) =>
-        size.height - (ele - floorE) / rangeE * size.height;
+    // Без высот линия условная: ставим её по центру, а не у нижнего края,
+    // где она сливается с покрытием и подписями километров.
+    final flatLineY = size.height * 0.5;
+    double yOf(double ele) => hasElevation
+        ? size.height - (ele - floorE) / rangeE * size.height
+        : flatLineY;
 
     canvas.save();
     canvas.clipRect(Offset.zero & size);
@@ -104,7 +113,17 @@ class ElevationProfilePainter extends CustomPainter {
       canvas.drawPath(path, Paint()..color = fill.withValues(alpha: 0.30));
     }
 
-    _paintGrid(canvas, size, floorE, topE, altStep, xOf, yOf);
+    _paintGrid(
+      canvas,
+      size,
+      floorE,
+      topE,
+      altStep,
+      xOf,
+      yOf,
+      showAltitudeAxis: hasElevation,
+      flatLineY: hasElevation ? null : flatLineY,
+    );
 
     // Низ графика: болото, мокрость и линия покрытия.
     _paintSurfaceOverlays(canvas, size, xOf);
@@ -429,15 +448,26 @@ class ElevationProfilePainter extends CustomPainter {
     double topE,
     double altStep,
     double Function(double) xOf,
-    double Function(double) yOf,
-  ) {
+    double Function(double) yOf, {
+    required bool showAltitudeAxis,
+    double? flatLineY,
+  }) {
     final grid = Paint()
       ..color = Colors.white24
       ..strokeWidth = 1;
-    for (var e = floorE; e <= topE + 0.001; e += altStep) {
-      final y = yOf(e);
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-      _text(canvas, '${e.round()}', Offset(2, y - 12), 10);
+    if (showAltitudeAxis) {
+      for (var e = floorE; e <= topE + 0.001; e += altStep) {
+        final y = yOf(e);
+        canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+        _text(canvas, '${e.round()}', Offset(2, y - 12), 10);
+      }
+    } else if (flatLineY != null) {
+      // Одна опорная линия без подписи метров: высота в треке неизвестна.
+      canvas.drawLine(
+        Offset(0, flatLineY),
+        Offset(size.width, flatLineY),
+        grid,
+      );
     }
     final kmStep = distanceGridStep(toKm - fromKm);
     final firstKm = (fromKm / kmStep).ceil() * kmStep;
@@ -546,7 +576,8 @@ class ElevationProfilePainter extends CustomPainter {
       old.fillColor != fillColor ||
       old.showWeatherBand != showWeatherBand ||
       old.showDistanceLabels != showDistanceLabels ||
-      old.showBackupBadge != showBackupBadge;
+      old.showBackupBadge != showBackupBadge ||
+      old.hasElevation != hasElevation;
 }
 
 /// Данные для карты, собранные экраном таблицы.

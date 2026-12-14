@@ -5,6 +5,7 @@ import 'package:ultra_run_calc/features/gpx/elevation_profile.dart';
 import 'package:ultra_run_calc/features/map/manual_coverage_mark.dart';
 import 'package:ultra_run_calc/features/pace/elevation_chart_view.dart';
 import 'package:ultra_run_calc/features/pace/environment_data.dart';
+import 'package:ultra_run_calc/features/pace/weather_graph_view.dart';
 
 /// Профиль 0–20 км: подъём, плато, спуск.
 ElevationChartData _data({
@@ -16,13 +17,19 @@ ElevationChartData _data({
   double totalAscentM = 400,
   double totalDescentM = 0,
   bool isBackupTrack = false,
+  bool hasElevation = true,
 }) {
   final profile = <ProfilePoint>[
     for (var i = 0; i <= 40; i++)
-      ProfilePoint(km: i * 0.5, eleM: 100 + i * 10.0, gradeFraction: 0.05),
+      ProfilePoint(
+        km: i * 0.5,
+        eleM: hasElevation ? 100 + i * 10.0 : 0,
+        gradeFraction: hasElevation ? 0.05 : 0,
+      ),
   ];
   return ElevationChartData(
     profile: profile,
+    hasElevation: hasElevation,
     markers:
         markers ??
         const [
@@ -193,6 +200,37 @@ void main() {
       expect(find.text(AppStrings.elevationChartTitle), findsOneWidget);
       expect(find.byType(BottomSheet), findsNothing);
       expect(find.byType(CustomPaint), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('без высот рисует условный профиль и погодный график', (
+      tester,
+    ) async {
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(
+          environment: _environment(),
+          hasElevation: false,
+          totalAscentM: 0,
+        ),
+      );
+
+      expect(
+        find.byKey(const ValueKey('elevation-chart-no-elevation')),
+        findsOneWidget,
+      );
+      expect(find.text(AppStrings.elevationChartNoData), findsNothing);
+
+      await tester.tap(
+        find.byKey(const ValueKey('elevation-chart-weather-mode')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('weather-graph-canvas')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     });
 
@@ -1167,6 +1205,29 @@ void main() {
         apparentTemperatureColor(-15),
         isNot(apparentTemperatureColor(35)),
       );
+    });
+  });
+
+  group('погодный график', () {
+    testWidgets('нулевой диапазон показывает заглушку', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: WeatherGraph(
+              environment: _environment(),
+              fromKm: 5,
+              toKm: 5,
+              checkpoints: const [],
+              touchKm: null,
+              onTouchKm: (_) {},
+              onSwipeBack: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(AppStrings.weatherGraphNoData), findsOneWidget);
     });
   });
 }

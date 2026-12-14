@@ -214,8 +214,9 @@ extension _PaceTablePart on _PaceViewState {
         // режимах, поэтому подписи и высоты строятся от одного списка рядов.
         final elevationOn = _mountainEnabled;
         // Полоса профиля раскрывается под блоком высот, как ряд стоянок.
-        // Без трека с высотами не раскрываем: показывать нечего.
-        final stripOn = elevationOn && _elevationRowOpen && _hasElevationData;
+        // Без трека не раскрываем: показывать нечего. Трек без высот даёт
+        // ровную условную линию на всю дистанцию.
+        final stripOn = elevationOn && _elevationRowOpen && _hasProfileData;
         // Ряд стоянок раскрывается строкой под «Плановым темпом» (§7.4).
         final stopsOn = _stopsRowOpen ? 1 : 0;
         final compactLabels = <String>[
