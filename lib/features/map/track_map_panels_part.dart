@@ -211,6 +211,14 @@ extension _TrackMapPanelsPart on _TrackMapScreenState {
     );
   }
 
+  /// Нижние кнопки карты: линейка, под ней — SOS.
+  Widget _buildBottomControls() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [_rulerButton(), const SizedBox(height: 4), _sosButton()],
+    );
+  }
+
   Widget _rulerButton() {
     return IconButton(
       key: const ValueKey('track-map-ruler'),
@@ -218,6 +226,49 @@ extension _TrackMapPanelsPart on _TrackMapScreenState {
       icon: Icon(_rulerActive ? Icons.straighten : Icons.straighten_outlined),
       color: _rulerActive ? AppColors.accent : null,
       onPressed: _toggleRuler,
+    );
+  }
+
+  Widget _sosButton() {
+    return Tooltip(
+      message: AppStrings.trackMapSos,
+      child: Material(
+        color: Colors.transparent,
+        elevation: 0,
+        shape: const CircleBorder(
+          side: BorderSide(color: AppColors.danger, width: 2),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('track-map-sos'),
+          customBorder: const CircleBorder(),
+          onTap: _sosLoading ? null : _openSos,
+          child: SizedBox(
+            width: 48,
+            height: 48,
+            child: Center(
+              child: _sosLoading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.danger,
+                      ),
+                    )
+                  : const Text(
+                      AppStrings.trackMapSos,
+                      style: TextStyle(
+                        color: AppColors.danger,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -412,6 +463,7 @@ extension _TrackMapPanelsPart on _TrackMapScreenState {
             ('грязь', Color(0xFF4E342E)),
           ];
     return Material(
+      key: const ValueKey('track-map-legend'),
       color: AppColors.surface.withValues(alpha: 0.82),
       borderRadius: BorderRadius.circular(10),
       child: Padding(

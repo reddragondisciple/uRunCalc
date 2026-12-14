@@ -994,6 +994,28 @@ class AppStrings {
   static const String trackMapNoTime = '—';
   static const String trackMapRuler = 'Линейка';
   static const String trackMapRulerHint = 'Коснитесь двух точек на карте';
+  static const String trackMapSos = 'SOS';
+  static const String trackMapSosTitle = 'SOS — мои координаты';
+  static const String trackMapSosHint =
+      'Отправьте координаты в SMS или через мессенджер';
+  static const String trackMapSosLatitude = 'Широта';
+  static const String trackMapSosLongitude = 'Долгота';
+  static String trackMapSosAccuracy(int meters) => 'Точность: ±$meters м';
+  static const String trackMapSosSendSms = 'Отправить SMS';
+  static const String trackMapSosShare = 'Поделиться';
+  static const String trackMapSosCopy = 'Скопировать';
+  static const String trackMapSosCopied = 'Координаты скопированы';
+  static const String trackMapSosCopyError =
+      'Не удалось скопировать координаты';
+  static const String trackMapSosNoPosition =
+      'Не удалось получить координаты. Включите геолокацию и попробуйте снова';
+  static const String trackMapSosSendError =
+      'Не удалось открыть приложение для отправки. Скопируйте координаты вручную';
+  static String trackMapSosMessage({
+    required String latitude,
+    required String longitude,
+    required String mapLink,
+  }) => 'Мои координаты - $latitude, $longitude\n$mapLink';
   static const String trackMapPointTitle = 'Точка на треке';
   static const String trackMapPointNext = 'До следующего ПП';
   static const String trackMapPointElevation = 'Высота';

@@ -194,7 +194,10 @@ IO LULC 2021 и погода на дату тура. GPX — из слота T10
   `track_map_layers_part.dart` — подложки, кэш тайлов, треки мероприятия и
   сохранение района, `track_map_markers_part.dart` — маркеры, подписи и их
   раскладка, `track_map_interaction_part.dart` — ручные метки, линейка и
-  карточка точки, `track_map_panels_part.dart` — верхняя и боковая панели;
+  карточка точки, `track_map_sos_part.dart` — SOS-кнопка, запрос координат и
+  диалог отправки, `track_map_panels_part.dart` — верхняя и боковая панели;
+- `sos_message.dart` — чистое форматирование координат, текста SOS-сообщения и
+  ссылки `sms:` для отправки;
 - `live_checkpoint.dart` — выбор целевого ПП, требуемые и фактические пейсы,
   ETA, форматирование и надпись бейджа цели (номер ПП, `С`/`Ф`);
 - `live_position_source.dart` — абстракция GPS и реализация на `geolocator`
@@ -477,7 +480,7 @@ IO LULC 2021 и погода на дату тура. GPX — из слота T10
   `main_track_style_test`, `live_location_store_test`,
   `live_position_source_test`, `manual_coverage_mark_test`,
   `manual_coverage_overlay_test`, `live_checkpoint_test`,
-  `live_location_screen_test`.
+  `live_location_screen_test`, `sos_message_test`, `track_map_sos_test`.
 - **Вёрстка и интеграция**: `table_golden_test` (портрет, альбом,
   `textScale 2.0`) и `integration_test/app_smoke_test.dart`.
 - **Погода, покрытие, калибровка**: `environment_data_test`,

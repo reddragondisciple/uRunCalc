@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/app_strings.dart';
 import '../../theme/app_colors.dart';
@@ -24,6 +27,7 @@ import 'main_track_style.dart';
 import 'manual_coverage_mark.dart';
 import 'map_basemap.dart';
 import 'map_tile_cache.dart';
+import 'sos_message.dart';
 import 'track_color_scale.dart';
 import 'track_map_data.dart';
 
@@ -32,6 +36,7 @@ part 'track_map_layers_part.dart';
 part 'track_map_interaction_part.dart';
 part 'track_map_markers_part.dart';
 part 'track_map_panels_part.dart';
+part 'track_map_sos_part.dart';
 
 /// Подмена файлового кэша карты в тестах.
 ///
@@ -39,6 +44,12 @@ part 'track_map_panels_part.dart';
 /// кэша зависает до конца виртуального времени. Тест подставляет пустой
 /// менеджер, чтобы экран карты успел построиться.
 MapTileCacheManager? debugMapTileCacheOverride;
+
+/// Запуск внешнего приложения для SOS-сообщения (SMS).
+typedef SosUriLauncher = Future<bool> Function(Uri uri);
+
+/// Открытие системного меню «Поделиться» для SOS-сообщения.
+typedef SosTextSharer = Future<bool> Function(String text);
 
 /// Полноэкранная карта трека.
 ///
@@ -63,6 +74,8 @@ class TrackMapScreen extends StatefulWidget {
     this.raceStart,
     this.positionSource,
     this.now,
+    this.sosUriLauncher,
+    this.sosTextSharer,
     this.tourMode = false,
     this.onTourSaved,
   });
@@ -113,6 +126,12 @@ class TrackMapScreen extends StatefulWidget {
 
   /// Тестовые часы: позволяют проверять пейсы и просроченные лимиты.
   final DateTime Function()? now;
+
+  /// Тестовая подмена запуска SMS. `null` — `url_launcher`.
+  final SosUriLauncher? sosUriLauncher;
+
+  /// Тестовая подмена системного «Поделиться». `null` — `share_plus`.
+  final SosTextSharer? sosTextSharer;
 
   /// Обучающий тур: сохранение района не спрашивает подтверждение, а экран
   /// сам подписывает «Далее» на кнопку сохранения.
@@ -283,6 +302,9 @@ class _TrackMapScreenState extends State<TrackMapScreen>
 
   static const double _rulerOnTrackMeters = 100;
 
+  /// Идёт запрос координат для SOS-кнопки.
+  bool _sosLoading = false;
+
   @override
   void initState() {
     super.initState();
@@ -388,6 +410,12 @@ class _TrackMapScreenState extends State<TrackMapScreen>
     final panelWidth = !_liveEnabled ? 52 : (_liveExpanded ? 300 : 240);
     final hintTop = padding.top + (landscape ? 8 : (livePanel ? 232 : 72));
     final hintLeft = padding.left + (landscape ? panelWidth + 16 : 12);
+    final controlsLeft = padding.left + (landscape ? panelWidth + 16 : 12);
+    // Подпись провайдера карты (`SimpleAttributionLayer`) занимает около
+    // 26 px у нижней кромки. Легенду и нижние кнопки поднимаем над ней с
+    // небольшим зазором, чтобы они не перекрывались.
+    final legendBottom = padding.bottom + (_basemap.hasTiles ? 34.0 : 12.0);
+    final showLegend = _pointInfo == null && _display != MainTrackDisplay.color;
     return Scaffold(
       body: Stack(
         children: [
@@ -432,30 +460,45 @@ class _TrackMapScreenState extends State<TrackMapScreen>
             ),
           if (_pointInfo != null)
             Positioned(
-              left: padding.left + (landscape ? panelWidth + 16 : 56),
+              // Слева оставляем место колонке кнопок линейки и SOS.
+              left: controlsLeft + 56,
               right: padding.right + 12,
               bottom: padding.bottom + 8,
               child: _buildPointInfoPanel(),
             ),
-          if (widget.onPointPicked == null)
-            Positioned(
-              left: padding.left + (landscape ? panelWidth + 16 : 12),
-              bottom: padding.bottom + (landscape ? 12 : 56),
-              child: _rulerButton(),
-            ),
-          if (landscape && _pointInfo == null)
+          if (showLegend && landscape)
             // В горизонтальном режиме легенда живёт справа, чтобы не
-            // налезать на боковую панель.
+            // налезать на боковую панель. Поднята над подписью провайдера
+            // карты, которая прижата к правому нижнему углу.
             Positioned(
               right: padding.right + 12,
-              bottom: padding.bottom + 12,
+              bottom: legendBottom,
               child: _buildProjectionLegend(),
             )
-          else if (_pointInfo == null)
+          else if (showLegend)
+            // В портретном режиме легенда слева, поэтому кнопки линейки и
+            // SOS ставим над ней одной колонкой — так они не перекрываются
+            // при любой высоте легенды.
             Positioned(
               left: padding.left + 12,
-              bottom: padding.bottom + 12,
-              child: _buildProjectionLegend(),
+              bottom: legendBottom,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (widget.onPointPicked == null) ...[
+                    _buildBottomControls(),
+                    const SizedBox(height: 8),
+                  ],
+                  _buildProjectionLegend(),
+                ],
+              ),
+            ),
+          if (widget.onPointPicked == null && (landscape || !showLegend))
+            Positioned(
+              left: controlsLeft,
+              bottom: legendBottom,
+              child: _buildBottomControls(),
             ),
         ],
       ),
