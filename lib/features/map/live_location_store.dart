@@ -1,46 +1,79 @@
 /// Состояние сервиса локации на карте.
 ///
-/// Хранится по идентификатору трека: включён ли сервис и какой чекпойнт
-/// выбран вручную. «Первого включения за день» больше нет: дата старта гонки
-/// известна из плана/лимитов, поэтому состояние переживает полночь и
-/// перезапуск, а цель в авто-режиме всегда считается от текущей позиции.
+/// Хранится по идентификатору трека: включён ли сервис, какой чекпойнт
+/// выбран вручную, радиус стартовой зоны и зафиксированный якорь старта.
+/// «Первого включения за день» больше нет: дата старта гонки известна из
+/// плана/лимитов, поэтому состояние переживает полночь и перезапуск, а цель
+/// в авто-режиме всегда считается от текущей позиции.
 library;
 
 import '../../core/persisted_json_store.dart';
+import 'live_checkpoint.dart';
 
 class LiveLocationState {
-  const LiveLocationState({this.enabled = false, this.manualMarkerKey});
+  const LiveLocationState({
+    this.enabled = false,
+    this.manualMarkerKey,
+    this.startAnchor,
+    this.startZoneRadiusM,
+  });
 
   final bool enabled;
 
   /// Ключ вручную выбранного чекпойнта. `null` — авто-режим.
   final String? manualMarkerKey;
 
+  /// Зафиксированный старт гонки. `null` — ждём выхода из стартовой зоны.
+  final LiveStartAnchor? startAnchor;
+
+  /// Радиус стартовой зоны, выбранный при включении live-режима.
+  final double? startZoneRadiusM;
+
   LiveLocationState copyWith({
     bool? enabled,
     String? manualMarkerKey,
     bool clearManual = false,
+    LiveStartAnchor? startAnchor,
+    bool clearAnchor = false,
+    double? startZoneRadiusM,
+    bool clearRadius = false,
   }) {
     return LiveLocationState(
       enabled: enabled ?? this.enabled,
       manualMarkerKey: clearManual
           ? null
           : (manualMarkerKey ?? this.manualMarkerKey),
+      startAnchor: clearAnchor ? null : (startAnchor ?? this.startAnchor),
+      startZoneRadiusM: clearRadius
+          ? null
+          : (startZoneRadiusM ?? this.startZoneRadiusM),
     );
   }
 
   Map<String, dynamic> toJson() => {
     'enabled': enabled,
     if (manualMarkerKey != null) 'manualMarkerKey': manualMarkerKey,
+    if (startAnchor != null) 'startAnchor': startAnchor!.toJson(),
+    if (startZoneRadiusM != null) 'startZoneRadiusM': startZoneRadiusM,
   };
 
   static LiveLocationState? tryFromJson(dynamic raw) {
     if (raw is! Map) return null;
     final enabled = raw['enabled'];
     final manual = raw['manualMarkerKey'];
+    final radius = raw['startZoneRadiusM'];
+    final validRadius =
+        radius is num &&
+            radius.isFinite &&
+            radius >= liveStartZoneMinRadiusM &&
+            radius <= liveStartZoneMaxRadiusM
+        ? radius.toDouble()
+        : null;
     return LiveLocationState(
       enabled: enabled is bool && enabled,
       manualMarkerKey: manual is String && manual.isNotEmpty ? manual : null,
+      startAnchor: LiveStartAnchor.tryFromJson(raw['startAnchor']),
+      startZoneRadiusM: validRadius,
     );
   }
 }

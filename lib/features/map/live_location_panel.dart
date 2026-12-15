@@ -31,8 +31,10 @@ class LiveLocationPanelData {
     required this.limitCountdown,
     required this.planExpired,
     required this.limitExpired,
+    required this.overallPace,
     required this.actualPace,
     required this.eta,
+    required this.awaitingStart,
     required this.gpsStatus,
     required this.gpsWarning,
     required this.hasData,
@@ -58,8 +60,10 @@ class LiveLocationPanelData {
       limitCountdown = '—',
       planExpired = false,
       limitExpired = false,
+      overallPace = '—',
       actualPace = '—',
       eta = '—',
+      awaitingStart = false,
       gpsStatus = '',
       gpsWarning = false,
       hasData = false;
@@ -100,8 +104,15 @@ class LiveLocationPanelData {
   final bool planExpired;
   final bool limitExpired;
 
+  /// Средний темп гонки от зафиксированного старта.
+  final String overallPace;
+
+  /// Текущий темп по последнему окну измерений.
   final String actualPace;
   final String eta;
+
+  /// Старт ещё не зафиксирован: ждём выхода из круга старта.
+  final bool awaitingStart;
 
   final String gpsStatus;
   final bool gpsWarning;
@@ -191,6 +202,25 @@ class LiveLocationPanel extends StatelessWidget {
               ),
             ],
           ),
+          if (data.awaitingStart) ...[
+            const SizedBox(height: 5),
+            const Row(
+              children: [
+                Icon(Icons.flag_outlined, size: 14, color: AppColors.accent),
+                SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    AppStrings.trackMapLiveAwaitingStart,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.accent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 5),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -240,6 +270,12 @@ class LiveLocationPanel extends StatelessWidget {
                       ),
                     ),
                     _MetricView(_Metric(AppStrings.trackMapLiveEta, data.eta)),
+                    _MetricView(
+                      _Metric(
+                        AppStrings.trackMapLiveOverallPace,
+                        data.overallPace,
+                      ),
+                    ),
                     _MetricView(
                       _Metric(
                         AppStrings.trackMapLiveActualPace,

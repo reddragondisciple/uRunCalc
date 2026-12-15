@@ -74,6 +74,11 @@ kotlin {
     }
 }
 
+dependencies {
+    // Системная геозона старта на карте трека.
+    implementation("com.google.android.gms:play-services-location:21.2.0")
+}
+
 flutter {
     source = "../.."
 }

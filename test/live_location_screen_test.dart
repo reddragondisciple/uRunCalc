@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ultra_run_calc/core/app_strings.dart';
 import 'package:ultra_run_calc/features/map/live_checkpoint.dart';
 import 'package:ultra_run_calc/features/map/live_position_source.dart';
+import 'package:ultra_run_calc/features/map/live_start_zone_monitor.dart';
 import 'package:ultra_run_calc/features/map/map_basemap.dart';
 import 'package:ultra_run_calc/features/map/map_tile_cache_base.dart';
 import 'package:ultra_run_calc/features/map/track_map_data.dart';
@@ -29,6 +30,49 @@ class _FakeCache implements MapTileCacheManager {
 
   @override
   Future<void> prune() async {}
+}
+
+class _FakeStartZoneMonitor implements LiveStartZoneMonitor {
+  LatLng? center;
+  double? radiusM;
+  DateTime? notBefore;
+  bool? initiallyInside;
+  int startCalls = 0;
+  int stopCalls = 0;
+  int backgroundPermissionRequests = 0;
+  LiveStartAnchor? pendingAnchor;
+
+  @override
+  Future<void> start({
+    required LatLng center,
+    required double radiusM,
+    required DateTime notBefore,
+    required bool initiallyInside,
+  }) async {
+    this.center = center;
+    this.radiusM = radiusM;
+    this.notBefore = notBefore;
+    this.initiallyInside = initiallyInside;
+    startCalls++;
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCalls++;
+  }
+
+  @override
+  Future<LiveStartAnchor?> takePendingAnchor() async {
+    final anchor = pendingAnchor;
+    pendingAnchor = null;
+    return anchor;
+  }
+
+  @override
+  Future<bool> requestBackgroundPermission() async {
+    backgroundPermissionRequests++;
+    return true;
+  }
 }
 
 class _FakePositionSource implements LivePositionSource {
@@ -104,6 +148,8 @@ Future<void> _pump(
   required _FakePositionSource source,
   required DateTime now,
   double distanceM = 15000,
+  double Function(LatLng point)? distanceResolver,
+  _FakeStartZoneMonitor? monitor,
   Size size = const Size(400, 800),
 }) async {
   tester.view.physicalSize = size;
@@ -116,11 +162,12 @@ Future<void> _pump(
         data: _data(),
         initialBasemap: MapBasemap.none,
         cacheManager: _FakeCache(),
-        distanceResolver: (_) => distanceM,
+        distanceResolver: distanceResolver ?? (_) => distanceM,
         snapResolver: (point) => point,
         raceStart: DateTime(2026, 1, 1, 6),
         now: () => now,
         positionSource: source,
+        startZoneMonitor: monitor ?? _FakeStartZoneMonitor(),
       ),
     ),
   );
@@ -131,14 +178,11 @@ Future<void> _emit(
   WidgetTester tester,
   _FakePositionSource source, {
   required DateTime now,
+  LatLng point = const LatLng(55.755, 37.61),
   double accuracy = 8,
 }) async {
   source.controller.add(
-    LivePosition(
-      point: const LatLng(55.755, 37.61),
-      time: now,
-      accuracyM: accuracy,
-    ),
+    LivePosition(point: point, time: now, accuracyM: accuracy),
   );
   await tester.pumpAndSettle();
 }
@@ -158,7 +202,12 @@ void main() {
   ) async {
     final source = _FakePositionSource();
     addTearDown(source.controller.close);
-    await _pump(tester, source: source, now: DateTime(2026, 1, 1, 8));
+    await _pump(
+      tester,
+      source: source,
+      now: DateTime(2026, 1, 1, 8),
+      distanceResolver: (point) => point.longitude > 37.605 ? 15000 : 0,
+    );
     await _enable(tester);
 
     expect(find.text('Цель: ПП 1'), findsOneWidget);
@@ -168,13 +217,26 @@ void main() {
     expect(find.text('11:00'), findsOneWidget);
     expect(find.text(' (5:00)'), findsOneWidget);
 
+    // Старт: внутри зоны, затем выход из неё.
+    await _emit(
+      tester,
+      source,
+      now: DateTime(2026, 1, 1, 6),
+      point: const LatLng(55.75, 37.60),
+    );
+    await _emit(
+      tester,
+      source,
+      now: DateTime(2026, 1, 1, 6),
+      point: const LatLng(55.752, 37.603),
+    );
     await _emit(tester, source, now: DateTime(2026, 1, 1, 8));
 
     expect(find.text('±8 м'), findsOneWidget);
     // 5 км до ПП: 2 ч до плана = 24:00/км, 3 ч до лимита = 36:00/км.
     expect(find.text('24:00'), findsOneWidget);
     expect(find.text('36:00'), findsOneWidget);
-    // Фактический темп от старта: 15 км за 2 ч = 8:00/км, ETA 8:40.
+    // Общий темп от старта: 15 км за 2 ч = 8:00/км, ETA 8:40.
     expect(find.text('8:00'), findsOneWidget);
     expect(find.text('08:40'), findsOneWidget);
   });
@@ -196,7 +258,7 @@ void main() {
     // Просроченные пейсы больше не показываются, на их месте прочерк.
     expect(find.text('-12:00'), findsNothing);
     expect(find.text('-6:00'), findsNothing);
-    expect(find.text('—'), findsNWidgets(2));
+    expect(find.text('—'), findsWidgets);
   });
 
   testWidgets('свёрнутая панель показывает обратный отсчёт крупными цифрами', (
@@ -397,6 +459,164 @@ void main() {
     // После возврата история и панель продолжаются с новой точки.
     await _emit(tester, source, now: DateTime(2026, 1, 1, 8, 2), accuracy: 5);
     expect(find.text('±5 м'), findsOneWidget);
+  });
+
+  testWidgets('круг старта и подсказка исчезают после выхода из зоны', (
+    tester,
+  ) async {
+    final source = _FakePositionSource();
+    final monitor = _FakeStartZoneMonitor();
+    addTearDown(source.controller.close);
+    await _pump(
+      tester,
+      source: source,
+      now: DateTime(2026, 1, 1, 6, 10),
+      monitor: monitor,
+    );
+    await _enable(tester);
+
+    expect(find.text(AppStrings.trackMapLiveAwaitingStart), findsOneWidget);
+    expect(
+      find.text(AppStrings.trackMapLiveStartZoneHint(150)),
+      findsOneWidget,
+    );
+    var layer = tester.widget<CircleLayer>(
+      find.byKey(const ValueKey('track-map-start-zone')),
+    );
+    expect(layer.circles, hasLength(1));
+    expect(layer.circles.single.useRadiusInMeter, isTrue);
+    expect(layer.circles.single.radius, 150);
+    expect(layer.circles.single.point.latitude, closeTo(55.75, 1e-9));
+
+    // Внутри стартовой зоны: старт ещё не засчитан.
+    await _emit(
+      tester,
+      source,
+      now: DateTime(2026, 1, 1, 6, 5),
+      point: const LatLng(55.75, 37.60),
+    );
+    expect(find.text(AppStrings.trackMapLiveAwaitingStart), findsOneWidget);
+    expect(monitor.startCalls, 1);
+    expect(monitor.radiusM, 150);
+    expect(monitor.initiallyInside, isTrue);
+    expect(monitor.notBefore, DateTime(2026, 1, 1, 6));
+    expect(monitor.backgroundPermissionRequests, 1);
+
+    // Вышли из круга: старт зафиксирован, круг и подсказка убраны.
+    await _emit(tester, source, now: DateTime(2026, 1, 1, 6, 6));
+    expect(find.byKey(const ValueKey('track-map-start-zone')), findsNothing);
+    expect(find.text(AppStrings.trackMapLiveStartZoneHint(150)), findsNothing);
+    expect(find.text(AppStrings.trackMapLiveAwaitingStart), findsNothing);
+    expect(find.text(AppStrings.trackMapLiveOverallPace), findsOneWidget);
+    expect(find.text(AppStrings.trackMapLiveActualPace), findsOneWidget);
+    expect(monitor.stopCalls, greaterThanOrEqualTo(1));
+  });
+
+  testWidgets('радиус стартовой зоны растёт при включении дальше от старта', (
+    tester,
+  ) async {
+    final source = _FakePositionSource();
+    final monitor = _FakeStartZoneMonitor();
+    addTearDown(source.controller.close);
+    await _pump(
+      tester,
+      source: source,
+      now: DateTime(2026, 1, 1, 5, 55),
+      monitor: monitor,
+    );
+    await _enable(tester);
+
+    // Примерно 220 м от старта: радиус округляется вверх до 300 м.
+    await _emit(
+      tester,
+      source,
+      now: DateTime(2026, 1, 1, 5, 54),
+      point: const LatLng(55.752, 37.60),
+    );
+
+    final layer = tester.widget<CircleLayer>(
+      find.byKey(const ValueKey('track-map-start-zone')),
+    );
+    expect(layer.circles.single.radius, 300);
+    expect(
+      find.text(AppStrings.trackMapLiveStartZoneHint(300)),
+      findsOneWidget,
+    );
+    expect(monitor.radiusM, 300);
+  });
+
+  testWidgets('пауза больше трёх минут не очищает историю темпа', (
+    tester,
+  ) async {
+    final source = _FakePositionSource();
+    addTearDown(source.controller.close);
+    await _pump(
+      tester,
+      source: source,
+      now: DateTime(2026, 1, 1, 8),
+      distanceResolver: (point) => (point.longitude - 37.60) * 1000000,
+    );
+    await _enable(tester);
+    await _emit(
+      tester,
+      source,
+      now: DateTime(2026, 1, 1, 6),
+      point: const LatLng(55.75, 37.60),
+    );
+    await _emit(
+      tester,
+      source,
+      now: DateTime(2026, 1, 1, 6, 1),
+      point: const LatLng(55.752, 37.603),
+    );
+    await _emit(
+      tester,
+      source,
+      now: DateTime(2026, 1, 1, 6, 2),
+      point: const LatLng(55.755, 37.606),
+    );
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pumpAndSettle();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    // Через 4 минуты после прошлой точки окно всё ещё содержит якорь.
+    await _emit(
+      tester,
+      source,
+      now: DateTime(2026, 1, 1, 6, 6),
+      point: const LatLng(55.758, 37.609),
+    );
+
+    // 6 км за 300 с по якорю и последней точке = 0:50/км.
+    expect(find.text('0:50'), findsOneWidget);
+  });
+
+  testWidgets('якорь старта из фона сразу включает темп гонки', (tester) async {
+    final source = _FakePositionSource();
+    final monitor = _FakeStartZoneMonitor()
+      ..pendingAnchor = LiveStartAnchor(
+        time: DateTime(2026, 1, 1, 7),
+        point: const LatLng(55.75, 37.60),
+      );
+    addTearDown(source.controller.close);
+    await _pump(
+      tester,
+      source: source,
+      now: DateTime(2026, 1, 1, 8),
+      distanceResolver: (point) => point.longitude > 37.605 ? 15000 : 0,
+      monitor: monitor,
+    );
+    await _enable(tester);
+
+    expect(find.byKey(const ValueKey('track-map-start-zone')), findsNothing);
+    expect(find.text(AppStrings.trackMapLiveAwaitingStart), findsNothing);
+    await _emit(tester, source, now: DateTime(2026, 1, 1, 8));
+
+    // 15 км за час от фонового якоря = 4:00/км, ETA 8:20.
+    expect(find.text('4:00'), findsOneWidget);
+    expect(find.text('08:20'), findsOneWidget);
   });
 
   testWidgets('в горизонтальном режиме панель расширяется вправо', (

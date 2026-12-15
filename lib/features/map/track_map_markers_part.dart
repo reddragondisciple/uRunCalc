@@ -77,6 +77,26 @@ extension _TrackMapMarkersPart on _TrackMapScreenState {
     return result;
   }
 
+  /// Круг стартовой зоны: выход из него засчитывается как старт гонки.
+  Widget _buildLiveStartZoneCircle() {
+    final start = _liveStartPoint;
+    if (start == null) return const SizedBox.shrink();
+    final radius = _liveStartZoneDisplayRadiusM;
+    return CircleLayer(
+      key: const ValueKey('track-map-start-zone'),
+      circles: [
+        CircleMarker(
+          point: start,
+          radius: radius,
+          useRadiusInMeter: true,
+          color: AppColors.accent.withValues(alpha: 0.08),
+          borderColor: AppColors.accent.withValues(alpha: 0.65),
+          borderStrokeWidth: 2,
+        ),
+      ],
+    );
+  }
+
   Widget _buildAccuracyCircle() {
     final position = _livePosition;
     final accuracy = position?.accuracyM;

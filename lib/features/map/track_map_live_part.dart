@@ -3,12 +3,23 @@ part of 'track_map_screen.dart';
 extension _TrackMapLivePart on _TrackMapScreenState {
   // Сервис локации.
 
+  LatLng? get _liveStartPoint => liveStartPoint(_primaryTrack);
+
+  double get _liveStartZoneDisplayRadiusM =>
+      _liveStartZoneRadiusM ?? liveStartZoneMinRadiusM;
+
+  /// Круг старта виден, пока live-режим включён и старт ещё не зафиксирован.
+  bool get _showLiveStartZone =>
+      _liveEnabled && _liveStartAnchor == null && _liveStartPoint != null;
+
   Future<void> _initLiveState() async {
     await Future.wait([_liveStore.load(), _liveHistoryStore.load()]);
     if (!mounted) return;
     _liveStateLoaded = true;
     final state = _liveStore.stateFor(_liveTrackId);
     _manualLiveMarkerKey = state.manualMarkerKey;
+    _liveStartAnchor = state.startAnchor;
+    _liveStartZoneRadiusM = state.startZoneRadiusM;
     _restoreLiveHistory();
     if (!state.enabled || !_positionSource.isSupported) {
       _refreshLiveTarget();
@@ -23,6 +34,49 @@ extension _TrackMapLivePart on _TrackMapScreenState {
       return;
     }
     await _startLive(requestPermission: false);
+  }
+
+  /// Регистрирует системную геозону старта, как только известен её радиус.
+  Future<void> _ensureStartZoneMonitorStarted() async {
+    if (_liveStartZoneMonitorStarted ||
+        !_liveEnabled ||
+        _liveStartAnchor != null) {
+      return;
+    }
+    final center = _liveStartPoint;
+    final radius = _liveStartZoneRadiusM;
+    if (center == null || radius == null) return;
+    _liveStartZoneMonitorStarted = true;
+    await _startZoneMonitor.start(
+      center: center,
+      radiusM: radius,
+      notBefore: _raceStartDateTime(),
+      initiallyInside: _liveStartZoneInside,
+    );
+  }
+
+  /// Забирает якорь, сохранённый фоновой геозоной, когда приложение вернулось.
+  Future<void> _applyPendingStartAnchor() async {
+    if (!_liveEnabled || _liveStartAnchor != null) return;
+    final pending = await _startZoneMonitor.takePendingAnchor();
+    if (!mounted || pending == null || !_liveEnabled) return;
+    if (_liveStartAnchor != null) return;
+    if (pending.time.isBefore(_raceStartDateTime())) return;
+    _fixStartAnchor(pending);
+  }
+
+  /// Фиксирует старт и начинает считать темп гонки от этой точки.
+  void _fixStartAnchor(LiveStartAnchor anchor) {
+    if (_liveStartAnchor != null) return;
+    _liveStartAnchor = anchor;
+    _liveHistory.clear();
+    _liveHistorySavedAt = null;
+    _liveHistoryStore.clear(_liveTrackId);
+    _liveStartZoneMonitorStarted = false;
+    unawaited(_startZoneMonitor.stop());
+    _persistLiveState();
+    if (mounted) _rebuild(() {});
+    _liveModel.notify();
   }
 
   /// Поднимает сохранённую историю темпа и обрезает её по окну.
@@ -68,6 +122,9 @@ extension _TrackMapLivePart on _TrackMapScreenState {
     await _liveStore.load();
     if (!mounted) return;
     _liveStateLoaded = true;
+    final saved = _liveStore.stateFor(_liveTrackId);
+    _liveStartAnchor ??= saved.startAnchor;
+    _liveStartZoneRadiusM ??= saved.startZoneRadiusM;
     if (_liveHistory.isEmpty) _restoreLiveHistory();
     _rebuild(() {
       _liveEnabled = true;
@@ -77,12 +134,20 @@ extension _TrackMapLivePart on _TrackMapScreenState {
     });
     _invalidateLayers();
     _persistLiveState();
+    if (requestPermission) {
+      unawaited(_startZoneMonitor.requestBackgroundPermission());
+    }
+    await _applyPendingStartAnchor();
+    if (!mounted || !_liveEnabled) return;
 
     final last = await source.lastKnownPosition();
     if (!mounted) return;
-    if (last != null) _handleLivePosition(last);
+    if (last != null) {
+      _handleLivePosition(last, allowStartLogic: _isFreshForStart(last));
+    }
 
     await _subscribePositions();
+    await _ensureStartZoneMonitorStarted();
     _refreshLiveTarget(fit: true);
   }
 
@@ -95,10 +160,15 @@ extension _TrackMapLivePart on _TrackMapScreenState {
     _liveHistory.clear();
     _liveHistorySavedAt = null;
     _liveHistoryStore.clear(_liveTrackId);
+    _liveStartZoneMonitorStarted = false;
+    unawaited(_startZoneMonitor.stop());
     if (!mounted) return;
     _rebuild(() {
       _liveEnabled = false;
       _liveStarting = false;
+      _liveStartAnchor = null;
+      _liveStartZoneRadiusM = null;
+      _liveStartZoneInside = false;
       _livePosition = null;
       _liveDistanceM = null;
       _liveOffTrackM = null;
@@ -131,10 +201,12 @@ extension _TrackMapLivePart on _TrackMapScreenState {
     _livePaused = true;
     _liveStaleTimer?.cancel();
     _liveStaleTimer = null;
+    unawaited(_ensureStartZoneMonitorStarted());
     final subscription = _liveSubscription;
     _liveSubscription = null;
     await subscription?.cancel();
     _persistLiveHistory(force: true);
+    _persistLiveState();
     await _liveHistoryStore.flush();
   }
 
@@ -148,10 +220,21 @@ extension _TrackMapLivePart on _TrackMapScreenState {
       await _stopLive();
       return;
     }
+    await _applyPendingStartAnchor();
+    if (!mounted || !_liveEnabled || _livePaused) return;
     final last = await _positionSource.lastKnownPosition();
     if (!mounted || !_liveEnabled) return;
-    if (last != null) _handleLivePosition(last);
+    if (last != null) {
+      _handleLivePosition(last, allowStartLogic: _isFreshForStart(last));
+    }
     await _subscribePositions();
+    await _ensureStartZoneMonitorStarted();
+  }
+
+  /// Старая последняя точка не должна выбирать радиус зоны и фиксировать старт.
+  bool _isFreshForStart(LivePosition position) {
+    final age = _now().difference(position.time);
+    return age <= const Duration(minutes: 2);
   }
 
   void _persistLiveState() {
@@ -161,6 +244,8 @@ extension _TrackMapLivePart on _TrackMapScreenState {
       LiveLocationState(
         enabled: _liveEnabled,
         manualMarkerKey: _manualLiveMarkerKey,
+        startAnchor: _liveStartAnchor,
+        startZoneRadiusM: _liveStartZoneRadiusM,
       ),
     );
   }
@@ -177,7 +262,10 @@ extension _TrackMapLivePart on _TrackMapScreenState {
         LiveLocationPermission.granted => '',
       };
 
-  void _handleLivePosition(LivePosition position) {
+  void _handleLivePosition(
+    LivePosition position, {
+    bool allowStartLogic = true,
+  }) {
     if (!mounted || !_liveEnabled || _livePaused) return;
 
     final distance = widget.distanceResolver?.call(position.point);
@@ -194,20 +282,25 @@ extension _TrackMapLivePart on _TrackMapScreenState {
     }
 
     final accurate = position.accuracyM == null || position.accuracyM! <= 100;
+    final anchorAccurate =
+        position.accuracyM == null ||
+        position.accuracyM! <= _TrackMapScreenState._liveAnchorAccuracyM;
+    if (allowStartLogic && _liveStartAnchor == null && accurate) {
+      _updateLiveStartZone(position, canAnchor: anchorAccurate);
+    }
+
     if (accurate) {
-      if (_liveHistory.isNotEmpty &&
-          position.time.difference(_liveHistory.last.time) >
-              _TrackMapScreenState._liveHistoryGap) {
-        // Долгий разрыв (свёрнутое приложение, отдых): старые точки не
-        // должны разбавлять текущий темп.
-        _liveHistory.clear();
+      final anchor = _liveStartAnchor;
+      if (anchor == null || !position.time.isBefore(anchor.time)) {
+        _liveHistory.add(position);
+        if (_liveHistory.length > 1 &&
+            position.time.isBefore(
+              _liveHistory[_liveHistory.length - 2].time,
+            )) {
+          _liveHistory.sort((a, b) => a.time.compareTo(b.time));
+        }
+        _pruneLiveHistory();
       }
-      _liveHistory.add(position);
-      if (_liveHistory.length > 1 &&
-          position.time.isBefore(_liveHistory[_liveHistory.length - 2].time)) {
-        _liveHistory.sort((a, b) => a.time.compareTo(b.time));
-      }
-      _pruneLiveHistory();
     }
 
     final show = _shouldShowLive(position);
@@ -228,6 +321,38 @@ extension _TrackMapLivePart on _TrackMapScreenState {
       _fitLiveToTarget();
     } else {
       _maybeFollowLive(position);
+    }
+  }
+
+  /// Выбирает радиус стартовой зоны при первом измерении и ловит выход из неё.
+  void _updateLiveStartZone(LivePosition position, {required bool canAnchor}) {
+    final start = _liveStartPoint;
+    if (start == null) return;
+    final distance = liveStartZoneDistanceM(
+      start: start,
+      point: position.point,
+    );
+    var radius = _liveStartZoneRadiusM;
+    if (radius == null) {
+      radius = liveStartZoneRadiusForDistance(distance);
+      _liveStartZoneRadiusM = radius;
+      _persistLiveState();
+      if (mounted) _rebuild(() {});
+    }
+
+    final wasInside = _liveStartZoneInside;
+    final inside = distance <= radius;
+    _liveStartZoneInside = inside;
+    unawaited(_ensureStartZoneMonitorStarted());
+
+    if (inside || !canAnchor) return;
+    final startAt = _raceStartDateTime();
+    if (position.time.isBefore(startAt)) return;
+    // Выход из зоны после старта либо первое открытие уже далеко на трассе.
+    if (wasInside || distance > liveStartZoneMaxRadiusM) {
+      _fixStartAnchor(
+        LiveStartAnchor(time: position.time, point: position.point),
+      );
     }
   }
 
@@ -455,19 +580,28 @@ extension _TrackMapLivePart on _TrackMapScreenState {
       targetAt: target.limitAt,
       remainingM: remaining,
     );
-    var actualPace = actualPaceSecPerKm(
-      history: _liveHistory,
-      distanceResolver: widget.distanceResolver,
-    );
-    actualPace ??= fallbackActualPaceSecPerKm(
-      now: now,
-      raceStart: _raceStartDateTime(),
-      currentDistanceM: _liveDistanceM,
-    );
+    final anchor = _liveStartAnchor;
+    final awaitingStart = anchor == null;
+    final overallPace = awaitingStart
+        ? null
+        : racePaceSecPerKm(
+            now: now,
+            anchorTime: anchor.time,
+            anchorDistanceM: widget.distanceResolver?.call(anchor.point),
+            currentDistanceM: _liveDistanceM,
+          );
+    final currentPace = awaitingStart
+        ? null
+        : actualPaceSecPerKm(
+            history: _liveHistory,
+            distanceResolver: widget.distanceResolver,
+            since: anchor.time,
+          );
+    final etaPace = currentPace ?? overallPace;
     final eta = estimatedArrival(
       now: now,
       remainingM: remaining,
-      paceSecPerKm: actualPace,
+      paceSecPerKm: etaPace,
     );
     final status = _liveStatus(now);
 
@@ -513,8 +647,10 @@ extension _TrackMapLivePart on _TrackMapScreenState {
       limitCountdown: formatCountdown(limitDiff),
       planExpired: planExpired,
       limitExpired: limitExpired,
-      actualPace: formatPace(actualPace),
+      overallPace: formatPace(overallPace),
+      actualPace: formatPace(currentPace),
       eta: formatArrivalClock(eta, relativeTo: now),
+      awaitingStart: awaitingStart,
       gpsStatus: status.$1,
       gpsWarning: status.$2,
       hasData: true,

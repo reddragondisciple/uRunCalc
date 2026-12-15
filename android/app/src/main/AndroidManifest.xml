@@ -2,10 +2,11 @@
     <!-- Сеть нужна для Open-Meteo и Overpass. В debug/profile Flutter
          добавляет разрешение сам, но release-сборке оно обязательно здесь. -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- Геолокация нужна сервису «Где я» на карте трека. Работаем только
-         на переднем плане: экран карты открыт, фоновая служба не нужна. -->
+    <!-- Геолокация нужна сервису «Где я» на карте трека, а фоновая геозона
+         вокруг старта будит приложение, чтобы зафиксировать выход на трассу. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
     <application
         android:label="uRunCalc"
         android:name="${applicationName}"
@@ -34,6 +35,9 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <receiver
+            android:name=".LiveStartZoneReceiver"
+            android:exported="false"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

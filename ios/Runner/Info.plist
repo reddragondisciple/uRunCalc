@@ -27,7 +27,15 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Геолокация показывает ваше положение на карте трека и следующий пункт питания. Используется только при открытой карте.</string>
+	<string>Геолокация показывает ваше положение на карте трека и следующий пункт питания.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Фоновая геозона вокруг старта засчитывает старт гонки, когда вы выходите из круга старта, даже если экран заблокирован.</string>
+	<key>NSLocationAlwaysUsageDescription</key>
+	<string>Фоновая геозона вокруг старта засчитывает старт гонки, когда вы выходите из круга старта, даже если экран заблокирован.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

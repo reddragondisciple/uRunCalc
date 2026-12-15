@@ -121,38 +121,127 @@ void main() {
     );
   });
 
-  test(
-    'фактический пейс считается по окну, с запасным вариантом от старта',
-    () {
-      final history = [
-        LivePosition(
-          point: const LatLng(0, 0),
-          time: DateTime(2026, 1, 1, 8, 0),
-        ),
-        LivePosition(
-          point: const LatLng(0, 0.01),
-          time: DateTime(2026, 1, 1, 8, 10),
-        ),
-      ];
+  test('текущий пейс считается только по точкам внутри окна', () {
+    final history = [
+      LivePosition(point: const LatLng(0, 0), time: DateTime(2026, 1, 1, 8, 0)),
+      LivePosition(
+        point: const LatLng(0, 0.01),
+        time: DateTime(2026, 1, 1, 8, 10),
+      ),
+    ];
 
-      expect(
-        actualPaceSecPerKm(
-          history: history,
-          distanceResolver: (point) => point.longitude * 100000,
-        ),
-        600,
-      );
+    expect(
+      actualPaceSecPerKm(
+        history: history,
+        distanceResolver: (point) => point.longitude * 100000,
+      ),
+      600,
+    );
 
-      expect(
-        fallbackActualPaceSecPerKm(
-          now: DateTime(2026, 1, 1, 8, 0),
-          raceStart: raceStart,
-          currentDistanceM: 12000,
-        ),
-        600,
-      );
-    },
-  );
+    // Разрыв больше окна: первая точка не складывается с новой.
+    expect(
+      actualPaceSecPerKm(
+        history: [
+          LivePosition(
+            point: const LatLng(0, 0),
+            time: DateTime(2026, 1, 1, 7, 0),
+          ),
+          LivePosition(
+            point: const LatLng(0, 0.01),
+            time: DateTime(2026, 1, 1, 8, 0),
+          ),
+        ],
+        distanceResolver: (point) => point.longitude * 100000,
+      ),
+      isNull,
+    );
+
+    // Точки до якоря старта не участвуют в текущем темпе.
+    expect(
+      actualPaceSecPerKm(
+        history: history,
+        distanceResolver: (point) => point.longitude * 100000,
+        since: DateTime(2026, 1, 1, 8, 5),
+      ),
+      isNull,
+    );
+  });
+
+  test('общий темп гонки считается от якоря старта', () {
+    expect(
+      racePaceSecPerKm(
+        now: DateTime(2026, 1, 1, 8, 0),
+        anchorTime: raceStart,
+        anchorDistanceM: 0,
+        currentDistanceM: 12000,
+      ),
+      600,
+    );
+    expect(
+      racePaceSecPerKm(
+        now: DateTime(2026, 1, 1, 8, 0),
+        anchorTime: DateTime(2026, 1, 1, 6, 30),
+        anchorDistanceM: 1000,
+        currentDistanceM: 13000,
+      ),
+      450,
+    );
+    expect(
+      racePaceSecPerKm(
+        now: DateTime(2026, 1, 1, 8, 0),
+        anchorTime: raceStart,
+        anchorDistanceM: 0,
+        currentDistanceM: 40,
+      ),
+      isNull,
+    );
+  });
+
+  test('радиус стартовой зоны растёт ступенями до 500 метров', () {
+    expect(liveStartZoneRadiusForDistance(null), 150);
+    expect(liveStartZoneRadiusForDistance(0), 150);
+    expect(liveStartZoneRadiusForDistance(150), 150);
+    expect(liveStartZoneRadiusForDistance(151), 200);
+    expect(liveStartZoneRadiusForDistance(200), 200);
+    expect(liveStartZoneRadiusForDistance(201), 300);
+    expect(liveStartZoneRadiusForDistance(300), 300);
+    expect(liveStartZoneRadiusForDistance(301), 400);
+    expect(liveStartZoneRadiusForDistance(400), 400);
+    expect(liveStartZoneRadiusForDistance(401), 500);
+    expect(liveStartZoneRadiusForDistance(5000), 500);
+  });
+
+  test('стартовая точка берётся из метки старта или начала трека', () {
+    final withStart = _track();
+    expect(liveStartPoint(withStart), const LatLng(0, 0));
+
+    final noStart = TrackMapTrack(
+      id: 'no-start',
+      label: 'Без метки',
+      colorValue: 0xFFFFFFFF,
+      segments: const [
+        [LatLng(1, 2), LatLng(1.01, 2)],
+      ],
+    );
+    expect(liveStartPoint(noStart), const LatLng(1, 2));
+    expect(liveStartPoint(null), isNull);
+    expect(
+      insideLiveStartZone(
+        start: const LatLng(0, 0),
+        point: const LatLng(0, 0.001),
+        radiusM: 150,
+      ),
+      isTrue,
+    );
+    expect(
+      insideLiveStartZone(
+        start: const LatLng(0, 0),
+        point: const LatLng(0, 0.01),
+        radiusM: 150,
+      ),
+      isFalse,
+    );
+  });
 
   test('прогноз прибытия и форматирование учитывают следующие сутки', () {
     final now = DateTime(2026, 1, 1, 8, 0);

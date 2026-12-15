@@ -23,6 +23,7 @@ import 'live_history_store.dart';
 import 'live_location_panel.dart';
 import 'live_location_store.dart';
 import 'live_position_source.dart';
+import 'live_start_zone_monitor.dart';
 import 'main_track_style.dart';
 import 'manual_coverage_mark.dart';
 import 'map_basemap.dart';
@@ -73,6 +74,7 @@ class TrackMapScreen extends StatefulWidget {
     this.onPointPicked,
     this.raceStart,
     this.positionSource,
+    this.startZoneMonitor,
     this.now,
     this.sosUriLauncher,
     this.sosTextSharer,
@@ -124,6 +126,9 @@ class TrackMapScreen extends StatefulWidget {
   /// Тестовая подмена GPS. `null` — обычный `geolocator` на телефоне.
   final LivePositionSource? positionSource;
 
+  /// Тестовая подмена системной геозоны старта. `null` — платформенный канал.
+  final LiveStartZoneMonitor? startZoneMonitor;
+
   /// Тестовые часы: позволяют проверять пейсы и просроченные лимиты.
   final DateTime Function()? now;
 
@@ -158,8 +163,8 @@ class _TrackMapScreenState extends State<TrackMapScreen>
   /// Окно истории для фактического темпа.
   static const Duration _liveHistoryWindow = Duration(minutes: 20);
 
-  /// Разрыв, после которого история темпа начинается заново.
-  static const Duration _liveHistoryGap = Duration(minutes: 3);
+  /// Максимальная погрешность точки, которой можно зафиксировать старт.
+  static const double _liveAnchorAccuracyM = 50;
 
   /// Как часто история сбрасывается на диск во время работы.
   static const Duration _liveHistorySaveInterval = Duration(seconds: 60);
@@ -212,6 +217,8 @@ class _TrackMapScreenState extends State<TrackMapScreen>
 
   late final LivePositionSource _positionSource =
       widget.positionSource ?? const GeolocatorPositionSource();
+  late final LiveStartZoneMonitor _startZoneMonitor =
+      widget.startZoneMonitor ?? const PlatformLiveStartZoneMonitor();
   late final LiveLocationStore _liveStore = LiveLocationStore();
   late final LiveHistoryStore _liveHistoryStore = LiveHistoryStore();
 
@@ -244,6 +251,18 @@ class _TrackMapScreenState extends State<TrackMapScreen>
   bool _liveEnabled = false;
   bool _liveStarting = false;
   bool _liveStateLoaded = false;
+
+  /// Зафиксированный старт гонки. `null` — ждём выхода из стартовой зоны.
+  LiveStartAnchor? _liveStartAnchor;
+
+  /// Выбранный при включении радиус стартовой зоны, м.
+  double? _liveStartZoneRadiusM;
+
+  /// Пользователь находился внутри стартовой зоны в текущей сессии.
+  bool _liveStartZoneInside = false;
+
+  /// Фоновая геозона старта уже зарегистрирована.
+  bool _liveStartZoneMonitorStarted = false;
 
   /// Раскрыта ли панель локации. Сворачивание не выключает сам сервис.
   bool _liveExpanded = true;
@@ -408,7 +427,16 @@ class _TrackMapScreenState extends State<TrackMapScreen>
         MediaQuery.orientationOf(context) == Orientation.landscape;
     final livePanel = _liveEnabled && _liveExpanded;
     final panelWidth = !_liveEnabled ? 52 : (_liveExpanded ? 300 : 240);
-    final hintTop = padding.top + (landscape ? 8 : (livePanel ? 232 : 72));
+    final showStartZoneHint =
+        _liveEnabled &&
+        _liveStartAnchor == null &&
+        _liveStartPoint != null &&
+        _pendingKind == null &&
+        !(_rulerActive && _rulerStart == null) &&
+        widget.onPointPicked == null;
+    final hintTop =
+        padding.top +
+        (landscape ? 8 : (livePanel ? (showStartZoneHint ? 272 : 250) : 72));
     final hintLeft = padding.left + (landscape ? panelWidth + 16 : 12);
     final controlsLeft = padding.left + (landscape ? panelWidth + 16 : 12);
     // Подпись провайдера карты (`SimpleAttributionLayer`) занимает около
@@ -457,6 +485,13 @@ class _TrackMapScreenState extends State<TrackMapScreen>
               left: hintLeft,
               right: padding.right + 12,
               child: _buildPickPointHint(),
+            ),
+          if (showStartZoneHint)
+            Positioned(
+              top: hintTop,
+              left: hintLeft,
+              right: padding.right + 12,
+              child: _buildLiveStartZoneHint(),
             ),
           if (_pointInfo != null)
             Positioned(
@@ -545,6 +580,7 @@ class _TrackMapScreenState extends State<TrackMapScreen>
             tileProvider: _tileProvider,
           ),
         PolylineLayer(polylines: _staticPolylines(primary, secondary)),
+        if (_showLiveStartZone) _buildLiveStartZoneCircle(),
         ListenableBuilder(
           listenable: _liveModel,
           builder: (context, _) {
@@ -630,6 +666,7 @@ Future<void> showTrackMap(
   TrackMapPointInfo? Function(LatLng point)? pointInfoResolver,
   DateTime? raceStart,
   LivePositionSource? positionSource,
+  LiveStartZoneMonitor? startZoneMonitor,
   DateTime Function()? now,
   bool tourMode = false,
   VoidCallback? onTourSaved,
@@ -647,6 +684,7 @@ Future<void> showTrackMap(
         pointInfoResolver: pointInfoResolver,
         raceStart: raceStart,
         positionSource: positionSource,
+        startZoneMonitor: startZoneMonitor,
         now: now,
         tourMode: tourMode,
         onTourSaved: onTourSaved,

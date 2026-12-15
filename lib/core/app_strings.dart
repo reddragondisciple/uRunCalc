@@ -1075,8 +1075,12 @@ class AppStrings {
   static const String trackMapLiveDirect = 'Напрямую';
   static const String trackMapLivePlanPace = 'Темп в план';
   static const String trackMapLiveLimitPace = 'Темп в лимит';
-  static const String trackMapLiveActualPace = 'Факт. темп';
+  static const String trackMapLiveOverallPace = 'Темп от старта';
+  static const String trackMapLiveActualPace = 'Темп сейчас';
   static const String trackMapLiveEta = 'Прогноз';
+  static const String trackMapLiveAwaitingStart = 'Ожидание старта';
+  static String trackMapLiveStartZoneHint(int radiusM) =>
+      'Выход из круга $radiusM м будет считаться стартом';
   static const String trackMapLiveAuto = 'Авто';
   static const String trackMapLivePrev = 'Предыдущий ПП';
   static const String trackMapLiveNext = 'Следующий ПП';

@@ -5,13 +5,66 @@
 /// выбора чекпойнта и формулы можно проверить unit-тестами.
 library;
 
-import 'dart:math' as math;
-
 import 'package:latlong2/latlong.dart';
 
 import '../gpx/gpx_parser.dart' show haversineMeters;
 import '../pace/pace_calculations.dart';
 import 'track_map_data.dart';
+
+/// Минимальный радиус стартовой зоны, м.
+const double liveStartZoneMinRadiusM = 150;
+
+/// Максимальный радиус стартовой зоны, м.
+const double liveStartZoneMaxRadiusM = 500;
+
+/// Радиус стартовой зоны, м, в котором засчитывается старт.
+///
+/// Если live-режим включили в пределах 150 м от старта, зона остаётся
+/// минимальной. При включении дальше радиус округляется вверх до следующей
+/// ступени (200, 300, 400, 500 м), чтобы точка включения не оказалась сразу
+/// за границей зоны.
+double liveStartZoneRadiusForDistance(double? activationDistanceM) {
+  if (activationDistanceM == null ||
+      !activationDistanceM.isFinite ||
+      activationDistanceM <= liveStartZoneMinRadiusM) {
+    return liveStartZoneMinRadiusM;
+  }
+  if (activationDistanceM <= 200) return 200;
+  if (activationDistanceM <= 300) return 300;
+  if (activationDistanceM <= 400) return 400;
+  return liveStartZoneMaxRadiusM;
+}
+
+/// Стартовая точка трека: метка старта, а без неё — первая точка трека.
+LatLng? liveStartPoint(TrackMapTrack? track) {
+  if (track == null) return null;
+  for (final marker in track.markers) {
+    if (marker.kind == TrackMapMarkerKind.start) return marker.point;
+  }
+  for (final segment in track.vertices) {
+    if (segment.isNotEmpty) return segment.first.point;
+  }
+  return null;
+}
+
+/// Расстояние по прямой от старта до точки, м.
+double liveStartZoneDistanceM({required LatLng start, required LatLng point}) {
+  return haversineMeters(
+    start.latitude,
+    start.longitude,
+    point.latitude,
+    point.longitude,
+  );
+}
+
+/// Точка внутри стартовой зоны радиуса [radiusM].
+bool insideLiveStartZone({
+  required LatLng start,
+  required LatLng point,
+  required double radiusM,
+}) {
+  return liveStartZoneDistanceM(start: start, point: point) <= radiusM;
+}
 
 /// Одно измерение геолокации.
 class LivePosition {
@@ -32,6 +85,37 @@ class LivePosition {
 
   /// Скорость по GPS, м/с. `null` — нет данных.
   final double? speedMps;
+}
+
+/// Зафиксированный момент старта: от него считается темп гонки.
+class LiveStartAnchor {
+  const LiveStartAnchor({required this.time, required this.point});
+
+  /// Время GPS-измерения, когда пользователь вышел из стартовой зоны.
+  final DateTime time;
+
+  /// Точка на треке в этот момент.
+  final LatLng point;
+
+  Map<String, dynamic> toJson() => {
+    'timeMs': time.millisecondsSinceEpoch,
+    'lat': point.latitude,
+    'lon': point.longitude,
+  };
+
+  static LiveStartAnchor? tryFromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final timeMs = raw['timeMs'];
+    final lat = raw['lat'];
+    final lon = raw['lon'];
+    if (timeMs is! num || lat is! num || lon is! num) return null;
+    if (!timeMs.isFinite || !lat.isFinite || !lon.isFinite) return null;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    return LiveStartAnchor(
+      time: DateTime.fromMillisecondsSinceEpoch(timeMs.toInt()),
+      point: LatLng(lat.toDouble(), lon.toDouble()),
+    );
+  }
 }
 
 /// Чекпойнт, пригодный для навигации: у него есть километраж и абсолютное
@@ -150,11 +234,15 @@ int? requiredPaceSecPerKm({
   return (seconds / km).round();
 }
 
-/// Фактический пейс по последним измерениям: километраж по треку делится на
+/// Текущий пейс по последним измерениям: километраж по треку делится на
 /// время окна. `null` — точек мало, движение слишком медленное или назад.
+///
+/// Берутся только измерения внутри окна `[end - window, end]`: первая точка
+/// после долгой паузы не должна складываться с точкой до паузы.
 int? actualPaceSecPerKm({
   required List<LivePosition> history,
   required double Function(LatLng point)? distanceResolver,
+  DateTime? since,
   Duration window = const Duration(minutes: 10),
   double minMeters = 20,
 }) {
@@ -162,18 +250,16 @@ int? actualPaceSecPerKm({
 
   final end = history.last;
   final cutoff = end.time.subtract(window);
-  var startIndex = 0;
-  for (var index = 0; index < history.length; index++) {
-    if (!history[index].time.isBefore(cutoff)) {
-      startIndex = index;
-      break;
-    }
+  final samples = <LivePosition>[];
+  for (final sample in history) {
+    if (sample.time.isBefore(cutoff)) continue;
+    if (sample.time.isAfter(end.time)) continue;
+    if (since != null && sample.time.isBefore(since)) continue;
+    samples.add(sample);
   }
-  if (startIndex >= history.length - 1) {
-    startIndex = math.max(0, history.length - 2);
-  }
+  if (samples.length < 2) return null;
 
-  final start = history[startIndex];
+  final start = samples.first;
   final seconds = end.time.difference(start.time).inSeconds;
   if (seconds < 30) return null;
 
@@ -187,17 +273,25 @@ int? actualPaceSecPerKm({
   return (1000 / metersPerSecond).round();
 }
 
-/// Запасной фактический пейс, когда GPS ещё не накопил окно: средний темп от
-/// времени старта гонки до текущего километража.
-int? fallbackActualPaceSecPerKm({
+/// Общий темп гонки от зафиксированного якоря старта до текущего момента:
+/// прошедшее время делится на прирост километража по треку.
+///
+/// Пропущенные между открытиями приложения интервалы учитываются целиком:
+/// предполагается, что пользователь двигался по треку.
+int? racePaceSecPerKm({
   required DateTime now,
-  required DateTime raceStart,
+  required DateTime anchorTime,
+  required double? anchorDistanceM,
   required double? currentDistanceM,
+  double minMeters = 50,
 }) {
-  if (currentDistanceM == null || currentDistanceM < 50) return null;
-  final seconds = now.difference(raceStart).inSeconds;
+  if (anchorDistanceM == null || currentDistanceM == null) return null;
+  if (!anchorDistanceM.isFinite || !currentDistanceM.isFinite) return null;
+  final meters = currentDistanceM - anchorDistanceM;
+  if (meters < minMeters) return null;
+  final seconds = now.difference(anchorTime).inSeconds;
   if (seconds <= 0) return null;
-  final metersPerSecond = currentDistanceM / seconds;
+  final metersPerSecond = meters / seconds;
   if (!metersPerSecond.isFinite || metersPerSecond <= 0.05) return null;
   return (1000 / metersPerSecond).round();
 }

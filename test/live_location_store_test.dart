@@ -1,8 +1,10 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ultra_run_calc/core/persisted_json_store.dart';
+import 'package:ultra_run_calc/features/map/live_checkpoint.dart';
 import 'package:ultra_run_calc/features/map/live_location_store.dart';
 
 LiveLocationStore _store(String key) {
@@ -104,5 +106,58 @@ void main() {
     });
     expect(state?.enabled, isTrue);
     expect(state?.manualMarkerKey, 'cp');
+    expect(state?.startAnchor, isNull);
+    expect(state?.startZoneRadiusM, isNull);
+  });
+
+  test('якорь старта и радиус зоны переживают перезапуск', () async {
+    final store = _store('live_state_test');
+    await store.load();
+    store.save(
+      'track',
+      LiveLocationState(
+        enabled: true,
+        startAnchor: LiveStartAnchor(
+          time: DateTime(2026, 1, 1, 6, 5),
+          point: const LatLng(55.75, 37.60),
+        ),
+        startZoneRadiusM: 300,
+      ),
+    );
+    await store.flush();
+
+    final reloaded = _store('live_state_test');
+    await reloaded.load();
+    final state = reloaded.stateFor('track');
+    expect(state.enabled, isTrue);
+    expect(state.startZoneRadiusM, 300);
+    expect(state.startAnchor?.time, DateTime(2026, 1, 1, 6, 5));
+    expect(state.startAnchor?.point.latitude, closeTo(55.75, 1e-9));
+    expect(state.startAnchor?.point.longitude, closeTo(37.60, 1e-9));
+  });
+
+  test('повреждённые якорь и радиус игнорируются', () async {
+    final state = LiveLocationState.tryFromJson({
+      'enabled': true,
+      'startAnchor': {'timeMs': 'нет', 'lat': 55.7, 'lon': 37.6},
+      'startZoneRadiusM': 9000,
+    });
+    expect(state?.startAnchor, isNull);
+    expect(state?.startZoneRadiusM, isNull);
+  });
+
+  test('copyWith очищает якорь и радиус старта', () {
+    final state = LiveLocationState(
+      enabled: true,
+      startAnchor: LiveStartAnchor(
+        time: DateTime(2026, 1, 1, 6),
+        point: const LatLng(55.75, 37.60),
+      ),
+      startZoneRadiusM: 200,
+    );
+
+    final cleared = state.copyWith(clearAnchor: true, clearRadius: true);
+    expect(cleared.startAnchor, isNull);
+    expect(cleared.startZoneRadiusM, isNull);
   });
 }

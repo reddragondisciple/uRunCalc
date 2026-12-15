@@ -443,6 +443,33 @@ extension _TrackMapPanelsPart on _TrackMapScreenState {
     );
   }
 
+  /// Подсказка про стартовую зону: пока старт не зафиксирован, круг на
+  /// карте объясняет, когда начнётся отсчёт темпа.
+  Widget _buildLiveStartZoneHint() {
+    final radius = _liveStartZoneDisplayRadiusM.round();
+    return Material(
+      key: const ValueKey('track-map-live-start-hint'),
+      color: AppColors.surface.withValues(alpha: 0.94),
+      elevation: 6,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            const Icon(Icons.flag_outlined, size: 20, color: AppColors.accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                AppStrings.trackMapLiveStartZoneHint(radius),
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// Подпись к режиму «подъём» и «покрытие»: без неё цвета не читаются.
   Widget _buildProjectionLegend() {
     if (_display == MainTrackDisplay.color) return const SizedBox.shrink();
