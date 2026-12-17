@@ -9,6 +9,7 @@ void main() {
     const data = PrintTableData(
       event: 'GRUT · T100',
       columns: ['Start', '1', '2', 'Finish'],
+      notes: ['', 'Вода', 'Заправка', ''],
       times: ['05:00', '07:00', '08:00', '23:00'],
       distances: ['0.00', '11', '18.8', '109.5'],
       segmentPaces: ['PACE', '10:54', '12:48', '15:30'],
@@ -95,6 +96,39 @@ void main() {
       expect(String.fromCharCodes(portrait.take(4)), '%PDF');
     },
   );
+
+  test('buildTablePdf переносит длинные заметки ПП по слогам', () async {
+    final data = PrintTableData(
+      event: 'GRUT · T100',
+      columns: ['Start', for (var index = 1; index <= 11; index++) '$index'],
+      notes: [
+        '',
+        for (var index = 1; index <= 11; index++)
+          index.isEven ? 'Гель · Вода' : 'Сверхдлинноеслово',
+      ],
+      times: [for (var index = 0; index < 12; index++) '05:00'],
+      distances: [for (var index = 0; index < 12; index++) '${index * 10}'],
+      segmentPaces: ['PACE', for (var index = 1; index < 12; index++) '10:54'],
+      planTimes: [for (var index = 0; index < 12; index++) '05:00'],
+      planPaces: ['PACE', for (var index = 1; index < 12; index++) '10:54'],
+      water: List<String>.filled(12, ''),
+      food: List<String>.filled(12, ''),
+      limitTime: '18:00',
+      limitPace: '9:51',
+      plannedPace: '9:51',
+      plannedTime: '18:00',
+      elevationKms: [for (var index = 0; index < 12; index++) index * 10.0],
+      profile: const [
+        ProfilePoint(km: 0, eleM: 0, gradeFraction: 0),
+        ProfilePoint(km: 110, eleM: 0, gradeFraction: 0),
+      ],
+    );
+
+    final landscape = await buildTablePdf(data, landscape: true);
+    expect(String.fromCharCodes(landscape.take(4)), '%PDF');
+    final portrait = await buildTablePdf(data, landscape: false);
+    expect(String.fromCharCodes(portrait.take(4)), '%PDF');
+  });
 
   test('buildTablePdf draws a flat profile without elevation', () async {
     final data = PrintTableData(

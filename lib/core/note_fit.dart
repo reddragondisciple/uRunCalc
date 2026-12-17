@@ -193,6 +193,104 @@ String addSoftBreaks(String unit, int maxChars, {int minFragment = 2}) {
   return '${parts.join(softHyphen)}$tail';
 }
 
+/// Раскладывает заметку на строки заданной ширины для печати.
+///
+/// [measure] возвращает ширину строки в тех же единицах, что и [width].
+/// Слова переносятся по пробелам; слишком длинное слово дробится по слогам
+/// с дефисом, без фрагментов короче [minFragment]. Неразрывный пробел и
+/// разделитель `·` остаются при предыдущем слове. Слово, которое нельзя
+/// разбить, возвращается целиком — вызывающий код может уменьшить кегль.
+List<String> layoutNoteLines(
+  String note, {
+  required double width,
+  required double Function(String text) measure,
+  int minFragment = 2,
+}) {
+  final units = noteUnits(bindNoteSeparator(note));
+  if (units.isEmpty) return const [];
+  final lines = <String>[];
+  var line = '';
+
+  void flush() {
+    if (line.isNotEmpty) {
+      lines.add(line);
+      line = '';
+    }
+  }
+
+  void addAtom(String atom, {required bool spaceBefore}) {
+    if (line.isEmpty) {
+      line = atom;
+      return;
+    }
+    final candidate = spaceBefore ? '$line $atom' : '$line$atom';
+    if (measure(candidate) <= width + 0.0001) {
+      line = candidate;
+      return;
+    }
+    flush();
+    line = atom;
+  }
+
+  for (final unit in units) {
+    if (measure(unit) <= width + 0.0001) {
+      addAtom(unit, spaceBefore: true);
+      continue;
+    }
+    final parts = _splitUnit(unit, width, measure, minFragment);
+    if (parts == null) {
+      addAtom(unit, spaceBefore: true);
+      continue;
+    }
+    for (var index = 0; index < parts.length; index++) {
+      final last = index == parts.length - 1;
+      addAtom(
+        last ? parts[index] : '${parts[index]}-',
+        spaceBefore: index == 0,
+      );
+    }
+  }
+  flush();
+  return lines;
+}
+
+/// Дробит не влезающий в [width] кусок на части с дефисом.
+///
+/// Возвращает `null`, если разбить слово без однобуквенного фрагмента
+/// нельзя. Проверяется фактическая ширина частей с дефисом, а не оценка
+/// по числу символов.
+List<String>? _splitUnit(
+  String unit,
+  double width,
+  double Function(String text) measure,
+  int minFragment,
+) {
+  final unitWidth = measure(unit);
+  if (unitWidth <= 0) return null;
+  var maxChars = (width * unit.length / unitWidth).floor();
+  if (maxChars > unit.length - 1) maxChars = unit.length - 1;
+  if (maxChars < 2) maxChars = 2;
+  while (maxChars >= 2) {
+    final candidate = addSoftBreaks(unit, maxChars, minFragment: minFragment);
+    if (candidate != unit) {
+      final parts = candidate.split(softHyphen);
+      var fits = true;
+      for (var index = 0; index < parts.length; index++) {
+        final text = index == parts.length - 1
+            ? parts[index]
+            : '${parts[index]}-';
+        if (measure(text) > width + 0.0001) {
+          fits = false;
+          break;
+        }
+      }
+      if (fits) return parts;
+    }
+    maxChars--;
+  }
+  return null;
+}
+
 /// Делит слово длины [length] на куски не длиннее [maxChars].
 ///
 /// Возвращает позиции концов кусков или `null`, если разбить не удалось.

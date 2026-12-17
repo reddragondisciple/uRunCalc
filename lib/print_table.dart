@@ -5,6 +5,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'core/app_strings.dart';
+import 'core/note_fit.dart';
 import 'features/gpx/elevation_profile.dart';
 
 /// Данные, необходимые для печати таблицы Ultra.
@@ -12,6 +13,7 @@ class PrintTableData {
   const PrintTableData({
     required this.event,
     required this.columns,
+    this.notes = const [],
     required this.times,
     required this.distances,
     required this.segmentPaces,
@@ -38,6 +40,11 @@ class PrintTableData {
 
   final String event;
   final List<String> columns;
+
+  /// Заметки ПП под подписью колонки. Пусто — заметка берётся из второй
+  /// строки `columns` (старый формат).
+  final List<String> notes;
+
   final List<String> times;
   final List<String> distances;
   final List<String> segmentPaces;
@@ -84,6 +91,20 @@ class PrintTableData {
 
   String _at(List<String> values, int index) =>
       index < values.length ? values[index] : '';
+
+  /// Подпись и заметка колонки ПП. Заметка может лежать в `notes` или
+  /// второй строкой `columns` (старый формат).
+  ({String label, String note}) headerAt(int index) {
+    final raw = _at(columns, index);
+    final explicit = _at(notes, index).trim();
+    if (explicit.isNotEmpty) return (label: raw, note: explicit);
+    final newline = raw.indexOf('\n');
+    if (newline < 0) return (label: raw, note: '');
+    return (
+      label: raw.substring(0, newline),
+      note: raw.substring(newline + 1).trim(),
+    );
+  }
 
   /// День 1 (индекс 0) без фона, день 2 — слабый серый, день 3 снова без
   /// фона и так далее.
@@ -149,7 +170,7 @@ Future<Uint8List> buildTablePdf(
               pw.SizedBox(height: 10),
               _summary(data),
               pw.SizedBox(height: 10),
-              _table(data, columns),
+              _table(data, columns, bold),
               if (chart != null) ...[
                 pw.SizedBox(height: 8),
                 if (landscape)
@@ -216,7 +237,7 @@ pw.Widget _summary(PrintTableData data) {
   );
 }
 
-pw.Widget _table(PrintTableData data, List<int> columns) {
+pw.Widget _table(PrintTableData data, List<int> columns, pw.Font headerFont) {
   final rows = <_PrintRow>[
     _PrintRow(label: AppStrings.printTimeLimit, values: data.times),
     _PrintRow(label: AppStrings.paceRowDistance, values: data.distances),
@@ -261,11 +282,7 @@ pw.Widget _table(PrintTableData data, List<int> columns) {
         children: [
           _cell('', bold: true),
           for (final column in columns)
-            _cell(
-              data._at(data.columns, column),
-              bold: true,
-              boldBorder: data.boldColumns.contains(column),
-            ),
+            _checkpointCell(data, column, headerFont),
         ],
       ),
       for (final row in rows)
@@ -322,6 +339,115 @@ String _short(String value) {
   return '${normalized.substring(0, 117)}...';
 }
 
+/// Ячейка заголовка ПП: подпись и заметка под ней.
+pw.Widget _checkpointCell(PrintTableData data, int column, pw.Font headerFont) {
+  final header = data.headerAt(column);
+  return _cell(
+    header.label,
+    bold: true,
+    boldBorder: data.boldColumns.contains(column),
+    note: header.note,
+    headerFont: headerFont,
+  );
+}
+
+/// Заголовок ПП с заметкой: кегль заметки подбирается под ширину клетки,
+/// а слишком длинные слова переносятся по слогам с дефисом.
+pw.Widget _checkpointHeader(
+  pw.Context context,
+  String label,
+  String note,
+  double width,
+  pw.Font font,
+) {
+  final pdfFont = font.getFont(context);
+  double widthOf(String text, double fontSize) =>
+      pdfFont.stringMetrics(text).width * fontSize;
+
+  final display = bindNoteSeparator(note);
+  final units = noteUnits(display);
+  final labelText = label.isEmpty ? '—' : label;
+
+  if (units.isEmpty) {
+    return pw.Text(
+      labelText,
+      textAlign: pw.TextAlign.center,
+      style: const pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
+    );
+  }
+
+  double widestAt(double fontSize) {
+    var widest = 0.0;
+    for (final unit in units) {
+      widest = math.max(widest, widthOf(unit, fontSize));
+    }
+    return widest;
+  }
+
+  const maxNoteFontSize = 11.0;
+  const minNoteFontSize = 6.0;
+  var noteFontSize = minNoteFontSize;
+  List<String> lines;
+  if (widestAt(minNoteFontSize) <= width) {
+    if (widestAt(maxNoteFontSize) <= width) {
+      noteFontSize = maxNoteFontSize;
+    } else {
+      var low = minNoteFontSize;
+      var high = maxNoteFontSize;
+      for (var step = 0; step < 12; step++) {
+        final mid = (low + high) / 2;
+        if (widestAt(mid) <= width) {
+          low = mid;
+        } else {
+          high = mid;
+        }
+      }
+      noteFontSize = low;
+    }
+    lines = layoutNoteLines(
+      display,
+      width: width,
+      measure: (text) => widthOf(text, noteFontSize),
+    );
+  } else {
+    noteFontSize = minNoteFontSize;
+    lines = layoutNoteLines(
+      display,
+      width: width,
+      measure: (text) => widthOf(text, minNoteFontSize),
+    );
+    var widest = 0.0;
+    for (final line in lines) {
+      widest = math.max(widest, widthOf(line, noteFontSize));
+    }
+    if (widest > width && width > 0) {
+      noteFontSize *= width / widest;
+    }
+  }
+
+  return pw.Column(
+    mainAxisSize: pw.MainAxisSize.min,
+    crossAxisAlignment: pw.CrossAxisAlignment.center,
+    children: [
+      pw.Text(
+        labelText,
+        textAlign: pw.TextAlign.center,
+        style: const pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
+      ),
+      if (lines.isNotEmpty)
+        pw.Text(
+          lines.join('\n'),
+          textAlign: pw.TextAlign.center,
+          softWrap: false,
+          style: pw.TextStyle(
+            fontSize: noteFontSize,
+            fontWeight: pw.FontWeight.bold,
+          ),
+        ),
+    ],
+  );
+}
+
 pw.Widget _cell(
   String text, {
   bool bold = false,
@@ -329,21 +455,37 @@ pw.Widget _cell(
   PdfColor? background,
   bool boldBorder = false,
   double? minHeight,
+  String note = '',
+  pw.Font? headerFont,
 }) {
+  final trimmedNote = note.trim();
+  final child = trimmedNote.isNotEmpty && headerFont != null
+      ? pw.LayoutBuilder(
+          builder: (context, constraints) {
+            return _checkpointHeader(
+              context,
+              text,
+              trimmedNote,
+              constraints?.maxWidth ?? double.infinity,
+              headerFont,
+            );
+          },
+        )
+      : pw.Text(
+          text.isEmpty ? '—' : text,
+          textAlign: align,
+          style: pw.TextStyle(
+            fontSize: 11,
+            fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+          ),
+        );
   final content = pw.Container(
     color: background,
     padding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 3),
     constraints: minHeight == null
         ? null
         : pw.BoxConstraints(minHeight: minHeight),
-    child: pw.Text(
-      text.isEmpty ? '—' : text,
-      textAlign: align,
-      style: pw.TextStyle(
-        fontSize: 11,
-        fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
-      ),
-    ),
+    child: child,
   );
 
   if (!boldBorder) return content;

@@ -98,10 +98,10 @@ extension _PacePrintPart on _PaceViewState {
       for (var index = 0; index < _columns; index++) _planPaceText(index),
     ];
     final columns = <String>[
-      for (var index = 0; index < _columns; index++)
-        _notes[index].trim().isEmpty
-            ? _columnLabel(index)
-            : '${_columnLabel(index)}\n${_notes[index].trim()}',
+      for (var index = 0; index < _columns; index++) _columnLabel(index),
+    ];
+    final notes = <String>[
+      for (var index = 0; index < _columns; index++) _notes[index].trim(),
     ];
     final pace = _overallPaceSeconds;
     final plannedPace = _overallPlannedPaceSeconds;
@@ -121,6 +121,7 @@ extension _PacePrintPart on _PaceViewState {
     return PrintTableData(
       event: _eventLabel,
       columns: columns,
+      notes: notes,
       times: [
         for (var index = 0; index < _columns; index++) _tableTimeText(index),
       ],

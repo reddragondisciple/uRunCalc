@@ -44,6 +44,36 @@ void main() {
     });
   });
 
+  group('layoutNoteLines', () {
+    double measure(String text) => text.length * 10.0;
+
+    test('пустая заметка не даёт строк', () {
+      expect(layoutNoteLines('  ', width: 100, measure: measure), isEmpty);
+    });
+
+    test('переносит слова и держит разделитель при предыдущем', () {
+      expect(layoutNoteLines('Гель · Вода', width: 100, measure: measure), [
+        'Гель\u00A0·',
+        'Вода',
+      ]);
+    });
+
+    test('дробит длинное слово по слогам с дефисом', () {
+      final lines = layoutNoteLines('Заправка', width: 45, measure: measure);
+      expect(lines.length, greaterThan(1));
+      expect(lines.join().replaceAll('-', ''), 'Заправка');
+      expect(lines.every((line) => measure(line) <= 45), isTrue);
+      final fragments = lines.map((line) => line.replaceAll('-', '')).toList();
+      expect(fragments.every((part) => part.length >= 2), isTrue);
+    });
+
+    test('неразбиваемое слово оставляет целиком', () {
+      expect(layoutNoteLines('Кидекша', width: 20, measure: measure), [
+        'Кидекша',
+      ]);
+    });
+  });
+
   group('addSoftBreaks', () {
     test('дробит длинное слово по слогам', () {
       expect(addSoftBreaks('Заправка', 4), 'За\u00ADправ\u00ADка');
