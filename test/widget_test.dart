@@ -2042,6 +2042,8 @@ void main() {
 
     expect(find.text(AppStrings.paceSplitPrintTitle), findsOneWidget);
     expect(find.text('PDF'), findsOneWidget);
+    expect(find.text(AppStrings.pacePrintWord), findsOneWidget);
+    expect(find.text(AppStrings.pacePrintExcel), findsOneWidget);
     expect(find.text(AppStrings.cancel), findsOneWidget);
     expect(find.text(AppStrings.paceSplitPrintTwoColumns), findsOneWidget);
     expect(find.text(AppStrings.paceSplitPrintThreeColumns), findsOneWidget);
@@ -2352,6 +2354,8 @@ void main() {
     expect(find.text('Горизонтально'), findsOneWidget);
     expect(find.text('Печать'), findsOneWidget);
     expect(find.text('PDF'), findsOneWidget);
+    expect(find.text(AppStrings.pacePrintWord), findsOneWidget);
+    expect(find.text(AppStrings.pacePrintExcel), findsOneWidget);
 
     await tester.tap(find.text('Отмена'));
     await tester.pumpAndSettle();

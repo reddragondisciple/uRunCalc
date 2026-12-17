@@ -13,9 +13,12 @@ import 'package:printing/printing.dart';
 
 import '../../core/app_strings.dart';
 import '../../core/note_fit.dart';
+import '../../core/office_package.dart';
 import '../../core/persisted_json_store.dart';
+import '../../core/print_file_saver.dart';
 import '../../core/time_math.dart';
 import '../../print_table.dart';
+import '../../print_table_office.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/blinking_cursor.dart';
 import '../backup/backup_dialog.dart';
@@ -63,6 +66,7 @@ import 'pace_calculations.dart';
 import 'pace_normatives.dart';
 import 'pace_nutrition.dart';
 import 'pace_nutrition_dialog.dart';
+import 'pace_split_office.dart';
 import 'pace_split_print.dart';
 import 'pace_split_print_controller.dart';
 import 'pace_cells.dart';
@@ -128,11 +132,13 @@ enum _PaceTopField {
   gelKm,
 }
 
+enum _PrintTarget { pdfFile, wordFile, excelFile, printPdf }
+
 class _PrintRequest {
-  const _PrintRequest({required this.landscape, required this.share});
+  const _PrintRequest({required this.landscape, required this.target});
 
   final bool landscape;
-  final bool share;
+  final _PrintTarget target;
 }
 
 enum _PaceFocusKind {

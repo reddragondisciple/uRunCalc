@@ -164,7 +164,8 @@ class AppStrings {
       'Раскладка по контрольным точкам';
   static const String paceSplitPrintDescription =
       'Печать откроет системный диалог: можно выбрать сетевой '
-      'принтер или сохранить документ в PDF.';
+      'принтер или сохранить документ в PDF. Кнопки Word и Excel '
+      'сохраняют раскладку в соответствующий файл.';
   static const String paceSplitPrintStart = 'Старт';
   static const String paceSplitFinish = 'Финиш';
   static const String paceSplitPercentPrint = 'Сплит';
@@ -1307,8 +1308,11 @@ class AppStrings {
   static const String pacePrintLandscape = 'Горизонтально';
   static const String pacePrintDescription =
       'Печать откроет системный диалог: можно выбрать сетевой '
-      'принтер или сохранить документ в PDF.';
+      'принтер или сохранить документ в PDF. Кнопки Word и Excel '
+      'сохраняют таблицу в соответствующий файл.';
   static const String pacePrintAction = 'Печать';
+  static const String pacePrintWord = 'Word';
+  static const String pacePrintExcel = 'Excel';
 
   // Pace и Ultra: плановые расчёты.
   static const String paceEnterPlannedTime = 'Введите итоговое время';
@@ -1454,6 +1458,9 @@ class AppStrings {
 
   static String pacePrintFailed(Object error) =>
       'Не удалось подготовить печать: $error';
+
+  static String paceSaveFailed(Object error) =>
+      'Не удалось сохранить файл: $error';
 
   static String paceTotalTimeLine(String value) => 'Общее время - $value';
 

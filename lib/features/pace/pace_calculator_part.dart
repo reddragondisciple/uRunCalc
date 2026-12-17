@@ -551,6 +551,7 @@ extension _PaceCalculatorPart on _PaceViewState {
               ),
               actions: [
                 TextButton(
+                  key: const ValueKey('pace-split-print-cancel'),
                   onPressed: () => Navigator.pop(dialogContext),
                   child: const Text(AppStrings.cancel),
                 ),
@@ -558,15 +559,43 @@ extension _PaceCalculatorPart on _PaceViewState {
                   key: const ValueKey('pace-print-pdf'),
                   onPressed: () => Navigator.pop(
                     dialogContext,
-                    _SplitPrintChoice(share: true, layout: layout),
+                    _SplitPrintChoice(
+                      layout: layout,
+                      target: _PrintTarget.pdfFile,
+                    ),
                   ),
                   child: const Text('PDF'),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('pace-print-word'),
+                  onPressed: () => Navigator.pop(
+                    dialogContext,
+                    _SplitPrintChoice(
+                      layout: layout,
+                      target: _PrintTarget.wordFile,
+                    ),
+                  ),
+                  child: const Text(AppStrings.pacePrintWord),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('pace-print-excel'),
+                  onPressed: () => Navigator.pop(
+                    dialogContext,
+                    _SplitPrintChoice(
+                      layout: layout,
+                      target: _PrintTarget.excelFile,
+                    ),
+                  ),
+                  child: const Text(AppStrings.pacePrintExcel),
                 ),
                 FilledButton(
                   key: const ValueKey('pace-print-now'),
                   onPressed: () => Navigator.pop(
                     dialogContext,
-                    _SplitPrintChoice(share: false, layout: layout),
+                    _SplitPrintChoice(
+                      layout: layout,
+                      target: _PrintTarget.printPdf,
+                    ),
                   ),
                   child: const Text(AppStrings.pacePrintAction),
                 ),
@@ -579,19 +608,51 @@ extension _PaceCalculatorPart on _PaceViewState {
     if (!mounted || choice == null) return;
 
     try {
-      final bytes = await buildPaceSplitPdf(
-        _buildSplitPrintData(data),
-        layout: choice.layout,
-      );
-      if (!mounted) return;
-      final fileName = _splitPrintFileName();
-      if (choice.share) {
-        await Printing.sharePdf(bytes: bytes, filename: fileName);
-      } else {
-        await Printing.layoutPdf(name: fileName, onLayout: (_) async => bytes);
+      final printData = _buildSplitPrintData(data);
+      switch (choice.target) {
+        case _PrintTarget.pdfFile:
+          final bytes = await buildPaceSplitPdf(
+            printData,
+            layout: choice.layout,
+          );
+          if (!mounted) return;
+          await Printing.sharePdf(
+            bytes: bytes,
+            filename: _splitPrintFileName('pdf'),
+          );
+        case _PrintTarget.printPdf:
+          final bytes = await buildPaceSplitPdf(
+            printData,
+            layout: choice.layout,
+          );
+          if (!mounted) return;
+          await Printing.layoutPdf(
+            name: _splitPrintFileName('pdf'),
+            onLayout: (_) async => bytes,
+          );
+        case _PrintTarget.wordFile:
+          await savePrintFile(
+            buildPaceSplitDocx(printData),
+            suggestedName: _splitPrintFileName('docx'),
+            mimeType: docxMimeType,
+          );
+        case _PrintTarget.excelFile:
+          await savePrintFile(
+            buildPaceSplitXlsx(printData),
+            suggestedName: _splitPrintFileName('xlsx'),
+            mimeType: xlsxMimeType,
+          );
       }
     } catch (error) {
-      if (mounted) _showMessage(AppStrings.pacePrintFailed(error));
+      if (!mounted) return;
+      final saveOnly =
+          choice.target == _PrintTarget.wordFile ||
+          choice.target == _PrintTarget.excelFile;
+      _showMessage(
+        saveOnly
+            ? AppStrings.paceSaveFailed(error)
+            : AppStrings.pacePrintFailed(error),
+      );
     }
   }
 
@@ -659,12 +720,12 @@ extension _PaceCalculatorPart on _PaceViewState {
     return '$hours:$minutes';
   }
 
-  String _splitPrintFileName() {
+  String _splitPrintFileName(String extension) {
     final stamp = DateTime.now()
         .toIso8601String()
         .replaceAll(RegExp(r'[:.]'), '-')
         .substring(0, 19);
-    return 'uRunCalc_split_$stamp.pdf';
+    return 'uRunCalc_split_$stamp.$extension';
   }
 
   Widget _buildTimeRow() {
@@ -729,10 +790,10 @@ extension _PaceCalculatorPart on _PaceViewState {
 
 /// Выбранный макет и способ вывода печатной раскладки.
 class _SplitPrintChoice {
-  const _SplitPrintChoice({required this.share, required this.layout});
+  const _SplitPrintChoice({required this.layout, required this.target});
 
-  final bool share;
   final PaceSplitPrintLayout layout;
+  final _PrintTarget target;
 }
 
 /// Данные раскладки, общие для экранной таблицы и печати.

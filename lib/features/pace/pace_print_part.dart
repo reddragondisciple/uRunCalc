@@ -44,20 +44,51 @@ extension _PacePrintPart on _PaceViewState {
               ),
               actions: [
                 TextButton(
+                  key: const ValueKey('pace-print-cancel'),
                   onPressed: () => Navigator.pop(dialogContext),
                   child: const Text(AppStrings.cancel),
                 ),
                 OutlinedButton(
+                  key: const ValueKey('pace-print-pdf'),
                   onPressed: () => Navigator.pop(
                     dialogContext,
-                    _PrintRequest(landscape: landscape, share: true),
+                    _PrintRequest(
+                      landscape: landscape,
+                      target: _PrintTarget.pdfFile,
+                    ),
                   ),
                   child: const Text('PDF'),
                 ),
-                FilledButton(
+                OutlinedButton(
+                  key: const ValueKey('pace-print-word'),
                   onPressed: () => Navigator.pop(
                     dialogContext,
-                    _PrintRequest(landscape: landscape, share: false),
+                    _PrintRequest(
+                      landscape: landscape,
+                      target: _PrintTarget.wordFile,
+                    ),
+                  ),
+                  child: const Text(AppStrings.pacePrintWord),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('pace-print-excel'),
+                  onPressed: () => Navigator.pop(
+                    dialogContext,
+                    _PrintRequest(
+                      landscape: landscape,
+                      target: _PrintTarget.excelFile,
+                    ),
+                  ),
+                  child: const Text(AppStrings.pacePrintExcel),
+                ),
+                FilledButton(
+                  key: const ValueKey('pace-print-now'),
+                  onPressed: () => Navigator.pop(
+                    dialogContext,
+                    _PrintRequest(
+                      landscape: landscape,
+                      target: _PrintTarget.printPdf,
+                    ),
                   ),
                   child: const Text(AppStrings.pacePrintAction),
                 ),
@@ -72,16 +103,46 @@ extension _PacePrintPart on _PaceViewState {
 
     try {
       final data = _buildPrintData();
-      final bytes = await buildTablePdf(data, landscape: request.landscape);
-      if (!mounted) return;
-      final fileName = _printFileName(data.event);
-      if (request.share) {
-        await Printing.sharePdf(bytes: bytes, filename: fileName);
-      } else {
-        await Printing.layoutPdf(name: fileName, onLayout: (_) async => bytes);
+      switch (request.target) {
+        case _PrintTarget.pdfFile:
+          final bytes = await buildTablePdf(data, landscape: request.landscape);
+          if (!mounted) return;
+          await Printing.sharePdf(
+            bytes: bytes,
+            filename: _printFileName(data.event, 'pdf'),
+          );
+        case _PrintTarget.printPdf:
+          final bytes = await buildTablePdf(data, landscape: request.landscape);
+          if (!mounted) return;
+          await Printing.layoutPdf(
+            name: _printFileName(data.event, 'pdf'),
+            onLayout: (_) async => bytes,
+          );
+        case _PrintTarget.wordFile:
+          final bytes = buildTableDocx(data, landscape: request.landscape);
+          await savePrintFile(
+            bytes,
+            suggestedName: _printFileName(data.event, 'docx'),
+            mimeType: docxMimeType,
+          );
+        case _PrintTarget.excelFile:
+          final bytes = buildTableXlsx(data, landscape: request.landscape);
+          await savePrintFile(
+            bytes,
+            suggestedName: _printFileName(data.event, 'xlsx'),
+            mimeType: xlsxMimeType,
+          );
       }
     } catch (error) {
-      if (mounted) _showMessage(AppStrings.pacePrintFailed(error));
+      if (!mounted) return;
+      final saveOnly =
+          request.target == _PrintTarget.wordFile ||
+          request.target == _PrintTarget.excelFile;
+      _showMessage(
+        saveOnly
+            ? AppStrings.paceSaveFailed(error)
+            : AppStrings.pacePrintFailed(error),
+      );
     }
   }
 
@@ -161,7 +222,7 @@ extension _PacePrintPart on _PaceViewState {
     );
   }
 
-  String _printFileName(String event) {
+  String _printFileName(String event, String extension) {
     final safe = event
         .replaceAll(RegExp(r'[^0-9A-Za-zА-Яа-яЁё_-]+'), '_')
         .replaceAll(RegExp(r'_+'), '_');
@@ -169,6 +230,6 @@ extension _PacePrintPart on _PaceViewState {
         .toIso8601String()
         .replaceAll(RegExp(r'[:.]'), '-')
         .substring(0, 19);
-    return 'uRunCalc_${safe.isEmpty ? 'table' : safe}_$stamp.pdf';
+    return 'uRunCalc_${safe.isEmpty ? 'table' : safe}_$stamp.$extension';
   }
 }
