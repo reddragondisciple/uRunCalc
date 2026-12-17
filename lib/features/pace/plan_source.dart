@@ -32,6 +32,7 @@ class PlanSource {
     this.paceSec,
     this.trackCount,
     this.usesKmEffort = false,
+    this.usesEndurance = false,
   });
 
   const PlanSource.none() : this._(PlanSourceKind.none);
@@ -61,16 +62,19 @@ class PlanSource {
     : this._(PlanSourceKind.adjusted, paceSec: paceSecPerKm);
 
   /// Прогноз личной модели: [paceSec] — плоский темп, [tracks] — сколько
-  /// треков учтено, [kmEffort] — какая модель выбрана.
+  /// треков учтено, [kmEffort] — модель km-effort, [endurance] — модель
+  /// очков выносливости.
   const PlanSource.personal({
     required double paceSec,
     required int tracks,
     required bool kmEffort,
+    bool endurance = false,
   }) : this._(
          PlanSourceKind.personal,
          paceSec: paceSec,
          trackCount: tracks,
          usesKmEffort: kmEffort,
+         usesEndurance: endurance,
        );
 
   final PlanSourceKind kind;
@@ -86,6 +90,9 @@ class PlanSource {
   /// Личная модель выбрана по km-effort, а не по дистанции.
   final bool usesKmEffort;
 
+  /// Личная модель выбрана по очкам выносливости.
+  final bool usesEndurance;
+
   bool get isNone => kind == PlanSourceKind.none;
 
   Map<String, dynamic> toJson() => {
@@ -96,6 +103,7 @@ class PlanSource {
     if (paceSec != null) 'paceSec': paceSec,
     if (kind == PlanSourceKind.personal) 'trackCount': trackCount,
     if (kind == PlanSourceKind.personal) 'usesKmEffort': usesKmEffort,
+    if (kind == PlanSourceKind.personal) 'usesEndurance': usesEndurance,
   };
 
   static PlanSource? tryFromJson(dynamic raw) {
@@ -130,6 +138,9 @@ class PlanSource {
             tracks: _readInt(raw['trackCount']) ?? 0,
             kmEffort: raw['usesKmEffort'] is bool
                 ? raw['usesKmEffort'] as bool
+                : false,
+            endurance: raw['usesEndurance'] is bool
+                ? raw['usesEndurance'] as bool
                 : false,
           );
       }

@@ -8,6 +8,7 @@ import 'package:ultra_run_calc/features/pace/calibration.dart';
 import 'package:ultra_run_calc/features/pace/calibration_store.dart';
 import 'package:ultra_run_calc/features/pace/factor_profile.dart';
 import 'package:ultra_run_calc/features/pace/personal_model_dialog.dart';
+import 'package:ultra_run_calc/features/pace/reference_tracks.dart';
 
 CalibrationTrack _track({
   required String id,
@@ -134,6 +135,9 @@ void main() {
       findsOneWidget,
     );
 
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('personal-model-track-short')),
+    );
     await tester.tap(find.byKey(const ValueKey('personal-model-track-short')));
     await tester.pumpAndSettle();
 
@@ -152,6 +156,95 @@ void main() {
     final list = jsonDecode(raw!) as List;
     final short = list.firstWhere((item) => (item as Map)['id'] == 'short');
     expect((short as Map)['modelEnabled'], isFalse);
+  });
+
+  testWidgets('переключатель моделей показывает сравнение и сохраняет выбор', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final tracks = [
+      _track(
+        id: 'long',
+        km: 60,
+        ascent: 3000,
+        pace: 500,
+        date: DateTime(2026, 5, 1),
+      ),
+      _track(
+        id: 'repeat',
+        km: 61,
+        ascent: 3000,
+        pace: 505,
+        date: DateTime(2025, 5, 1),
+      ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                key: const ValueKey('open-model'),
+                onPressed: () {
+                  showDialog<bool>(
+                    context: context,
+                    builder: (_) => PersonalModelDialog(
+                      tracks: tracks,
+                      profile: FactorProfile.defaults(),
+                      targetKm: 60,
+                      targetAscentM: 3000,
+                    ),
+                  );
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('open-model')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('personal-model-selection')),
+      findsOneWidget,
+    );
+    // Сегментов нет — доступна только обычная модель, она и рекомендована.
+    expect(
+      find.byKey(const ValueKey('personal-model-crown-standard')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('personal-model-crown-endurance')),
+      findsNothing,
+    );
+    expect(
+      find.textContaining(AppStrings.personalModelComparisonTitle),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(AppStrings.personalModelComparisonUnavailable),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text(AppStrings.personalModelChoiceEndurance));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(AppStrings.personalModelEnduranceFallback),
+      findsOneWidget,
+    );
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('personal-model-apply')),
+    );
+    await tester.tap(find.byKey(const ValueKey('personal-model-apply')));
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(
+      prefs.getString(CalibrationTrackStore.personalModelSelectionKey),
+      PersonalModelSelection.endurance.name,
+    );
   });
 
   testWidgets('можно добавить ручной результат без GPX', (tester) async {

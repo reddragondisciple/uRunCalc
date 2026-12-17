@@ -5,7 +5,7 @@
 library;
 
 /// Опора плана: от чего считать сегменты при пересчёте.
-enum PlanAnchorKind { flat, targetTime, targetPace, manual }
+enum PlanAnchorKind { flat, targetTime, targetPace, manual, endurance }
 
 class PlanAnchor {
   const PlanAnchor._(
@@ -13,6 +13,8 @@ class PlanAnchor {
     this.flatPaceSec,
     this.targetTotalSec,
     this.targetPaceSec,
+    this.enduranceFreshPaceSec,
+    this.enduranceCostPerKm,
   });
 
   /// Плоский темп (сек/км) — данные введены «плоскими».
@@ -29,16 +31,37 @@ class PlanAnchor {
 
   const PlanAnchor.manual() : this._(PlanAnchorKind.manual);
 
+  /// Личная модель очков выносливости: свежий темп и стоимость км.
+  ///
+  /// Позволяет пересчитывать последующие сегменты после смены стоянок:
+  /// отдых возвращает очки и снижает усталость. [averageFlatPaceSecPerKm]
+  /// необязателен и хранится только для подсказки в диалоге плана.
+  const PlanAnchor.endurance({
+    required double freshPaceSecPerKm,
+    required double costPerKm,
+    double? averageFlatPaceSecPerKm,
+  }) : this._(
+         PlanAnchorKind.endurance,
+         flatPaceSec: averageFlatPaceSecPerKm,
+         enduranceFreshPaceSec: freshPaceSecPerKm,
+         enduranceCostPerKm: costPerKm,
+       );
+
   final PlanAnchorKind kind;
   final double? flatPaceSec;
   final int? targetTotalSec;
   final double? targetPaceSec;
+  final double? enduranceFreshPaceSec;
+  final double? enduranceCostPerKm;
 
   Map<String, dynamic> toJson() => {
     'kind': kind.name,
     if (flatPaceSec != null) 'flatPaceSec': flatPaceSec,
     if (targetTotalSec != null) 'targetTotalSec': targetTotalSec,
     if (targetPaceSec != null) 'targetPaceSec': targetPaceSec,
+    if (enduranceFreshPaceSec != null)
+      'enduranceFreshPaceSec': enduranceFreshPaceSec,
+    if (enduranceCostPerKm != null) 'enduranceCostPerKm': enduranceCostPerKm,
   };
 
   static PlanAnchor? tryFromJson(dynamic raw) {
@@ -58,6 +81,17 @@ class PlanAnchor {
           return pace == null ? null : PlanAnchor.targetPace(pace);
         case PlanAnchorKind.manual:
           return const PlanAnchor.manual();
+        case PlanAnchorKind.endurance:
+          final fresh = _readDouble(raw['enduranceFreshPaceSec']);
+          final cost = _readDouble(raw['enduranceCostPerKm']);
+          if (fresh == null || fresh <= 0 || cost == null || cost <= 0) {
+            return null;
+          }
+          return PlanAnchor.endurance(
+            freshPaceSecPerKm: fresh,
+            costPerKm: cost,
+            averageFlatPaceSecPerKm: _readDouble(raw['flatPaceSec']),
+          );
       }
     }
     return null;

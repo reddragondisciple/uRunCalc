@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ultra_run_calc/core/app_strings.dart';
 import 'package:ultra_run_calc/features/map/manual_coverage_mark.dart';
 import 'package:ultra_run_calc/features/pace/environment_data.dart';
 import 'package:ultra_run_calc/features/pace/pace_table_data.dart';
@@ -82,6 +83,32 @@ void main() {
     expect(restored.paceSec, 360);
     expect(restored.trackCount, 12);
     expect(restored.usesKmEffort, isTrue);
+    expect(restored.usesEndurance, isFalse);
+  });
+
+  test('endurance plan source survives a JSON round trip and label', () {
+    const source = PlanSource.personal(
+      paceSec: 360,
+      tracks: 12,
+      kmEffort: false,
+      endurance: true,
+    );
+    final restored = PlanSource.tryFromJson(source.toJson());
+    expect(restored, isNotNull);
+    expect(restored!.usesEndurance, isTrue);
+    expect(restored.usesKmEffort, isFalse);
+    expect(
+      AppStrings.pacePlanSourcePersonal(kmEffort: false, endurance: true),
+      'по личной модели (очки выносливости)',
+    );
+    expect(
+      AppStrings.pacePlanSourcePersonal(kmEffort: true),
+      'по личной модели (km-effort)',
+    );
+    expect(
+      AppStrings.pacePlanSourcePersonal(kmEffort: false),
+      'по личной модели (дистанция)',
+    );
   });
 
   test('skips broken manual marks on load', () {

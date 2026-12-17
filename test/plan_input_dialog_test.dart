@@ -5,12 +5,17 @@ import 'package:ultra_run_calc/core/app_strings.dart';
 import 'package:ultra_run_calc/features/gpx/plan_math.dart';
 import 'package:ultra_run_calc/features/pace/pace_gpx_import_ui.dart';
 import 'package:ultra_run_calc/features/pace/pace_prediction.dart';
+import 'package:ultra_run_calc/features/pace/reference_tracks.dart';
 
 Future<void> _openDialog(
   WidgetTester tester, {
   required void Function(PlanInputChoice?) onResult,
   PlanInputDraft draft = const PlanInputDraft(),
   PacePrediction? prediction,
+  PacePrediction? standardPrediction,
+  PacePrediction? endurancePrediction,
+  PersonalModelSelection modelSelection = PersonalModelSelection.standard,
+  ValueChanged<PersonalModelSelection>? onModelSelectionChanged,
   PlanPreviewBuilder? previewFor,
 }) async {
   await tester.pumpWidget(
@@ -25,6 +30,10 @@ Future<void> _openDialog(
                   routeKm: 30,
                   draft: draft,
                   prediction: prediction,
+                  standardPrediction: standardPrediction,
+                  endurancePrediction: endurancePrediction,
+                  modelSelection: modelSelection,
+                  onModelSelectionChanged: onModelSelectionChanged,
                   previewFor:
                       previewFor ??
                       (choice) => '${choice.mode.name} ${choice.stopsMin}',
@@ -499,6 +508,171 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets(
+    'личная модель: переключатель моделей, поля заблокированы, Ригель не применяется',
+    (tester) async {
+      PlanInputChoice? result;
+      PersonalModelSelection? selected;
+      const standard = PacePrediction(
+        targetKm: 30,
+        flatPaceSecPerKm: 360,
+        exponent: 1.1,
+        quality: PacePredictionQuality.strong,
+        asphaltTracks: 1,
+        trailTracks: 3,
+        maxDataKm: 45,
+        extrapolated: false,
+        referenceKm: 30,
+        referenceFlatPaceSecPerKm: 360,
+        samplesUsed: 4,
+        model: PacePredictionModel.flat,
+        looErrorPct: 0.05,
+      );
+      const endurance = PacePrediction(
+        targetKm: 30,
+        flatPaceSecPerKm: 375,
+        exponent: 1.12,
+        quality: PacePredictionQuality.strong,
+        asphaltTracks: 1,
+        trailTracks: 3,
+        maxDataKm: 45,
+        extrapolated: false,
+        referenceKm: 30,
+        referenceFlatPaceSecPerKm: 375,
+        samplesUsed: 4,
+        model: PacePredictionModel.endurance,
+        looErrorPct: 0.07,
+      );
+
+      await _openDialog(
+        tester,
+        onResult: (value) => result = value,
+        prediction: standard,
+        standardPrediction: standard,
+        endurancePrediction: endurance,
+        onModelSelectionChanged: (value) => selected = value,
+        draft: const PlanInputDraft(
+          mode: PlanInputMode.flatData,
+          useTracks: true,
+        ),
+      );
+
+      expect(find.text(AppStrings.paceInputUseTracks), findsOneWidget);
+      expect(find.text(AppStrings.paceInputModelSwitchHint), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('plan-input-model-selection')),
+        findsOneWidget,
+      );
+      // Ошибка обычной модели меньше — корона у неё.
+      expect(
+        find.byKey(const ValueKey('plan-input-model-crown-standard')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plan-input-model-crown-endurance')),
+        findsNothing,
+      );
+      expect(
+        find.byTooltip(AppStrings.personalModelRecommendedHint),
+        findsOneWidget,
+      );
+      for (final key in [
+        'plan-input-flat-distance',
+        'plan-input-flat-pace',
+        'plan-input-flat-time',
+      ]) {
+        final field = tester.widget<TextField>(find.byKey(ValueKey(key)));
+        expect(field.enabled, isFalse, reason: key);
+      }
+      final riegel = tester.widget<CheckboxListTile>(
+        find.byKey(const ValueKey('plan-input-riegel')),
+      );
+      expect(riegel.value, isFalse);
+      expect(riegel.onChanged, isNull);
+      expect(
+        find.textContaining(AppStrings.paceInputRiegelPersonalHint),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text(AppStrings.personalModelChoiceEndurance));
+      await tester.pumpAndSettle();
+      expect(selected, PersonalModelSelection.endurance);
+      expect(
+        find.textContaining(AppStrings.pacePredictionModelEndurance),
+        findsOneWidget,
+      );
+      expect(
+        find.text(AppStrings.personalModelEnduranceFallback),
+        findsNothing,
+      );
+
+      await tester.tap(find.text('Пересчитать'));
+      await tester.pumpAndSettle();
+      expect(result, isNotNull);
+      expect(result!.reference!.riegel, isFalse);
+      expect(result!.reference!.distanceKm, closeTo(30, 1e-9));
+      expect(result!.reference!.timeSec, closeTo(375 * 30, 0.5));
+      expect(result!.personalPrediction, same(endurance));
+    },
+  );
+
+  testWidgets(
+    'корона в плане у модели очков выносливости, если её ошибка меньше',
+    (tester) async {
+      const standard = PacePrediction(
+        targetKm: 30,
+        flatPaceSecPerKm: 360,
+        exponent: 1.1,
+        quality: PacePredictionQuality.strong,
+        asphaltTracks: 1,
+        trailTracks: 3,
+        maxDataKm: 45,
+        extrapolated: false,
+        referenceKm: 30,
+        referenceFlatPaceSecPerKm: 360,
+        samplesUsed: 4,
+        model: PacePredictionModel.flat,
+        looErrorPct: 0.08,
+      );
+      const endurance = PacePrediction(
+        targetKm: 30,
+        flatPaceSecPerKm: 375,
+        exponent: 1.12,
+        quality: PacePredictionQuality.strong,
+        asphaltTracks: 1,
+        trailTracks: 3,
+        maxDataKm: 45,
+        extrapolated: false,
+        referenceKm: 30,
+        referenceFlatPaceSecPerKm: 375,
+        samplesUsed: 4,
+        model: PacePredictionModel.endurance,
+        looErrorPct: 0.03,
+      );
+
+      await _openDialog(
+        tester,
+        onResult: (_) {},
+        prediction: standard,
+        standardPrediction: standard,
+        endurancePrediction: endurance,
+        draft: const PlanInputDraft(
+          mode: PlanInputMode.flatData,
+          useTracks: true,
+        ),
+      );
+
+      expect(
+        find.byKey(const ValueKey('plan-input-model-crown-endurance')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plan-input-model-crown-standard')),
+        findsNothing,
+      );
+    },
+  );
 
   test('parsePaceInput: форматы и ошибки', () {
     expect(parsePaceInput('4:30'), 270);

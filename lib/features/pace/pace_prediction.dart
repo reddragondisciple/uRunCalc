@@ -60,7 +60,7 @@ enum PacePredictionQuality {
 }
 
 /// Какая модель дала личный прогноз.
-enum PacePredictionModel { flat, kmEffort }
+enum PacePredictionModel { flat, kmEffort, endurance }
 
 /// Готовый прогноз плоского темпа для конкретной дистанции.
 class PacePrediction {
@@ -80,6 +80,9 @@ class PacePrediction {
     this.looErrorPct,
     this.bandErrorPct,
     this.excludedNoWeather = 0,
+    this.enduranceFallback = false,
+    this.enduranceFreshPaceSecPerKm,
+    this.enduranceCostPerKm,
   });
 
   /// Дистанция, для которой считался прогноз, км.
@@ -130,7 +133,43 @@ class PacePrediction {
   /// погода цели учитывается. `0` — ничего не выпало.
   final int excludedNoWeather;
 
+  /// Выбрана модель очков выносливости, но для неё не хватило треков с
+  /// сегментами, поэтому показан прогноз обычной модели.
+  final bool enduranceFallback;
+
+  /// Свежий плоский темп модели очков выносливости без накопленной
+  /// усталости, сек/км. Нужен, чтобы разложить прогноз по сегментам плана
+  /// с запланированными стоянками. `null` — модель не endurance.
+  final double? enduranceFreshPaceSecPerKm;
+
+  /// Стоимость километра в очках выносливости для цели (средние покрытие и
+  /// GAP). Нужна для пересчёта множителей усталости по сегментам при смене
+  /// стоянок в диалоге плана. `null` — модель не endurance.
+  final double? enduranceCostPerKm;
+
   bool get hasHistory => asphaltTracks > 0;
+
+  /// Копия с отметкой отката с модели очков выносливости.
+  PacePrediction withEnduranceFallback() => PacePrediction(
+    targetKm: targetKm,
+    flatPaceSecPerKm: flatPaceSecPerKm,
+    exponent: exponent,
+    quality: quality,
+    asphaltTracks: asphaltTracks,
+    trailTracks: trailTracks,
+    maxDataKm: maxDataKm,
+    extrapolated: extrapolated,
+    referenceKm: referenceKm,
+    referenceFlatPaceSecPerKm: referenceFlatPaceSecPerKm,
+    samplesUsed: samplesUsed,
+    model: model,
+    looErrorPct: looErrorPct,
+    bandErrorPct: bandErrorPct,
+    excludedNoWeather: excludedNoWeather,
+    enduranceFallback: true,
+    enduranceFreshPaceSecPerKm: enduranceFreshPaceSecPerKm,
+    enduranceCostPerKm: enduranceCostPerKm,
+  );
 }
 
 /// Прогноз по истории треков. `null` — асфальтовых треков нет.

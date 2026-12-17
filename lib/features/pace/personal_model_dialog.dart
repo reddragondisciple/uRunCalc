@@ -17,6 +17,7 @@ import 'calibration_store.dart';
 import 'environment_data.dart';
 import 'factor_profile.dart';
 import 'pace_gpx_import_ui.dart';
+import 'personal_model_selector.dart';
 import 'reference_tracks.dart';
 
 class PersonalModelDialog extends StatefulWidget {
@@ -33,6 +34,7 @@ class PersonalModelDialog extends StatefulWidget {
     this.targetFinishLat,
     this.targetFinishLon,
     this.requireWeather = false,
+    this.selection = PersonalModelSelection.standard,
   });
 
   final List<CalibrationTrack> tracks;
@@ -40,6 +42,9 @@ class PersonalModelDialog extends StatefulWidget {
 
   /// Погода цели учитывается: сводки без окружения в модель не входят.
   final bool requireWeather;
+
+  /// Какая из двух личных моделей выбрана в настройках.
+  final PersonalModelSelection selection;
 
   /// Дистанция цели для примера. `null` — берём самый длинный трек.
   final double? targetKm;
@@ -68,12 +73,14 @@ class PersonalModelDialog extends StatefulWidget {
 class _PersonalModelDialogState extends State<PersonalModelDialog> {
   late List<CalibrationTrack> _tracks;
   late ReferenceTarget _target;
+  late PersonalModelSelection _selection;
   ReferenceModelResult? _result;
 
   @override
   void initState() {
     super.initState();
     _tracks = List<CalibrationTrack>.of(widget.tracks);
+    _selection = widget.selection;
     _target = ReferenceTarget(
       distanceKm: _displayKm,
       ascentM: widget.targetAscentM,
@@ -107,7 +114,31 @@ class _PersonalModelDialogState extends State<PersonalModelDialog> {
           ]
         : _tracks;
     final samples = referenceSamplesFromTracks(modelTracks, widget.profile);
-    _result = fitReferenceModel(samples: samples, target: _target);
+    _result = fitReferenceModel(
+      samples: samples,
+      target: _target,
+      profile: widget.profile,
+      selection: _selection,
+    );
+  }
+
+  void _selectModel(PersonalModelSelection selection) {
+    if (_selection == selection) return;
+    setState(() {
+      _selection = selection;
+      _recompute();
+    });
+  }
+
+  /// Рекомендуемая модель по текущему сравнению leave-one-out.
+  PersonalModelSelection? get _recommendedModel {
+    final result = _result;
+    return recommendedPersonalModel(
+      standardAvailable: result?.standard != null,
+      enduranceAvailable: result?.endurance != null,
+      standardError: result?.standard?.fit.looError,
+      enduranceError: result?.endurance?.fit.looError,
+    );
   }
 
   void _toggle(CalibrationTrack track, bool enabled) {
@@ -160,7 +191,9 @@ class _PersonalModelDialogState extends State<PersonalModelDialog> {
   }
 
   Future<void> _apply() async {
-    await CalibrationTrackStore().save(_tracks);
+    final store = CalibrationTrackStore();
+    await store.save(_tracks);
+    await store.savePersonalModelSelection(_selection);
     if (mounted) Navigator.pop(context, true);
   }
 
@@ -184,6 +217,19 @@ class _PersonalModelDialogState extends State<PersonalModelDialog> {
               Text(
                 AppStrings.personalModelHint,
                 style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                AppStrings.personalModelChoiceTitle,
+                style: theme.textTheme.titleSmall,
+              ),
+              const SizedBox(height: 4),
+              PersonalModelSelector(
+                key: const ValueKey('personal-model-selection'),
+                selection: _selection,
+                recommended: _recommendedModel,
+                crownKeyPrefix: 'personal-model',
+                onChanged: _selectModel,
               ),
               const SizedBox(height: 8),
               _summary(context, infos),
@@ -254,9 +300,11 @@ class _PersonalModelDialogState extends State<PersonalModelDialog> {
       lines.add(AppStrings.personalModelNoTracks);
     } else {
       final fit = result.fit;
-      final model = fit.kind == ReferenceModelKind.flat
-          ? AppStrings.pacePredictionModelFlat
-          : AppStrings.pacePredictionModelKm;
+      final model = switch (fit.kind) {
+        ReferenceModelKind.flat => AppStrings.pacePredictionModelFlat,
+        ReferenceModelKind.kmEffort => AppStrings.pacePredictionModelKm,
+        ReferenceModelKind.endurance => AppStrings.pacePredictionModelEndurance,
+      };
       lines.add(
         AppStrings.personalModelSummary(
           model,
@@ -275,6 +323,31 @@ class _PersonalModelDialogState extends State<PersonalModelDialog> {
           '$low–$high',
         ),
       );
+      if (result.enduranceUnavailable) {
+        lines.add(AppStrings.personalModelEnduranceFallback);
+      }
+      lines.add(AppStrings.personalModelComparisonTitle);
+      final standard = result.standard;
+      if (standard != null) {
+        lines.add(
+          _comparisonLine(
+            _standardLabel(standard.fit.kind),
+            standard,
+            selected: identical(result.fit, standard.fit),
+          ),
+        );
+      }
+      final endurance = result.endurance;
+      lines.add(
+        endurance == null
+            ? '${AppStrings.personalModelChoiceEndurance}: '
+                  '${AppStrings.personalModelComparisonUnavailable}'
+            : _comparisonLine(
+                AppStrings.personalModelChoiceEndurance,
+                endurance,
+                selected: identical(result.fit, endurance.fit),
+              ),
+      );
     }
     return Container(
       width: double.infinity,
@@ -284,6 +357,28 @@ class _PersonalModelDialogState extends State<PersonalModelDialog> {
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(lines.join('\n'), style: theme.textTheme.bodySmall),
+    );
+  }
+
+  String _standardLabel(ReferenceModelKind kind) =>
+      kind == ReferenceModelKind.kmEffort
+      ? '${AppStrings.personalModelChoiceStandard} '
+            '(${AppStrings.pacePredictionModelKm})'
+      : '${AppStrings.personalModelChoiceStandard} '
+            '(${AppStrings.pacePredictionModelFlat})';
+
+  String _comparisonLine(
+    String label,
+    ReferenceModelVariant variant, {
+    required bool selected,
+  }) {
+    final pace = formatPaceSeconds(variant.prediction.flatPaceSecPerKm.round());
+    final error = '${(variant.fit.looError * 100).round()}%';
+    return AppStrings.personalModelComparisonLine(
+      label: label,
+      pace: pace,
+      error: error,
+      selected: selected,
     );
   }
 

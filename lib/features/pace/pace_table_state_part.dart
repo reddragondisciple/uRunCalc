@@ -129,7 +129,7 @@ extension _PaceTableStatePart on _PaceViewState {
         _autofillPending = false;
         _update(() {
           _autofillDone = true;
-          _planAnchor = PlanAnchor.flat(prediction.flatPaceSecPerKm);
+          _planAnchor = _anchorForPrediction(prediction);
           _planSource = _sourceFromPrediction(prediction);
           _recomputeMountainPlan();
         });
@@ -148,8 +148,18 @@ extension _PaceTableStatePart on _PaceViewState {
       _autofillPending = false;
       _update(() {
         _autofillDone = true;
-        _planAnchor = PlanAnchor.flat(prediction.flatPaceSecPerKm);
+        final anchor = _anchorForPrediction(prediction);
+        _planAnchor = anchor;
         _planSource = _sourceFromPrediction(prediction);
+        if (anchor.kind == PlanAnchorKind.endurance) {
+          final segments = _planSegments();
+          final stops = _stopsSecList();
+          final endurance = _endurancePlanFromAnchor(anchor, segments, stops);
+          final plan = endurance == null
+              ? null
+              : planForMoving(moving: endurance.movingSec, stopsSec: stops);
+          if (plan != null && _writePlanResult(plan, segments)) return;
+        }
         _applyPlanSchedule(prediction.flatPaceSecPerKm.round());
       });
       _refreshEnvironmentForPlan();

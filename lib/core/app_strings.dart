@@ -499,6 +499,26 @@ class AppStrings {
   static const String personalModelApplied =
       'Личная модель обновлена. Пересчитайте план.';
   static const String personalModelAddManual = 'Добавить результат вручную';
+  static const String personalModelChoiceTitle = 'Модель прогноза';
+  static const String personalModelChoiceStandard = 'Обычная';
+  static const String personalModelChoiceEndurance = 'Очки выносливости';
+  static const String personalModelComparisonTitle = 'Сравнение моделей';
+  static const String personalModelComparisonUnavailable =
+      'нет данных: нужны треки с сегментами';
+  static const String personalModelRecommended = 'Рекомендуемая модель';
+  static const String personalModelRecommendedHint =
+      'Корона — модель с меньшей ошибкой leave-one-out на ваших треках.';
+  static const String personalModelEnduranceFallback =
+      'Для очков выносливости не хватает треков с сегментами — '
+      'показана обычная модель.';
+  static String personalModelComparisonLine({
+    required String label,
+    required String pace,
+    required String error,
+    bool selected = false,
+  }) =>
+      '$label: $pace/км · $personalModelError ≈ $error'
+      '${selected ? ' · выбрана' : ''}';
   static const String personalModelManualTitle = 'Результат вручную';
   static const String personalModelManualHint =
       'Для гонки без GPX. Ровный темп — в трейловых кроссовках на сухом '
@@ -1306,9 +1326,15 @@ class AppStrings {
   static const String paceInputAdjustedPace = 'Ходовой темп, мин/км';
   static const String paceInputAdjustedTime = 'Итоговое время';
   static const String paceInputUseTracks =
-      'Использовать данные загруженных треков';
+      'Использовать личную модель по трекам';
   static const String paceInputUseTracksHint =
-      'Заполнит дистанцию, темп и время по вашим загруженным трекам';
+      'Заполнит поля по вашим загруженным трекам и заблокирует ручной ввод';
+  static const String paceInputModelSwitchHint =
+      'Обычная — плоская кривая или km-effort по вашим трекам. '
+      'Очки выносливости — замедление от расхода очков на покрытие, снег, '
+      'жару и уклон. Модель уже учитывает падение темпа с дистанцией.';
+  static const String paceInputRiegelPersonalHint =
+      'Не применяется: личная модель уже учитывает падение темпа с дистанцией.';
   static const String paceInputRiegel =
       'Рассчитать падение темпа по формуле Ригеля';
   static const String paceInputRiegelHint =
@@ -1320,6 +1346,7 @@ class AppStrings {
   static const String pacePredictionTracksBasis = 'треков в модели';
   static const String pacePredictionModelFlat = 'по дистанции';
   static const String pacePredictionModelKm = 'по km-effort';
+  static const String pacePredictionModelEndurance = 'по очкам выносливости';
   static const String pacePredictionError = 'ошибка';
   static const String pacePredictionRange = 'диапазон 80%';
   static const String pacePredictionRough = 'грубая оценка';
@@ -1349,14 +1376,17 @@ class AppStrings {
   static String pacePlanSourceAdjusted(String pace) =>
       'для итогового темпа $pace';
 
-  /// Подпись плана по личной модели треков.
+  /// Подпись плана по личной модели треков без слова «План»:
+  /// «по личной модели (km-effort)», «(очки выносливости)» или
+  /// «(дистанция)».
   static String pacePlanSourcePersonal({
-    required String pace,
-    required int tracks,
     required bool kmEffort,
+    bool endurance = false,
   }) {
-    final model = kmEffort ? 'km-effort' : 'дистанция';
-    return 'по личной модели ($model, $tracks ${_tracksWord(tracks)}): $pace';
+    final model = endurance
+        ? 'очки выносливости'
+        : (kmEffort ? 'km-effort' : 'дистанция');
+    return 'по личной модели ($model)';
   }
 
   static String _tracksWord(int count) {

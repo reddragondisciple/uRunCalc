@@ -126,6 +126,27 @@ void main() {
       expect(restored.flatPaceSec, 360);
     });
 
+    test('PlanAnchor.endurance сохраняет свежий темп и стоимость км', () {
+      const anchor = PlanAnchor.endurance(
+        freshPaceSecPerKm: 310,
+        costPerKm: 2.6,
+        averageFlatPaceSecPerKm: 340,
+      );
+      final restored = PlanAnchor.tryFromJson(anchor.toJson())!;
+      expect(restored.kind, PlanAnchorKind.endurance);
+      expect(restored.enduranceFreshPaceSec, 310);
+      expect(restored.enduranceCostPerKm, 2.6);
+      expect(restored.flatPaceSec, 340);
+      expect(
+        PlanAnchor.tryFromJson({
+          'kind': 'endurance',
+          'enduranceFreshPaceSec': 0,
+          'enduranceCostPerKm': 2,
+        }),
+        isNull,
+      );
+    });
+
     test('отдельные файлы точек переживают сохранение таблицы', () {
       const mountain = MountainData(
         checkpoints: WaypointFileMeta(

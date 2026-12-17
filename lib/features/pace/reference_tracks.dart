@@ -13,6 +13,7 @@ import 'dart:math' as math;
 
 import '../gpx/gpx_parser.dart';
 import 'calibration.dart';
+import 'endurance_model.dart';
 import 'environment_data.dart';
 import 'factor_profile.dart';
 import 'pace_prediction.dart';
@@ -35,6 +36,27 @@ enum ReferenceModelKind {
   /// Фактическое ходовое время против km-effort `D + D+/100`. Ближе к
   /// transfer-модели ITRA, но требует сохранённого ходового времени.
   kmEffort,
+
+  /// Свежий темп по дистанции, умноженный на средний расход очков
+  /// выносливости на покрытии, снегу, жаре и уклоне цели.
+  endurance,
+}
+
+/// Сегмент маршрута цели для усталостной модели.
+///
+/// Нужен, чтобы запланированные стоянки перед сегментами восстанавливали
+/// очки и ускоряли последующие сегменты. Без списка сегментов прогноз
+/// использует прежнюю оценку по средней дистанции и среднему GAP.
+class ReferenceTargetSegment {
+  const ReferenceTargetSegment({
+    required this.distanceKm,
+    this.restBeforeSec = 0,
+  });
+
+  final double distanceKm;
+
+  /// Отдых перед этим сегментом, сек.
+  final double restBeforeSec;
 }
 
 /// Цель, для которой строится прогноз.
@@ -49,6 +71,7 @@ class ReferenceTarget {
     this.startLon,
     this.finishLat,
     this.finishLon,
+    this.routeSegments = const <ReferenceTargetSegment>[],
   });
 
   final double distanceKm;
@@ -76,6 +99,10 @@ class ReferenceTarget {
   final double? finishLat;
   final double? finishLon;
 
+  /// Сегменты плана с отдыхом перед каждым. Пусто — оценка усталости
+  /// равномерная по всей дистанции (без распределения стоянок).
+  final List<ReferenceTargetSegment> routeSegments;
+
   double get kmEffort => distanceKm + (ascentM ?? 0) / 100;
 
   double? get climbPerKm =>
@@ -101,6 +128,8 @@ class ReferenceSample {
     this.place,
     this.finishLat,
     this.finishLon,
+    this.freshFlatPaceSecPerKm,
+    this.enduranceFatigueMultiplier,
   });
 
   final String id;
@@ -134,6 +163,14 @@ class ReferenceSample {
   final double? finishLat;
   final double? finishLon;
 
+  /// Свежий плоский темп: средний темп трека, делённый на средний
+  /// множитель усталости его сегментов. `null` — у старой сводки нет
+  /// сегментов, модель очков для неё неприменима.
+  final double? freshFlatPaceSecPerKm;
+
+  /// Средний множитель усталости сегментов трека (для проверки модели).
+  final double? enduranceFatigueMultiplier;
+
   double get flatSec => flatPaceSecPerKm * distanceKm;
   double get kmEffort => distanceKm + ascentM / 100;
   double get climbPerKm => distanceKm > 0 ? ascentM / distanceKm : 0;
@@ -153,6 +190,7 @@ class ReferenceFit {
     required this.extrapolated,
     required this.quality,
     this.bandError,
+    this.enduranceMultiplier = 1.0,
   });
 
   final ReferenceModelKind kind;
@@ -180,6 +218,9 @@ class ReferenceFit {
   /// leave-one-out, доля. `null` — не посчитана, берём [looError].
   final double? bandError;
 
+  /// Средний множитель усталости цели для модели [ReferenceModelKind.endurance].
+  final double enduranceMultiplier;
+
   /// Плоский темп для цели, сек/км.
   double predictedFlatPace(ReferenceTarget target) {
     final gapKm = target.gapKm ?? target.distanceKm;
@@ -188,44 +229,118 @@ class ReferenceFit {
       final sec = math.exp(a + b * math.log(target.kmEffort));
       return sec / gapKm;
     }
+    if (kind == ReferenceModelKind.endurance) {
+      if (!(target.distanceKm > 0)) return 0;
+      final sec = math.exp(a + b * math.log(target.distanceKm));
+      return sec / target.distanceKm * enduranceMultiplier;
+    }
     final sec = math.exp(a + b * math.log(target.distanceKm));
     return sec / target.distanceKm;
   }
 }
 
+/// Какую личную модель выбрал пользователь.
+///
+/// [standard] — прежняя модель: плоская кривая или km-effort по
+/// leave-one-out. [endurance] — свежий темп с расходом очков выносливости.
+enum PersonalModelSelection { standard, endurance }
+
+/// Рекомендуемая личная модель для текущих треков и цели.
+///
+/// Сравнивает медианную относительную ошибку leave-one-out: меньше — лучше.
+/// Недоступная модель не может быть рекомендована; если доступна только одна,
+/// рекомендуется она. При равенстве ошибок предпочтение отдаётся обычной
+/// модели. `null` — нет ни одной доступной модели или ошибки неизвестны.
+PersonalModelSelection? recommendedPersonalModel({
+  required bool standardAvailable,
+  required bool enduranceAvailable,
+  double? standardError,
+  double? enduranceError,
+}) {
+  if (!standardAvailable && !enduranceAvailable) return null;
+  if (!enduranceAvailable) return PersonalModelSelection.standard;
+  if (!standardAvailable) return PersonalModelSelection.endurance;
+  final s = standardError;
+  final e = enduranceError;
+  final sOk = s != null && s.isFinite;
+  final eOk = e != null && e.isFinite;
+  if (!sOk && !eOk) return null;
+  if (!eOk) return PersonalModelSelection.standard;
+  if (!sOk) return PersonalModelSelection.endurance;
+  return e < s
+      ? PersonalModelSelection.endurance
+      : PersonalModelSelection.standard;
+}
+
+/// Один вариант личной модели: подобранная кривая и прогноз для цели.
+class ReferenceModelVariant {
+  const ReferenceModelVariant({required this.fit, required this.prediction});
+
+  final ReferenceFit fit;
+  final PacePrediction prediction;
+}
+
 /// Итог подбора: выбранная модель, альтернатива и готовый прогноз.
+///
+/// Содержит оба варианта для сравнения в диалоге: [standard] (обычная
+/// модель) и [endurance] (очки выносливости; `null` — нет сегментов).
 class ReferenceModelResult {
   const ReferenceModelResult({
     required this.fit,
     required this.alternative,
     required this.prediction,
+    required this.standard,
+    required this.endurance,
+    this.selection = PersonalModelSelection.standard,
   });
 
   final ReferenceFit fit;
   final ReferenceFit? alternative;
   final PacePrediction prediction;
+  final ReferenceModelVariant? standard;
+  final ReferenceModelVariant? endurance;
+  final PersonalModelSelection selection;
+
+  /// Выбранная модель очков недоступна и сработал откат на обычную.
+  bool get enduranceUnavailable =>
+      selection == PersonalModelSelection.endurance &&
+      endurance == null &&
+      standard != null;
 }
 
 /// Подбирает личную модель по трекам и прогноз для цели.
 ///
-/// Km-effort выбирается, только если на тех же треках её leave-one-out
-/// медианно лучше плоской больше чем на [kmSelectionMarginPct] и лучше хотя
-/// бы на двух третях треков; иначе берётся [ReferenceModelKind.flat]. `null` —
-/// нет ни одного пригодного трека.
+/// В обычной модели [PersonalModelSelection.standard] km-effort выбирается,
+/// только если на тех же треках её leave-one-out медианно лучше плоской
+/// больше чем на [kmSelectionMarginPct] и лучше хотя бы на двух третях
+/// треков; иначе берётся [ReferenceModelKind.flat]. Выбранная пользователем
+/// [PersonalModelSelection.endurance] использует модель очков выносливости,
+/// если для неё есть треки с сегментами; иначе возвращается обычная с
+/// [ReferenceModelResult.enduranceUnavailable]. `null` — нет ни одного
+/// пригодного трека.
 ReferenceModelResult? fitReferenceModel({
   required List<ReferenceSample> samples,
   required ReferenceTarget target,
   DateTime? now,
   int excludedNoWeather = 0,
+  FactorProfile? profile,
+  EnduranceParameters endurance = const EnduranceParameters(),
+  PersonalModelSelection selection = PersonalModelSelection.standard,
 }) {
   if (!(target.distanceKm > 0)) return null;
   final stamp = now ?? DateTime.now();
+  final factorProfile = profile ?? FactorProfile.defaults();
   final usable = [
     for (final sample in samples)
       if (_usable(sample)) sample,
   ];
   if (usable.isEmpty) return null;
 
+  final targetEndurance = _estimateTargetEnduranceFatigue(
+    target: target,
+    profile: factorProfile,
+    parameters: endurance,
+  );
   final flat = _fitModel(usable, target, stamp, ReferenceModelKind.flat);
   final kmSamples = [
     for (final sample in usable)
@@ -234,27 +349,148 @@ ReferenceModelResult? fitReferenceModel({
   final km = target.ascentM != null && kmSamples.length >= 2
       ? _fitModel(kmSamples, target, stamp, ReferenceModelKind.kmEffort)
       : null;
+  final enduranceSamples = [
+    for (final sample in usable)
+      if (sample.freshFlatPaceSecPerKm != null &&
+          sample.freshFlatPaceSecPerKm! > 0 &&
+          sample.enduranceFatigueMultiplier != null &&
+          sample.enduranceFatigueMultiplier! > 0)
+        sample,
+  ];
+  final enduranceFit = enduranceSamples.length >= 2
+      ? _fitModel(
+          enduranceSamples,
+          target,
+          stamp,
+          ReferenceModelKind.endurance,
+          enduranceMultiplier: targetEndurance.multiplier,
+        )
+      : null;
 
-  ReferenceFit? chosen = flat ?? km;
+  ReferenceFit? standardFit = flat ?? km;
   if (flat != null && km != null && _kmBeatsFlat(kmSamples, stamp)) {
-    chosen = km;
+    standardFit = km;
   }
-  if (chosen == null) return null;
 
-  final pace = chosen.predictedFlatPace(target);
-  if (!pace.isFinite || pace <= 0) return null;
+  ReferenceModelVariant? buildVariant(
+    ReferenceFit? fit,
+    List<ReferenceSample> modelSamples,
+  ) {
+    if (fit == null) return null;
+    final pace = fit.predictedFlatPace(target);
+    if (!pace.isFinite || pace <= 0) return null;
+    final activeSamples = identical(fit, km)
+        ? kmSamples
+        : identical(fit, enduranceFit)
+        ? enduranceSamples
+        : modelSamples;
+    final isEndurance = fit.kind == ReferenceModelKind.endurance;
+    final freshPace = isEndurance && fit.enduranceMultiplier > 0
+        ? pace / fit.enduranceMultiplier
+        : null;
+    return ReferenceModelVariant(
+      fit: fit,
+      prediction: _prediction(
+        fit,
+        activeSamples,
+        target,
+        pace,
+        excludedNoWeather: excludedNoWeather,
+        enduranceFreshPaceSecPerKm: freshPace,
+        enduranceCostPerKm: isEndurance ? targetEndurance.costPerKm : null,
+      ),
+    );
+  }
 
-  final prediction = _prediction(
-    chosen,
-    usable,
-    target,
-    pace,
-    excludedNoWeather: excludedNoWeather,
-  );
+  final standardVariant = buildVariant(standardFit, usable);
+  final enduranceVariant = buildVariant(enduranceFit, enduranceSamples);
+  final active = selection == PersonalModelSelection.endurance
+      ? (enduranceVariant ?? standardVariant)
+      : (standardVariant ?? enduranceVariant);
+  if (active == null) return null;
+
+  final standardActive = active.fit;
   return ReferenceModelResult(
-    fit: chosen,
-    alternative: identical(chosen, flat) ? km : flat,
-    prediction: prediction,
+    fit: active.fit,
+    alternative: identical(standardActive, flat) ? km : flat,
+    prediction: active.prediction,
+    standard: standardVariant,
+    endurance: enduranceVariant,
+    selection: selection,
+  );
+}
+
+/// Оценка среднего множителя усталости цели по сводке маршрута.
+///
+/// Точный расход по сегментам известен только после загрузки трека и
+/// окружения; здесь используются доли покрытия, средний GAP (`gapKm / D`) и
+/// профиль коэффициентов. Снег и жара цели в сводку не входят — их
+/// мгновенное замедление план применяет отдельно.
+///
+/// Если переданы [ReferenceTarget.routeSegments], учитывается отдых перед
+/// каждым сегментом (`restBeforeSec`): стоянки возвращают часть очков и
+/// снижают усталость последующих сегментов. Без сегментов остаётся
+/// равномерная оценка по дистанции.
+({double multiplier, double costPerKm}) _estimateTargetEnduranceFatigue({
+  required ReferenceTarget target,
+  required FactorProfile profile,
+  required EnduranceParameters parameters,
+}) {
+  if (!(target.distanceKm > 0)) return (multiplier: 1.0, costPerKm: 0.0);
+  var surfaceFactor = 1.0;
+  if (target.surfaceShares.isNotEmpty) {
+    var sum = 0.0;
+    var weight = 0.0;
+    for (final entry in target.surfaceShares.entries) {
+      final share = entry.value;
+      if (!(share > 0) || !share.isFinite) continue;
+      final factor = profile.surface[entry.key];
+      if (factor == null || !factor.isFinite || factor <= 0) continue;
+      sum += share * factor;
+      weight += share;
+    }
+    if (weight > 0) surfaceFactor = sum / weight;
+  }
+  var gapFactor = 1.0;
+  final gapKm = target.gapKm;
+  if (gapKm != null && gapKm.isFinite && gapKm > 0) {
+    gapFactor = gapKm / target.distanceKm;
+  }
+  final costPerKm = enduranceCostPerKm(
+    surfaceFactor: surfaceFactor,
+    gapFactor: gapFactor,
+    parameters: parameters,
+  );
+  final routeSegments = target.routeSegments;
+  if (routeSegments.isNotEmpty) {
+    final multipliers = fatigueMultipliersBySegments(
+      distancesKm: [for (final segment in routeSegments) segment.distanceKm],
+      costPerKm: costPerKm,
+      restBeforeSec: [
+        for (final segment in routeSegments) segment.restBeforeSec,
+      ],
+      parameters: parameters,
+    );
+    var weighted = 0.0;
+    var distance = 0.0;
+    for (var i = 0; i < routeSegments.length; i++) {
+      final km = routeSegments[i].distanceKm;
+      final multiplier = multipliers[i];
+      if (!(km > 0) || !multiplier.isFinite) continue;
+      weighted += km * multiplier;
+      distance += km;
+    }
+    if (distance > 0) {
+      return (multiplier: weighted / distance, costPerKm: costPerKm);
+    }
+  }
+  return (
+    multiplier: averageFatigueMultiplierForUniformDistance(
+      distanceKm: target.distanceKm,
+      costPerKm: costPerKm,
+      parameters: parameters,
+    ),
+    costPerKm: costPerKm,
   );
 }
 
@@ -278,12 +514,15 @@ PacePrediction? predictPersonalPace({
   double? targetMaxEleM,
   Map<SurfaceType, double> targetSurfaceShares = const {},
   double? targetGapKm,
+  List<ReferenceTargetSegment> targetSegments = const [],
   double? targetStartLat,
   double? targetStartLon,
   double? targetFinishLat,
   double? targetFinishLon,
   DateTime? now,
   bool requireWeather = false,
+  EnduranceParameters endurance = const EnduranceParameters(),
+  PersonalModelSelection modelSelection = PersonalModelSelection.standard,
 }) {
   if (!(targetKm > 0)) return null;
   final usable = requireWeather
@@ -301,7 +540,11 @@ PacePrediction? predictPersonalPace({
               track,
         ].length
       : 0;
-  final samples = referenceSamplesFromTracks(usable, profile);
+  final samples = referenceSamplesFromTracks(
+    usable,
+    profile,
+    endurance: endurance,
+  );
   final result = fitReferenceModel(
     excludedNoWeather: excluded,
     samples: samples,
@@ -311,25 +554,37 @@ PacePrediction? predictPersonalPace({
       maxEleM: targetMaxEleM,
       surfaceShares: targetSurfaceShares,
       gapKm: targetGapKm,
+      routeSegments: targetSegments,
       startLat: targetStartLat,
       startLon: targetStartLon,
       finishLat: targetFinishLat,
       finishLon: targetFinishLon,
     ),
     now: now,
+    profile: profile,
+    endurance: endurance,
+    selection: modelSelection,
   );
-  return result?.prediction;
+  if (result == null) return null;
+  return result.enduranceUnavailable
+      ? result.prediction.withEnduranceFallback()
+      : result.prediction;
 }
 
 /// Превращает сохранённые сводки в наблюдения личной модели.
 List<ReferenceSample> referenceSamplesFromTracks(
   List<CalibrationTrack> tracks,
-  FactorProfile profile,
-) {
+  FactorProfile profile, {
+  EnduranceParameters endurance = const EnduranceParameters(),
+}) {
   final result = <ReferenceSample>[];
   for (final track in tracks) {
     if (!track.modelEnabled || track.isDnf) continue;
-    final sample = referenceSampleFromTrack(track, profile);
+    final sample = referenceSampleFromTrack(
+      track,
+      profile,
+      endurance: endurance,
+    );
     if (sample != null) result.add(sample);
   }
   return result;
@@ -338,8 +593,9 @@ List<ReferenceSample> referenceSamplesFromTracks(
 /// Один трек как наблюдение модели. `null` — трек непригоден.
 ReferenceSample? referenceSampleFromTrack(
   CalibrationTrack track,
-  FactorProfile profile,
-) {
+  FactorProfile profile, {
+  EnduranceParameters endurance = const EnduranceParameters(),
+}) {
   if (!track.movingKm.isFinite || track.movingKm < 1) return null;
   if (!track.flatPaceSecPerKm.isFinite || track.flatPaceSecPerKm <= 0) {
     return null;
@@ -348,6 +604,24 @@ ReferenceSample? referenceSampleFromTrack(
       ? track.flatPaceSecPerKm
       : asphaltEquivalentFlatPace(track, profile);
   if (!pace.isFinite || pace <= 0) return null;
+
+  double? freshPace;
+  double? fatigueMultiplier;
+  if (!track.referenceOnly && track.segments.isNotEmpty) {
+    final segments = [
+      for (final segment in track.segments)
+        EnduranceSegment.fromCalibration(segment),
+    ];
+    final average = averageFatigueMultiplier(
+      segments: segments,
+      parameters: endurance,
+    );
+    if (average.isFinite && average > 0) {
+      fatigueMultiplier = average;
+      final fresh = pace / average;
+      if (fresh.isFinite && fresh > 0) freshPace = fresh;
+    }
+  }
 
   final shares = <SurfaceType, double>{};
   if (!track.referenceOnly) {
@@ -389,6 +663,8 @@ ReferenceSample? referenceSampleFromTrack(
     place: track.city ?? track.region,
     finishLat: track.finishLat,
     finishLon: track.finishLon,
+    freshFlatPaceSecPerKm: freshPace,
+    enduranceFatigueMultiplier: fatigueMultiplier,
   );
 }
 
@@ -584,8 +860,9 @@ ReferenceFit? _fitModel(
   List<ReferenceSample> samples,
   ReferenceTarget target,
   DateTime now,
-  ReferenceModelKind kind,
-) {
+  ReferenceModelKind kind, {
+  double enduranceMultiplier = 1.0,
+}) {
   final core = _fitCore(samples, target, now, kind);
   if (core == null) return null;
 
@@ -615,6 +892,9 @@ ReferenceFit? _fitModel(
     extrapolated: extrapolated,
     quality: quality,
     bandError: band,
+    enduranceMultiplier: kind == ReferenceModelKind.endurance
+        ? enduranceMultiplier
+        : 1.0,
   );
 }
 
@@ -644,12 +924,22 @@ _LogFit? _fitCore(
   final base = <double>[];
   final asphalt = <bool>[];
   for (final sample in samples) {
-    final x = kind == ReferenceModelKind.flat
-        ? sample.distanceKm
-        : sample.kmEffort;
-    final y = kind == ReferenceModelKind.flat
-        ? sample.flatSec
-        : sample.movingSec;
+    final double x;
+    final double? y;
+    switch (kind) {
+      case ReferenceModelKind.flat:
+        x = sample.distanceKm;
+        y = sample.flatSec;
+      case ReferenceModelKind.kmEffort:
+        x = sample.kmEffort;
+        y = sample.movingSec;
+      case ReferenceModelKind.endurance:
+        x = sample.distanceKm;
+        final fresh = sample.freshFlatPaceSecPerKm;
+        y = fresh == null || !fresh.isFinite || fresh <= 0
+            ? null
+            : fresh * sample.distanceKm;
+    }
     if (!x.isFinite || x <= 0) continue;
     if (y == null || !y.isFinite || y <= 0) continue;
     xs.add(x);
@@ -665,10 +955,12 @@ _LogFit? _fitCore(
   final hasAsphalt = asphalt.any((value) => value);
   final anchor = hasAsphalt ? asphalt : List<bool>.filled(asphalt.length, true);
 
-  final prior = kind == ReferenceModelKind.flat ? 1.06 : 1.0;
-  final priorWeight = kind == ReferenceModelKind.flat ? 1.5 : 0.5;
-  final minB = kind == ReferenceModelKind.flat ? 1.06 : 0.70;
-  final maxB = kind == ReferenceModelKind.flat ? 1.30 : 1.60;
+  final distanceLike =
+      kind == ReferenceModelKind.flat || kind == ReferenceModelKind.endurance;
+  final prior = distanceLike ? 1.06 : 1.0;
+  final priorWeight = distanceLike ? 1.5 : 0.5;
+  final minB = distanceLike ? 1.06 : 0.70;
+  final maxB = distanceLike ? 1.30 : 1.60;
 
   var weights = List<double>.of(base);
   _LogFit? fit;
@@ -803,14 +1095,31 @@ List<double?> _looErrors(
 
     final double predicted;
     final double actual;
-    if (kind == ReferenceModelKind.flat) {
-      predicted = math.exp(fit.a + fit.b * math.log(held.distanceKm));
-      actual = held.flatSec;
-    } else {
-      final moving = held.movingSec;
-      if (moving == null || moving <= 0) continue;
-      predicted = math.exp(fit.a + fit.b * math.log(held.kmEffort));
-      actual = moving;
+    switch (kind) {
+      case ReferenceModelKind.flat:
+        predicted = math.exp(fit.a + fit.b * math.log(held.distanceKm));
+        actual = held.flatSec;
+      case ReferenceModelKind.kmEffort:
+        final moving = held.movingSec;
+        if (moving == null || moving <= 0) continue;
+        predicted = math.exp(fit.a + fit.b * math.log(held.kmEffort));
+        actual = moving;
+      case ReferenceModelKind.endurance:
+        final fresh = held.freshFlatPaceSecPerKm;
+        final fatigue = held.enduranceFatigueMultiplier;
+        if (fresh == null ||
+            !fresh.isFinite ||
+            fresh <= 0 ||
+            fatigue == null ||
+            !fatigue.isFinite ||
+            fatigue <= 0) {
+          continue;
+        }
+        // Проверяем именно свежую кривую: множитель усталости этого трека
+        // считаем известным из его сегментов (как известны условия цели).
+        final freshTime = math.exp(fit.a + fit.b * math.log(held.distanceKm));
+        predicted = freshTime * fatigue;
+        actual = held.flatSec;
     }
     if (!predicted.isFinite || predicted <= 0 || actual <= 0) continue;
     errors[i] = ((predicted - actual) / actual).abs();
@@ -853,12 +1162,14 @@ PacePrediction _prediction(
   ReferenceTarget target,
   double flatPace, {
   int excludedNoWeather = 0,
+  double? enduranceFreshPaceSecPerKm,
+  double? enduranceCostPerKm,
 }) {
   final asphalt = samples.where((sample) => sample.isAsphalt).length;
   return PacePrediction(
     targetKm: target.distanceKm,
     flatPaceSecPerKm: flatPace,
-    exponent: fit.kind == ReferenceModelKind.flat ? fit.b : 1.06,
+    exponent: fit.kind == ReferenceModelKind.kmEffort ? 1.06 : fit.b,
     quality: fit.quality,
     asphaltTracks: asphalt,
     trailTracks: samples.length - asphalt,
@@ -867,12 +1178,16 @@ PacePrediction _prediction(
     referenceKm: target.distanceKm,
     referenceFlatPaceSecPerKm: flatPace,
     samplesUsed: fit.used,
-    model: fit.kind == ReferenceModelKind.flat
-        ? PacePredictionModel.flat
-        : PacePredictionModel.kmEffort,
+    model: switch (fit.kind) {
+      ReferenceModelKind.flat => PacePredictionModel.flat,
+      ReferenceModelKind.kmEffort => PacePredictionModel.kmEffort,
+      ReferenceModelKind.endurance => PacePredictionModel.endurance,
+    },
     looErrorPct: fit.looError,
     bandErrorPct: fit.bandError,
     excludedNoWeather: excludedNoWeather,
+    enduranceFreshPaceSecPerKm: enduranceFreshPaceSecPerKm,
+    enduranceCostPerKm: enduranceCostPerKm,
   );
 }
 

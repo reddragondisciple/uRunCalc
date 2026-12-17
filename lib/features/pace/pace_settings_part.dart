@@ -110,6 +110,9 @@ extension _PaceSettingsPart on _PaceViewState {
     if (!mounted) return;
     final tracks = await _calibrationTracksWithWeather(profile);
     if (!mounted) return;
+    final selection = _personalModelSelection ??= await CalibrationTrackStore()
+        .loadPersonalModelSelection();
+    if (!mounted) return;
     final changed = await showDialog<bool>(
       context: context,
       builder: (_) => PersonalModelDialog(
@@ -124,10 +127,14 @@ extension _PaceSettingsPart on _PaceViewState {
         targetStartLon: _targetStartLon,
         targetFinishLat: _targetFinishLat,
         targetFinishLon: _targetFinishLon,
+        selection: selection,
       ),
     );
     if (changed == true && mounted) {
       _calibrationTracks = null;
+      _personalModelSelection = await CalibrationTrackStore()
+          .loadPersonalModelSelection();
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text(AppStrings.personalModelApplied)),
       );

@@ -60,10 +60,11 @@ Future<void> _pumpMountainUltra(
   WidgetTester tester, {
   String? start,
   List<Map<String, dynamic>> calibrationTracks = const [],
+  Map<String, dynamic> tableOverrides = const {},
 }) async {
   final tableTimes = List.filled(8, '');
   if (start != null) tableTimes[0] = start;
-  final table = {
+  final table = <String, dynamic>{
     'columns': 8,
     'fitTable': true,
     'tableTimes': tableTimes,
@@ -89,6 +90,7 @@ Future<void> _pumpMountainUltra(
         },
       },
     },
+    ...tableOverrides,
   };
   SharedPreferences.setMockInitialValues({
     'app_mode_v1': 'simple',
@@ -208,5 +210,54 @@ void main() {
     );
     // Подпись плана объясняет, откуда он взят.
     expect(find.textContaining('Ригель'), findsOneWidget);
+  });
+
+  testWidgets('подпись плана: личная модель и иконки включённых опций', (
+    tester,
+  ) async {
+    usePhoneSize(tester);
+    await _pumpMountainUltra(
+      tester,
+      tableOverrides: {
+        'planTimes': ['0800', ...List.filled(7, '')],
+        'planPaces': ['', ...List.filled(7, '')],
+        'planSource': {
+          'kind': 'personal',
+          'paceSec': 360,
+          'trackCount': 4,
+          'usesKmEffort': true,
+          'usesEndurance': false,
+        },
+      },
+    );
+
+    expect(find.text(AppStrings.paceRowPlan), findsOneWidget);
+    expect(find.text('по личной модели (km-effort)'), findsOneWidget);
+    expect(find.byTooltip('План по личной модели (km-effort)'), findsOneWidget);
+    expect(find.byIcon(Icons.terrain), findsOneWidget);
+  });
+
+  testWidgets('подпись плана: модель очков выносливости', (tester) async {
+    usePhoneSize(tester);
+    await _pumpMountainUltra(
+      tester,
+      tableOverrides: {
+        'planTimes': ['0800', ...List.filled(7, '')],
+        'planPaces': ['', ...List.filled(7, '')],
+        'planSource': {
+          'kind': 'personal',
+          'paceSec': 360,
+          'trackCount': 4,
+          'usesKmEffort': false,
+          'usesEndurance': true,
+        },
+      },
+    );
+
+    expect(find.text('по личной модели (очки выносливости)'), findsOneWidget);
+    expect(
+      find.byTooltip('План по личной модели (очки выносливости)'),
+      findsOneWidget,
+    );
   });
 }

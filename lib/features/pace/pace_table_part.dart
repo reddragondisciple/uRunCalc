@@ -32,7 +32,8 @@ extension _PaceTablePart on _PaceViewState {
   }
 
   /// Подпись источника плана: «из 21 км за 1:30 + Ригель», «из плоского
-  /// темпа 6:00 + Ригель» или «для итогового темпа 6:20».
+  /// темпа 6:00», «для итогового темпа 6:20» или «по личной модели
+  /// (km-effort / очки выносливости)».
   String _planSourceText() {
     final source = _planSource;
     switch (source.kind) {
@@ -71,12 +72,9 @@ extension _PaceTablePart on _PaceViewState {
           formatPaceSeconds(pace.round()),
         );
       case PlanSourceKind.personal:
-        final pace = source.paceSec;
-        if (pace == null || pace <= 0) return '';
         return AppStrings.pacePlanSourcePersonal(
-          pace: formatPaceSeconds(pace.round()),
-          tracks: source.trackCount ?? 0,
           kmEffort: source.usesKmEffort,
+          endurance: source.usesEndurance,
         );
     }
   }
@@ -176,12 +174,12 @@ extension _PaceTablePart on _PaceViewState {
         child: row,
       );
     }
-    return Tooltip(
-      message: source.isEmpty
-          ? AppStrings.paceRowPlan
-          : '${AppStrings.paceRowPlan}: $source',
-      child: row,
-    );
+    final tooltip = source.isEmpty
+        ? AppStrings.paceRowPlan
+        : _planSource.kind == PlanSourceKind.personal
+        ? '${AppStrings.paceRowPlan} $source'
+        : '${AppStrings.paceRowPlan}: $source';
+    return Tooltip(message: tooltip, child: row);
   }
 
   Widget _buildTable({required bool compact}) {

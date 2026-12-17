@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ultra_run_calc/features/pace/calibration.dart';
+import 'package:ultra_run_calc/features/pace/endurance_model.dart';
 import 'package:ultra_run_calc/features/pace/environment_data.dart';
 import 'package:ultra_run_calc/features/pace/factor_profile.dart';
 import 'package:ultra_run_calc/features/pace/pace_prediction.dart';
@@ -169,6 +170,64 @@ void main() {
     expect(anchored.prediction.flatPaceSecPerKm, closeTo(expected, 2));
   });
 
+  test('рекомендуемая модель выбирается по ошибке leave-one-out', () {
+    expect(
+      recommendedPersonalModel(
+        standardAvailable: false,
+        enduranceAvailable: false,
+      ),
+      isNull,
+    );
+    expect(
+      recommendedPersonalModel(
+        standardAvailable: true,
+        enduranceAvailable: false,
+      ),
+      PersonalModelSelection.standard,
+    );
+    expect(
+      recommendedPersonalModel(
+        standardAvailable: false,
+        enduranceAvailable: true,
+      ),
+      PersonalModelSelection.endurance,
+    );
+    expect(
+      recommendedPersonalModel(
+        standardAvailable: true,
+        enduranceAvailable: true,
+        standardError: 0.05,
+        enduranceError: 0.07,
+      ),
+      PersonalModelSelection.standard,
+    );
+    expect(
+      recommendedPersonalModel(
+        standardAvailable: true,
+        enduranceAvailable: true,
+        standardError: 0.07,
+        enduranceError: 0.05,
+      ),
+      PersonalModelSelection.endurance,
+    );
+    expect(
+      recommendedPersonalModel(
+        standardAvailable: true,
+        enduranceAvailable: true,
+        standardError: 0.05,
+        enduranceError: 0.05,
+      ),
+      PersonalModelSelection.standard,
+    );
+    expect(
+      recommendedPersonalModel(
+        standardAvailable: true,
+        enduranceAvailable: true,
+      ),
+      isNull,
+    );
+  });
+
   test('трек с той же трассой весит больше похожего', () {
     final sameCourse = _sample(
       id: 'same',
@@ -264,6 +323,193 @@ void main() {
                 baseline.prediction.flatPaceSecPerKm)
             .abs();
     expect(delta / baseline.prediction.flatPaceSecPerKm, lessThan(0.08));
+  });
+
+  test(
+    'модель очков выносливости выбирается явно и показывает оба варианта',
+    () {
+      const params = EnduranceParameters();
+      const freshPace = 300.0;
+      const cost = 2.24;
+      final samples = <ReferenceSample>[];
+      for (var km = 8.0; km <= 64; km += 4) {
+        final baseFatigue = averageFatigueMultiplierForUniformDistance(
+          distanceKm: km,
+          costPerKm: cost,
+          parameters: params,
+        );
+        // Снежные забеги того же бегуна на той же дистанции: плоская модель
+        // не может объяснить их скачок, а модель очков списывает его на снег.
+        final snow = km.toInt() % 8 == 0 ? 1.35 : 1.0;
+        final fatigue = baseFatigue * snow;
+        samples.add(
+          ReferenceSample(
+            id: 'e$km',
+            name: 'e$km',
+            date: DateTime(2026, 1, 1),
+            distanceKm: km,
+            ascentM: 0,
+            flatPaceSecPerKm: freshPace * fatigue,
+            movingSec: freshPace * fatigue * km,
+            freshFlatPaceSecPerKm: freshPace,
+            enduranceFatigueMultiplier: fatigue,
+          ),
+        );
+      }
+      final result = fitReferenceModel(
+        samples: samples,
+        target: const ReferenceTarget(distanceKm: 40, gapKm: 40),
+        now: now,
+        profile: profile,
+        selection: PersonalModelSelection.endurance,
+      );
+      expect(result, isNotNull);
+      expect(result!.fit.kind, ReferenceModelKind.endurance);
+      expect(result.prediction.model, PacePredictionModel.endurance);
+      expect(result.standard, isNotNull);
+      expect(result.endurance, isNotNull);
+      expect(result.endurance!.prediction.model, PacePredictionModel.endurance);
+      expect(result.standard!.prediction.model, PacePredictionModel.flat);
+      final fatigue = averageFatigueMultiplierForUniformDistance(
+        distanceKm: 40,
+        costPerKm: cost,
+        parameters: params,
+      );
+      expect(
+        result.prediction.flatPaceSecPerKm,
+        closeTo(freshPace * fatigue, freshPace * 0.03),
+      );
+      final steep = fitReferenceModel(
+        samples: samples,
+        target: const ReferenceTarget(distanceKm: 40, gapKm: 80),
+        now: now,
+        profile: profile,
+        selection: PersonalModelSelection.endurance,
+      )!;
+      expect(
+        steep.prediction.flatPaceSecPerKm,
+        greaterThan(result.prediction.flatPaceSecPerKm),
+      );
+    },
+  );
+
+  test('запланированные стоянки снижают усталость цели endurance', () {
+    const params = EnduranceParameters();
+    const freshPace = 300.0;
+    const cost = 2.24;
+    final samples = <ReferenceSample>[];
+    for (var km = 8.0; km <= 64; km += 4) {
+      final baseFatigue = averageFatigueMultiplierForUniformDistance(
+        distanceKm: km,
+        costPerKm: cost,
+        parameters: params,
+      );
+      samples.add(
+        ReferenceSample(
+          id: 'e$km',
+          name: 'e$km',
+          date: DateTime(2026, 1, 1),
+          distanceKm: km,
+          ascentM: 0,
+          flatPaceSecPerKm: freshPace * baseFatigue,
+          movingSec: freshPace * baseFatigue * km,
+          freshFlatPaceSecPerKm: freshPace,
+          enduranceFatigueMultiplier: baseFatigue,
+        ),
+      );
+    }
+    const target = ReferenceTarget(distanceKm: 40, gapKm: 40);
+    final withoutStops = fitReferenceModel(
+      samples: samples,
+      target: target,
+      now: now,
+      profile: profile,
+      selection: PersonalModelSelection.endurance,
+    )!;
+    final withStops = fitReferenceModel(
+      samples: samples,
+      target: const ReferenceTarget(
+        distanceKm: 40,
+        gapKm: 40,
+        routeSegments: [
+          ReferenceTargetSegment(distanceKm: 20),
+          ReferenceTargetSegment(distanceKm: 20, restBeforeSec: 3600),
+        ],
+      ),
+      now: now,
+      profile: profile,
+      selection: PersonalModelSelection.endurance,
+    )!;
+    expect(withStops.fit.enduranceMultiplier, greaterThanOrEqualTo(1.0));
+    expect(
+      withStops.fit.enduranceMultiplier,
+      lessThan(withoutStops.fit.enduranceMultiplier),
+    );
+    expect(
+      withStops.prediction.flatPaceSecPerKm,
+      lessThan(withoutStops.prediction.flatPaceSecPerKm),
+    );
+    expect(withStops.prediction.enduranceFreshPaceSecPerKm, isNotNull);
+    expect(withStops.prediction.enduranceCostPerKm, closeTo(cost, 1e-9));
+  });
+
+  test('без сегментов выбор очков выносливости откатывается на обычную', () {
+    final samples = [
+      _sample(id: 'a', km: 20, pace: 400, ascent: 400),
+      _sample(id: 'b', km: 40, pace: 470, ascent: 800),
+    ];
+    final result = fitReferenceModel(
+      samples: samples,
+      target: const ReferenceTarget(distanceKm: 40, ascentM: 800),
+      now: now,
+      profile: profile,
+      selection: PersonalModelSelection.endurance,
+    )!;
+    expect(result.endurance, isNull);
+    expect(result.standard, isNotNull);
+    expect(result.enduranceUnavailable, isTrue);
+    expect(result.fit.kind, ReferenceModelKind.flat);
+    expect(result.prediction.model, PacePredictionModel.flat);
+  });
+
+  test('сводка с сегментами даёт свежий темп для модели очков', () {
+    final track = CalibrationTrack(
+      id: 'seg',
+      name: 'seg',
+      scenario: CalibrationScenario.city,
+      totalKm: 10,
+      movingKm: 10,
+      ascentM: 0,
+      flatPaceSecPerKm: 300,
+      classifiedShare: 1,
+      movingSec: 3000,
+      classes: const {},
+      createdAt: DateTime(2026, 1, 1),
+      segments: [
+        for (var i = 0; i < 10; i++)
+          const CalibrationSegment(
+            startM: 0,
+            endM: 1000,
+            distanceM: 1000,
+            normalizedSec: 300,
+            movingSec: 300,
+            surface: SurfaceType.asphalt,
+            wetness: Wetness.dry,
+            effectiveSnowDepthM: 0,
+            surfaceFactor: 1,
+            snowFactor: 1,
+            heatFactor: 1,
+            gapFactor: 1,
+          ),
+      ],
+    );
+    final sample = referenceSampleFromTrack(track, profile)!;
+    expect(sample.enduranceFatigueMultiplier, greaterThan(1));
+    expect(sample.freshFlatPaceSecPerKm, lessThan(300));
+    expect(
+      sample.freshFlatPaceSecPerKm! * sample.enduranceFatigueMultiplier!,
+      closeTo(300, 1e-6),
+    );
   });
 
   test('km-effort модель выбирается, когда она точнее', () {

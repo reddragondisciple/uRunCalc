@@ -61,12 +61,14 @@ extension _PacePlanPart on _PaceViewState {
     final segments = _planSegments();
     if (segments.isEmpty) return null;
     final targetKm = totalDistanceKm(segments);
-    final prediction = await _predictPaceFromTracks(
+    final selection = await _ensurePersonalModelSelection();
+    final options = await _predictPaceOptionsFromTracks(
       targetKm,
       targetAscentM: _loadedTrack?.modelAscentM,
       targetGapKm: _gapSumKmForSegments(segments),
     );
     if (!mounted) return null;
+    final prediction = _pickPrediction(options, selection);
     final stopsMin = _totalStopsMinutes;
     final stopsSec = stopsMin * 60.0;
     final pace = byTime ? (value - stopsSec) / targetKm : value;
@@ -74,6 +76,11 @@ extension _PacePlanPart on _PaceViewState {
       context,
       routeKm: targetKm,
       prediction: prediction,
+      standardPrediction: options.standard,
+      endurancePrediction: options.endurance,
+      modelSelection: selection,
+      onModelSelectionChanged: (value) =>
+          unawaited(_setPersonalModelSelection(value)),
       draft: PlanInputDraft(
         mode: PlanInputMode.flatData,
         distanceKm: targetKm,
@@ -87,9 +94,159 @@ extension _PacePlanPart on _PaceViewState {
     );
   }
 
+  Future<PersonalModelSelection> _ensurePersonalModelSelection() async {
+    final cached = _personalModelSelection;
+    if (cached != null) return cached;
+    final loaded = await CalibrationTrackStore().loadPersonalModelSelection();
+    _personalModelSelection = loaded;
+    return loaded;
+  }
+
+  Future<void> _setPersonalModelSelection(PersonalModelSelection value) async {
+    _personalModelSelection = value;
+    await CalibrationTrackStore().savePersonalModelSelection(value);
+  }
+
+  PacePrediction? _pickPrediction(
+    ({PacePrediction? standard, PacePrediction? endurance}) options,
+    PersonalModelSelection selection,
+  ) => selection == PersonalModelSelection.endurance
+      ? (options.endurance ?? options.standard)
+      : (options.standard ?? options.endurance);
+
   /// Суммарные стоянки по промежуточным ПП, минуты (округлённо).
   int get _totalStopsMinutes =>
       (sumIntermediateStops(_stopsSecList(), _columns) / 60).round();
+
+  /// Отдых перед сегментами маршрута: индекс сегмента совпадает с индексом
+  /// колонки старта; стоянка на старте не учитывается.
+  List<double> _stopsBeforeSegments(List<double> stopsSec, int count) {
+    return [
+      for (var index = 0; index < count; index++)
+        index == 0 ? 0.0 : (index < stopsSec.length ? stopsSec[index] : 0.0),
+    ];
+  }
+
+  /// Сегменты цели для усталостной модели: дистанция и отдых перед ним.
+  List<ReferenceTargetSegment> _enduranceTargetSegments(
+    List<PlanSegment> segments,
+    List<double> stopsSec,
+  ) {
+    final rests = _stopsBeforeSegments(stopsSec, segments.length);
+    return [
+      for (var index = 0; index < segments.length; index++)
+        ReferenceTargetSegment(
+          distanceKm: segments[index].distanceKm,
+          restBeforeSec: rests[index],
+        ),
+    ];
+  }
+
+  /// Ходовые времена сегментов плана для модели очков выносливости.
+  ///
+  /// Учитывает запланированные стоянки перед сегментами: отдых возвращает
+  /// очки и снижает усталость последующих сегментов.
+  ({List<double> movingSec, double averageFlatPaceSecPerKm})?
+  _endurancePlanFromParts({
+    required double freshPaceSecPerKm,
+    required double costPerKm,
+    required List<PlanSegment> segments,
+    required List<double> stopsSec,
+  }) {
+    if (segments.isEmpty) return null;
+    return enduranceMovingForPlan(
+      freshPaceSecPerKm: freshPaceSecPerKm,
+      costPerKm: costPerKm,
+      distancesKm: [for (final segment in segments) segment.distanceKm],
+      gapFactors: [for (final segment in segments) segment.gapFactor],
+      environmentFactors: [
+        for (final segment in segments) segment.environmentFactor,
+      ],
+      restBeforeSec: _stopsBeforeSegments(stopsSec, segments.length),
+    );
+  }
+
+  ({List<double> movingSec, double averageFlatPaceSecPerKm})?
+  _endurancePlanFromPrediction(
+    PacePrediction? prediction,
+    List<PlanSegment> segments,
+    List<double> stopsSec,
+  ) {
+    if (prediction == null ||
+        prediction.model != PacePredictionModel.endurance) {
+      return null;
+    }
+    final fresh = prediction.enduranceFreshPaceSecPerKm;
+    final cost = prediction.enduranceCostPerKm;
+    if (fresh == null || cost == null) return null;
+    return _endurancePlanFromParts(
+      freshPaceSecPerKm: fresh,
+      costPerKm: cost,
+      segments: segments,
+      stopsSec: stopsSec,
+    );
+  }
+
+  ({List<double> movingSec, double averageFlatPaceSecPerKm})?
+  _endurancePlanFromAnchor(
+    PlanAnchor anchor,
+    List<PlanSegment> segments,
+    List<double> stopsSec,
+  ) {
+    final fresh = anchor.enduranceFreshPaceSec;
+    final cost = anchor.enduranceCostPerKm;
+    if (fresh == null || cost == null) return null;
+    return _endurancePlanFromParts(
+      freshPaceSecPerKm: fresh,
+      costPerKm: cost,
+      segments: segments,
+      stopsSec: stopsSec,
+    );
+  }
+
+  /// Пишет в таблицу результат плана с учётом стоянок и усталости.
+  bool _writePlanResult(PlanResult plan, List<PlanSegment> segments) {
+    final start =
+        _parseTimeBuffer(_planTimes[0]) ?? _parseTimeBuffer(_tableTimes[0]);
+    if (start == null) return false;
+    for (var index = 1; index < _columns; index++) {
+      final segmentIndex = index - 1;
+      final distance = segmentIndex < segments.length
+          ? segments[segmentIndex].distanceKm
+          : 0.0;
+      final moving = index < plan.movingSec.length
+          ? plan.movingSec[index]
+          : 0.0;
+      final pace = distance > 0 ? moving / distance : 0.0;
+      _planPaces[index] = pace > 0 ? _paceBufferFromSeconds(pace.round()) : '';
+      _planTimes[index] = _timeBufferFromMinutes(
+        start + (plan.arrivalSec[index] / 60).round(),
+      );
+    }
+    _planDays = _computeDays(_planTimes);
+    return true;
+  }
+
+  /// Опора для сохранённого прогноза: endurance хранит свежий темп и
+  /// стоимость км, чтобы пересчитывать сегменты после смены стоянок.
+  PlanAnchor _anchorForPrediction(PacePrediction prediction) {
+    final fresh = prediction.enduranceFreshPaceSecPerKm;
+    final cost = prediction.enduranceCostPerKm;
+    if (prediction.model == PacePredictionModel.endurance &&
+        fresh != null &&
+        fresh.isFinite &&
+        fresh > 0 &&
+        cost != null &&
+        cost.isFinite &&
+        cost > 0) {
+      return PlanAnchor.endurance(
+        freshPaceSecPerKm: fresh,
+        costPerKm: cost,
+        averageFlatPaceSecPerKm: prediction.flatPaceSecPerKm,
+      );
+    }
+    return PlanAnchor.flat(prediction.flatPaceSecPerKm);
+  }
 
   /// Пункт шестерёнки «Рассчитать план»: тот же диалог, что и при вводе
   /// итогового времени или темпа.
@@ -104,13 +261,15 @@ extension _PacePlanPart on _PaceViewState {
       return;
     }
     _hideKeyboard();
-    final prediction = await _predictPaceFromTracks(
+    final selection = await _ensurePersonalModelSelection();
+    final options = await _predictPaceOptionsFromTracks(
       targetKm,
       targetAscentM: _loadedTrack?.modelAscentM,
       targetGapKm: _gapSumKmForSegments(_planSegments()),
     );
     if (!mounted) return;
     if (tourMode && _tourPhase != _TourPhase.menuPlan) return;
+    final prediction = _pickPrediction(options, selection);
     final currentPace =
         _planAnchor?.flatPaceSec ?? _overallPlannedPaceSeconds?.toDouble();
     final tour = UltraTourController.instance;
@@ -118,6 +277,11 @@ extension _PacePlanPart on _PaceViewState {
       context,
       routeKm: targetKm,
       prediction: prediction,
+      standardPrediction: options.standard,
+      endurancePrediction: options.endurance,
+      modelSelection: selection,
+      onModelSelectionChanged: (value) =>
+          unawaited(_setPersonalModelSelection(value)),
       tour: tourMode ? tour : null,
       draft: PlanInputDraft(
         mode: PlanInputMode.flatData,
@@ -152,36 +316,76 @@ extension _PacePlanPart on _PaceViewState {
     double? targetGapKm,
   }) async {
     if (!targetKm.isFinite || targetKm <= 0) return null;
-    final profile = _factorProfile ??= await FactorProfileStore().load();
+    final selection = await _ensurePersonalModelSelection();
     if (!mounted) return null;
-    final tracks = await _calibrationTracksWithWeather(profile);
-    if (!mounted) return null;
-    final requireWeather = _environment.weatherEnabled;
-    final personal = predictPersonalPace(
-      tracks: tracks,
-      profile: profile,
-      targetKm: targetKm,
+    final options = await _predictPaceOptionsFromTracks(
+      targetKm,
       targetAscentM: targetAscentM,
-      targetMaxEleM: _targetMaxEleM,
-      targetSurfaceShares: _targetSurfaceShares,
       targetGapKm: targetGapKm,
-      targetStartLat: _targetStartLat,
-      targetStartLon: _targetStartLon,
-      targetFinishLat: _targetFinishLat,
-      targetFinishLon: _targetFinishLon,
-      requireWeather: requireWeather,
     );
-    if (personal != null) return personal;
-    return predictAsphaltPace(
-      tracks: requireWeather
-          ? [
-              for (final track in tracks)
-                if (hasWeatherForModel(track)) track,
-            ]
-          : tracks,
-      profile: profile,
-      targetKm: targetKm,
-    );
+    if (!mounted) return null;
+    return _pickPrediction(options, selection);
+  }
+
+  /// Прогнозы обеих личных моделей для переключателя в диалоге плана.
+  Future<({PacePrediction? standard, PacePrediction? endurance})>
+  _predictPaceOptionsFromTracks(
+    double targetKm, {
+    double? targetAscentM,
+    double? targetGapKm,
+  }) async {
+    if (!targetKm.isFinite || targetKm <= 0) {
+      return (standard: null, endurance: null);
+    }
+    final profile = _factorProfile ??= await FactorProfileStore().load();
+    if (!mounted) return (standard: null, endurance: null);
+    final tracks = await _calibrationTracksWithWeather(profile);
+    if (!mounted) return (standard: null, endurance: null);
+    final requireWeather = _environment.weatherEnabled;
+    final planSegments = _planSegments();
+    final planDistance = totalDistanceKm(planSegments);
+    final targetSegments =
+        planSegments.isNotEmpty &&
+            planDistance > 0 &&
+            (planDistance - targetKm).abs() <= 0.05
+        ? _enduranceTargetSegments(planSegments, _stopsSecList())
+        : const <ReferenceTargetSegment>[];
+    PacePrediction? forSelection(PersonalModelSelection selection) {
+      final personal = predictPersonalPace(
+        tracks: tracks,
+        profile: profile,
+        targetKm: targetKm,
+        targetAscentM: targetAscentM,
+        targetMaxEleM: _targetMaxEleM,
+        targetSurfaceShares: _targetSurfaceShares,
+        targetGapKm: targetGapKm,
+        targetSegments: targetSegments,
+        targetStartLat: _targetStartLat,
+        targetStartLon: _targetStartLon,
+        targetFinishLat: _targetFinishLat,
+        targetFinishLon: _targetFinishLon,
+        requireWeather: requireWeather,
+        modelSelection: selection,
+      );
+      if (personal != null) return personal;
+      return predictAsphaltPace(
+        tracks: requireWeather
+            ? [
+                for (final track in tracks)
+                  if (hasWeatherForModel(track)) track,
+              ]
+            : tracks,
+        profile: profile,
+        targetKm: targetKm,
+      );
+    }
+
+    final standard = forSelection(PersonalModelSelection.standard);
+    final endurance = forSelection(PersonalModelSelection.endurance);
+    if (standard == null && endurance == null) {
+      return (standard: null, endurance: null);
+    }
+    return (standard: standard, endurance: endurance);
   }
 
   /// Сохранённые сводки с догруженной архивной погодой.
@@ -337,6 +541,33 @@ extension _PacePlanPart on _PaceViewState {
       totalSec: totalStopsSec,
       current: _stopsSecList(),
     );
+    if (choice.mode == PlanInputMode.flatData) {
+      final endurance = _endurancePlanFromPrediction(
+        choice.personalPrediction,
+        segments,
+        stops,
+      );
+      if (endurance != null) {
+        final plan = planForMoving(
+          moving: endurance.movingSec,
+          stopsSec: stops,
+        );
+        if (plan == null) return null;
+        final distance = totalDistanceKm(segments);
+        final moving = distance > 0
+            ? formatPaceSeconds((plan.movingTotalSec / distance).round())
+            : '';
+        final flat = formatPaceSeconds(
+          endurance.averageFlatPaceSecPerKm.round(),
+        );
+        final total = _hmText(plan.totalSec.round());
+        return '${AppStrings.paceInputPreviewFlat} $flat → '
+            '${AppStrings.paceInputPreviewCalc} $moving, '
+            '${AppStrings.paceInputPreviewTotal} $total '
+            '(${AppStrings.paceInputPreviewStops} ${choice.stopsMin} '
+            '${AppStrings.paceInputMinutesShort})';
+      }
+    }
     final r = planFromInput(
       mode: choice.mode,
       reference: choice.reference,
@@ -540,12 +771,40 @@ extension _PacePlanPart on _PaceViewState {
       totalSec: totalStopsSec,
       current: _stopsSecList(),
     );
+    final segments = _planSegments();
+    if (choice.mode == PlanInputMode.flatData) {
+      final personal = choice.personalPrediction;
+      final endurance = _endurancePlanFromPrediction(personal, segments, stops);
+      if (personal != null && endurance != null) {
+        final plan = planForMoving(
+          moving: endurance.movingSec,
+          stopsSec: stops,
+        );
+        if (plan == null) return false;
+        final source = _sourceFromChoice(
+          choice,
+          endurance.averageFlatPaceSecPerKm,
+        );
+        _update(() {
+          _setStopsSecList(stops);
+          _planSource = source;
+          _planAnchor = PlanAnchor.endurance(
+            freshPaceSecPerKm: personal.enduranceFreshPaceSecPerKm!,
+            costPerKm: personal.enduranceCostPerKm!,
+            averageFlatPaceSecPerKm: endurance.averageFlatPaceSecPerKm,
+          );
+          _writePlanResult(plan, segments);
+        });
+        _refreshEnvironmentForPlan();
+        return true;
+      }
+    }
     final r = planFromInput(
       mode: choice.mode,
       reference: choice.reference,
       byTime: choice.byTime,
       value: choice.value,
-      segments: _planSegments(),
+      segments: segments,
       stopsSec: stops,
       totalStopsSec: totalStopsSec,
     );
@@ -586,6 +845,15 @@ extension _PacePlanPart on _PaceViewState {
 
   /// Источник для подписи «План» по введённому опорному забегу.
   PlanSource _sourceFromChoice(PlanInputChoice choice, double? flatPaceSec) {
+    final personal = choice.personalPrediction;
+    if (personal != null) {
+      return PlanSource.personal(
+        paceSec: flatPaceSec ?? personal.flatPaceSecPerKm,
+        tracks: personal.samplesUsed ?? 0,
+        kmEffort: personal.model == PacePredictionModel.kmEffort,
+        endurance: personal.model == PacePredictionModel.endurance,
+      );
+    }
     final reference = choice.reference;
     if (reference == null) return const PlanSource.none();
     return PlanSource.reference(
@@ -602,12 +870,14 @@ extension _PacePlanPart on _PaceViewState {
     final usesPersonal =
         samples != null &&
         (prediction.trailTracks > 0 ||
-            prediction.model == PacePredictionModel.kmEffort);
+            prediction.model == PacePredictionModel.kmEffort ||
+            prediction.model == PacePredictionModel.endurance);
     if (usesPersonal) {
       return PlanSource.personal(
         paceSec: prediction.flatPaceSecPerKm,
         tracks: samples,
         kmEffort: prediction.model == PacePredictionModel.kmEffort,
+        endurance: prediction.model == PacePredictionModel.endurance,
       );
     }
     return PlanSource.reference(
@@ -657,13 +927,21 @@ extension _PacePlanPart on _PaceViewState {
     final start =
         _parseTimeBuffer(_planTimes[0]) ?? _parseTimeBuffer(_tableTimes[0]);
     if (start == null) return false;
-
+    if (anchor.kind == PlanAnchorKind.endurance) {
+      final stops = _stopsSecList();
+      final endurance = _endurancePlanFromAnchor(anchor, segments, stops);
+      if (endurance == null) return false;
+      final plan = planForMoving(moving: endurance.movingSec, stopsSec: stops);
+      if (plan == null) return false;
+      return _writePlanResult(plan, segments);
+    }
     final plan = recomputePlan(
       anchor: switch (anchor.kind) {
         PlanAnchorKind.flat => PlanAnchorMode.flat,
         PlanAnchorKind.targetTime => PlanAnchorMode.targetTime,
         PlanAnchorKind.targetPace => PlanAnchorMode.targetPace,
-        PlanAnchorKind.manual => PlanAnchorMode.manual,
+        PlanAnchorKind.manual ||
+        PlanAnchorKind.endurance => PlanAnchorMode.manual,
       },
       segments: segments,
       stopsSec: _stopsSecList(),
@@ -714,13 +992,27 @@ extension _PacePlanPart on _PaceViewState {
   }
 
   /// Записывает стоянку колонки и сдвигает прибытия последующих колонок
-  /// (дельта, §7.4). Темпы сегментов не меняются.
+  /// (дельта, §7.4). Для обычной опоры темпы сегментов не меняются; для
+  /// модели очков выносливости последующие сегменты пересчитываются с
+  /// восстановлением после стоянки.
   void _setStopMinutes(int column, int minutes) {
     if (column <= 0 || column >= _columns - 1) return;
     final before = _stopsSec.length > column ? _stopsSec[column] : 0;
     final stops = _stopsSecList();
     stops[column] = minutes * 60.0;
     _setStopsSecList(stops);
+    final anchor = _planAnchor;
+    if (anchor != null && anchor.kind == PlanAnchorKind.endurance) {
+      final segments = _planSegments();
+      final endurance = _endurancePlanFromAnchor(anchor, segments, stops);
+      if (endurance != null) {
+        final plan = planForMoving(
+          moving: endurance.movingSec,
+          stopsSec: stops,
+        );
+        if (plan != null && _writePlanResult(plan, segments)) return;
+      }
+    }
     final deltaMin = (stops[column] - before) ~/ 60;
     if (deltaMin == 0) return;
     for (var index = column + 1; index < _columns; index++) {

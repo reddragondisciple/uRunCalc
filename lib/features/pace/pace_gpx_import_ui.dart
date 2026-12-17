@@ -12,6 +12,8 @@ import '../tour/tour_anchor.dart';
 import '../tour/tour_controller.dart';
 import 'pace_calculations.dart';
 import 'pace_prediction.dart';
+import 'personal_model_selector.dart';
+import 'reference_tracks.dart';
 
 /// Ошибка выбора/чтения файла трека. Текст уже готов для показа пользователю.
 class TrackFilePickException implements Exception {
@@ -478,6 +480,7 @@ class PlanInputChoice {
     this.reference,
     this.byTime = false,
     this.value = 0,
+    this.personalPrediction,
   });
 
   final PlanInputMode mode;
@@ -489,6 +492,11 @@ class PlanInputChoice {
   /// Для [PlanInputMode.withAdjustment]: введено время (`true`) или темп.
   final bool byTime;
   final double value;
+
+  /// Прогноз личной модели, если поля заполнены включённой опцией
+  /// «Использовать личную модель по трекам». Нужен, чтобы после
+  /// «Пересчитать» подпись плана знала модель и не теряла личный источник.
+  final PacePrediction? personalPrediction;
 }
 
 /// Строит текст предпросмотра по текущему выбору диалога.
@@ -504,6 +512,10 @@ Future<PlanInputChoice?> showPlanInputDialog(
   required double routeKm,
   required PlanPreviewBuilder previewFor,
   PacePrediction? prediction,
+  PacePrediction? standardPrediction,
+  PacePrediction? endurancePrediction,
+  PersonalModelSelection modelSelection = PersonalModelSelection.standard,
+  ValueChanged<PersonalModelSelection>? onModelSelectionChanged,
   PlanInputDraft draft = const PlanInputDraft(),
   UltraTourController? tour,
 }) {
@@ -514,6 +526,10 @@ Future<PlanInputChoice?> showPlanInputDialog(
         routeKm: routeKm,
         previewFor: previewFor,
         prediction: prediction,
+        standardPrediction: standardPrediction,
+        endurancePrediction: endurancePrediction,
+        modelSelection: modelSelection,
+        onModelSelectionChanged: onModelSelectionChanged,
         draft: draft,
         tour: tour,
       );
@@ -526,6 +542,10 @@ class _PlanInputDialog extends StatefulWidget {
     required this.routeKm,
     required this.previewFor,
     required this.prediction,
+    this.standardPrediction,
+    this.endurancePrediction,
+    this.modelSelection = PersonalModelSelection.standard,
+    this.onModelSelectionChanged,
     required this.draft,
     this.tour,
   });
@@ -533,6 +553,10 @@ class _PlanInputDialog extends StatefulWidget {
   final double routeKm;
   final PlanPreviewBuilder previewFor;
   final PacePrediction? prediction;
+  final PacePrediction? standardPrediction;
+  final PacePrediction? endurancePrediction;
+  final PersonalModelSelection modelSelection;
+  final ValueChanged<PersonalModelSelection>? onModelSelectionChanged;
   final PlanInputDraft draft;
 
   /// Обучающий тур: кнопка «Далее» применяет диалог.
@@ -552,12 +576,44 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
   final _adjustedTime = TextEditingController();
   late bool _riegel;
   late bool _useTracks;
+  late PersonalModelSelection _modelSelection;
   bool _adjustedByTime = false;
 
   double get _routeKm => widget.routeKm > 0 ? widget.routeKm : 1;
 
+  PacePrediction? get _standardPrediction =>
+      widget.standardPrediction ?? widget.prediction;
+
+  PacePrediction? get _endurancePrediction => widget.endurancePrediction;
+
+  PacePrediction? get _activePrediction =>
+      _modelSelection == PersonalModelSelection.endurance
+      ? (_endurancePrediction ?? _standardPrediction)
+      : (_standardPrediction ?? _endurancePrediction);
+
+  bool get _usesPersonalModel => _activePrediction?.samplesUsed != null;
+
+  /// Рекомендуемая из двух личных моделей: доступная и с меньшей ошибкой
+  /// leave-one-out. Если личного прогноза нет, корону не показываем.
+  PersonalModelSelection? get _recommendedModel {
+    final standard = _standardPrediction;
+    final endurance = _endurancePrediction;
+    final standardAvailable = standard != null && standard.samplesUsed != null;
+    final enduranceAvailable =
+        endurance != null &&
+        endurance.samplesUsed != null &&
+        !endurance.enduranceFallback &&
+        endurance.model == PacePredictionModel.endurance;
+    return recommendedPersonalModel(
+      standardAvailable: standardAvailable,
+      enduranceAvailable: enduranceAvailable,
+      standardError: standard?.looErrorPct,
+      enduranceError: endurance?.looErrorPct,
+    );
+  }
+
   double get _exponent => _useTracks
-      ? (widget.prediction?.exponent ?? pacePredictionPriorExponent)
+      ? (_activePrediction?.exponent ?? pacePredictionPriorExponent)
       : pacePredictionPriorExponent;
 
   int get _stopsMin => int.tryParse(_stopsController.text.trim()) ?? 0;
@@ -570,6 +626,7 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
     final draft = widget.draft;
     _mode = draft.mode;
     _riegel = draft.riegel;
+    _modelSelection = widget.modelSelection;
     _useTracks = draft.useTracks && widget.prediction != null;
     _adjustedByTime = draft.adjustedByTime;
     _stopsController.text = '${draft.stopsMin}';
@@ -631,6 +688,9 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
     if (_mode == PlanInputMode.flatData) {
       final km = parseDecimal(_flatDistance.text) ?? 0;
       final time = parseTimeInput(_flatTime.text) ?? 0;
+      final personal = _useTracks && _usesPersonalModel
+          ? _activePrediction
+          : null;
       return PlanInputChoice(
         mode: _mode,
         stopsMin: _stopsMin,
@@ -638,10 +698,13 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
             ? PlanReference(
                 distanceKm: km,
                 timeSec: time.toDouble(),
-                riegel: _riegel,
+                // Личная модель уже даёт темп на дистанцию маршрута и
+                // учитывает падение темпа; Ригель к ней не применяем.
+                riegel: personal == null ? _riegel : false,
                 exponent: _exponent,
               )
             : null,
+        personalPrediction: personal,
       );
     }
     return PlanInputChoice(
@@ -661,7 +724,7 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
 
   /// Подставляет опорный забег из прогноза по трекам.
   void _fillFromPrediction() {
-    final prediction = widget.prediction;
+    final prediction = _activePrediction;
     if (prediction == null) return;
     final km = prediction.referenceKm;
     final pace = prediction.referenceFlatPaceSecPerKm.round();
@@ -669,7 +732,16 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
     _setText(_flatDistance, PaceTableCalculator.formatDistanceValue(km));
     _setText(_flatPace, formatPaceSeconds(pace));
     _setText(_flatTime, formatTimeInput((km * pace).round()));
-    _riegel = true;
+    _riegel = !_usesPersonalModel;
+  }
+
+  void _selectModel(PersonalModelSelection selection) {
+    if (_modelSelection == selection) return;
+    setState(() {
+      _modelSelection = selection;
+      if (_useTracks) _fillFromPrediction();
+    });
+    widget.onModelSelectionChanged?.call(selection);
   }
 
   void _onFlatDistanceChanged(String value) {
@@ -788,21 +860,60 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                 ),
-                if (_useTracks && prediction != null)
+                if (_useTracks && _activePrediction != null) ...[
                   Padding(
-                    padding: const EdgeInsets.only(left: 8, bottom: 4),
-                    child: Text(
-                      _predictionText(prediction),
-                      style: Theme.of(context).textTheme.bodySmall,
+                    padding: const EdgeInsets.only(left: 8, bottom: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          AppStrings.personalModelChoiceTitle,
+                          style: Theme.of(context).textTheme.labelLarge,
+                        ),
+                        const SizedBox(height: 4),
+                        PersonalModelSelector(
+                          key: const ValueKey('plan-input-model-selection'),
+                          selection: _modelSelection,
+                          recommended: _recommendedModel,
+                          crownKeyPrefix: 'plan-input-model',
+                          onChanged: _selectModel,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          AppStrings.paceInputModelSwitchHint,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        if (_modelSelection ==
+                                PersonalModelSelection.endurance &&
+                            (_endurancePrediction == null ||
+                                _endurancePrediction!.enduranceFallback)) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            AppStrings.personalModelEnduranceFallback,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                        const SizedBox(height: 4),
+                        Text(
+                          _predictionText(_activePrediction!),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
                     ),
                   ),
+                ],
                 CheckboxListTile(
                   key: const ValueKey('plan-input-riegel'),
-                  value: _riegel,
-                  onChanged: (value) =>
-                      setState(() => _riegel = value ?? false),
+                  value: _useTracks && _usesPersonalModel ? false : _riegel,
+                  onChanged: _useTracks && _usesPersonalModel
+                      ? null
+                      : (value) => setState(() => _riegel = value ?? false),
                   title: const Text(AppStrings.paceInputRiegel),
-                  subtitle: const Text(AppStrings.paceInputRiegelHint),
+                  subtitle: Text(
+                    _useTracks && _usesPersonalModel
+                        ? AppStrings.paceInputRiegelPersonalHint
+                        : AppStrings.paceInputRiegelHint,
+                  ),
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
@@ -871,7 +982,10 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
             selected: _mode == mode,
             child: OutlinedButton(
               key: ValueKey('plan-input-mode-${mode.name}'),
-              onPressed: () => setState(() => _mode = mode),
+              onPressed: () => setState(() {
+                _mode = mode;
+                if (mode != PlanInputMode.flatData) _useTracks = false;
+              }),
               style: OutlinedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -915,6 +1029,7 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
               child: TextField(
                 key: const ValueKey('plan-input-flat-distance'),
                 controller: _flatDistance,
+                enabled: !_useTracks,
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
@@ -937,6 +1052,7 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
           child: TextField(
             key: const ValueKey('plan-input-flat-pace'),
             controller: _flatPace,
+            enabled: !_useTracks,
             keyboardType: TextInputType.datetime,
             decoration: const InputDecoration(
               labelText: AppStrings.paceInputPace,
@@ -949,6 +1065,7 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
         TextField(
           key: const ValueKey('plan-input-flat-time'),
           controller: _flatTime,
+          enabled: !_useTracks,
           keyboardType: TextInputType.datetime,
           decoration: const InputDecoration(
             labelText: AppStrings.paceInputTime,
@@ -1002,6 +1119,7 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
       key: const ValueKey('plan-input-distance-presets'),
       tooltip: AppStrings.paceDistancePresets,
       padding: EdgeInsets.zero,
+      enabled: !_useTracks,
       onSelected: _applyDistancePreset,
       itemBuilder: (context) => [
         for (final value in const ['42.195', '21.097', '10', '5'])
@@ -1038,6 +1156,8 @@ class _PlanInputDialogState extends State<_PlanInputDialog> {
           parts.add(AppStrings.pacePredictionModelFlat);
         case PacePredictionModel.kmEffort:
           parts.add(AppStrings.pacePredictionModelKm);
+        case PacePredictionModel.endurance:
+          parts.add(AppStrings.pacePredictionModelEndurance);
         case null:
           break;
       }

@@ -50,6 +50,7 @@ import 'elevation_chart_view.dart';
 import 'calibration.dart';
 import 'calibration_screen.dart';
 import 'calibration_store.dart';
+import 'endurance_model.dart';
 import 'track_weather_backfill.dart';
 import 'environment_cache.dart';
 import 'environment_data.dart';
@@ -415,6 +416,9 @@ class _PaceViewState extends State<PaceView> with WidgetsBindingObserver {
 
   /// Глобальный профиль коэффициентов, читается один раз.
   FactorProfile? _factorProfile;
+
+  /// Выбранная пользователем личная модель (обычная или очки выносливости).
+  PersonalModelSelection? _personalModelSelection;
 
   /// Сводки треков калибровки для прогноза темпа. Читаются один раз и
   /// сбрасываются после применения калибровки.
