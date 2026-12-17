@@ -28,15 +28,30 @@ const double calibrationMinClassTotalM = 1000;
 /// Минимальная ходовая длина трека, м.
 const double calibrationMinTrackM = 1000;
 
-/// Стопки: разрыв больше 60 с или эквивалентная ровная скорость ниже
+/// Стопки/остановки: интервал без времени, разрыв больше 60 с без
+/// правдоподобного перемещения или эквивалентная ровная скорость ниже
 /// 0.7 м/с не считаем бегом. На подъёме порог проверяется через GAP:
 /// медленный шаг в гору — движение, а не остановка. Спуск и равнина
-/// остаются на 0.7 м/с сырой скорости. Скачок быстрее 12 м/с — это
+/// остаются на 0.7 м/с сырой скорости. Для паузы > 60 с средняя скорость
+/// между точками показывает, могло ли движение пройти за это время: если
+/// нет, интервал считается отдыхом. Скачок быстрее 12 м/с — это
 /// GPS-телепорт, а не бег.
 const double calibrationMaxGapSec = 60;
 const double calibrationMinSpeedMps = 0.7;
 const double calibrationMaxSpeedMps = 12.0;
 const double calibrationMinIntervalM = 0.5;
+
+/// Технические пределы коэффициентов снежной кривой при калибровке.
+///
+/// Это только защита решателя от выброса/нефизичного результата; рабочий
+/// диапазон коэффициентов остаётся за пользовательскими данными.
+const double calibrationSnowCoeffMin = 0.02;
+const double calibrationSnowCoeffMax = 20.0;
+
+/// Параметры оценки усталости по темпу начала и конца трека.
+const int calibrationFatigueBins = 10;
+const double calibrationMinFatigueTrackM = 2000;
+const double calibrationMinFatigueWindowM = 500;
 
 /// Сценарий загрузки треков.
 enum CalibrationScenario {
@@ -237,8 +252,312 @@ class CalibrationAggregate {
   }
 }
 
+/// Снежное наблюдение трека в одной температурной корзине.
+///
+/// Хранится компактно: расстояния и приведённое время без не-снежных
+/// факторов, а также средние эффективная глубина, свежий снег и корка.
+class CalibrationSnowBin {
+  const CalibrationSnowBin({
+    required this.distanceM,
+    required this.adjustedFlatSec,
+    required this.tempC,
+    required this.effectiveDepthM,
+    this.freshAdd = 0,
+    this.crustFactor = 1.0,
+  });
+
+  final double distanceM;
+
+  /// Время, из которого убраны обувь, базовое покрытие и жара.
+  final double adjustedFlatSec;
+
+  final double tempC;
+  final double effectiveDepthM;
+  final double freshAdd;
+  final double crustFactor;
+
+  double get adjustedFlatPaceSecPerKm =>
+      distanceM > 0 ? adjustedFlatSec / distanceM * 1000 : 0;
+
+  Map<String, dynamic> toJson() => {
+    'm': distanceM,
+    's': adjustedFlatSec,
+    't': tempC,
+    'd': effectiveDepthM,
+    if (freshAdd != 0) 'f': freshAdd,
+    if (crustFactor != 1.0) 'c': crustFactor,
+  };
+
+  static CalibrationSnowBin? tryFromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final distance = _double(raw['m']);
+    final sec = _double(raw['s']);
+    final temp = _double(raw['t']);
+    final depth = _double(raw['d']);
+    if (distance == null ||
+        sec == null ||
+        temp == null ||
+        depth == null ||
+        distance <= 0 ||
+        sec <= 0) {
+      return null;
+    }
+    return CalibrationSnowBin(
+      distanceM: distance,
+      adjustedFlatSec: sec,
+      tempC: temp,
+      effectiveDepthM: depth,
+      freshAdd: _nonNegative(raw['f']) ?? 0,
+      crustFactor: _positive(raw['c']) ?? 1.0,
+    );
+  }
+}
+
+class _SnowInterval {
+  const _SnowInterval({
+    required this.distanceM,
+    required this.adjustedFlatSec,
+    required this.tempC,
+    required this.effectiveDepthM,
+    required this.freshAdd,
+    required this.crustFactor,
+    required this.progress,
+  });
+
+  final double distanceM;
+  final double adjustedFlatSec;
+  final double tempC;
+  final double effectiveDepthM;
+  final double freshAdd;
+  final double crustFactor;
+  final double progress;
+}
+
+class _SnowBinBuilder {
+  double distanceM = 0;
+  double adjustedFlatSec = 0;
+  double tempWeighted = 0;
+  double depthWeighted = 0;
+  double freshWeighted = 0;
+  double crustWeighted = 0;
+
+  void add({
+    required double distanceM,
+    required double adjustedFlatSec,
+    required double tempC,
+    required double effectiveDepthM,
+    required double freshAdd,
+    required double crustFactor,
+  }) {
+    this.distanceM += distanceM;
+    this.adjustedFlatSec += adjustedFlatSec;
+    tempWeighted += tempC * distanceM;
+    depthWeighted += effectiveDepthM * distanceM;
+    freshWeighted += freshAdd * distanceM;
+    crustWeighted += crustFactor * distanceM;
+  }
+
+  CalibrationSnowBin? build() {
+    if (distanceM <= 0 || adjustedFlatSec <= 0) return null;
+    return CalibrationSnowBin(
+      distanceM: distanceM,
+      adjustedFlatSec: adjustedFlatSec,
+      tempC: tempWeighted / distanceM,
+      effectiveDepthM: depthWeighted / distanceM,
+      freshAdd: freshWeighted / distanceM,
+      crustFactor: crustWeighted / distanceM,
+    );
+  }
+}
+
+/// Однородный отрезок трека для усталостной модели.
+///
+/// Накапливается по движению: покрытие/мокрость/снег и до 1 км дистанции.
+class CalibrationSegment {
+  const CalibrationSegment({
+    required this.startM,
+    required this.endM,
+    required this.distanceM,
+    required this.normalizedSec,
+    required this.movingSec,
+    required this.surface,
+    required this.wetness,
+    required this.effectiveSnowDepthM,
+    required this.surfaceFactor,
+    required this.snowFactor,
+    required this.heatFactor,
+    required this.gapFactor,
+    this.restBeforeSec = 0,
+  });
+
+  final double startM;
+  final double endM;
+  final double distanceM;
+
+  /// Время, приведённое к сухому асфальту (GAP, обувь, окружение).
+  final double normalizedSec;
+
+  /// Фактическое ходовое время отрезка, сек.
+  final double movingSec;
+
+  final SurfaceType surface;
+  final Wetness wetness;
+  final double effectiveSnowDepthM;
+  final double surfaceFactor;
+  final double snowFactor;
+  final double heatFactor;
+  final double gapFactor;
+
+  /// Отдых/остановка перед этим отрезком, сек.
+  final double restBeforeSec;
+
+  double get normalizedPaceSecPerKm =>
+      distanceM > 0 ? normalizedSec / distanceM * 1000 : 0;
+
+  Map<String, dynamic> toJson() => {
+    'startM': startM,
+    'endM': endM,
+    'm': distanceM,
+    'normSec': normalizedSec,
+    'moveSec': movingSec,
+    'surface': surface.name,
+    'wetness': wetness.name,
+    if (effectiveSnowDepthM > 0) 'snowM': effectiveSnowDepthM,
+    'surfaceFactor': surfaceFactor,
+    if (snowFactor != 1.0) 'snowFactor': snowFactor,
+    if (heatFactor != 1.0) 'heatFactor': heatFactor,
+    if (gapFactor != 1.0) 'gapFactor': gapFactor,
+    if (restBeforeSec > 0) 'restBeforeSec': restBeforeSec,
+  };
+
+  static CalibrationSegment? tryFromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final start = _double(raw['startM']);
+    final end = _double(raw['endM']);
+    final distance = _double(raw['m']);
+    final normalized = _double(raw['normSec']);
+    final moving = _double(raw['movingSec'] ?? raw['moveSec']);
+    if (start == null ||
+        end == null ||
+        distance == null ||
+        normalized == null ||
+        moving == null ||
+        distance <= 0 ||
+        normalized <= 0 ||
+        moving < 0) {
+      return null;
+    }
+    return CalibrationSegment(
+      startM: start,
+      endM: end,
+      distanceM: distance,
+      normalizedSec: normalized,
+      movingSec: moving,
+      surface:
+          _surfaceFromName(raw['surface']?.toString() ?? '') ??
+          SurfaceType.unknown,
+      wetness:
+          _wetnessFromName(raw['wetness']?.toString() ?? '') ?? Wetness.dry,
+      effectiveSnowDepthM: _nonNegative(raw['snowM']) ?? 0,
+      surfaceFactor: _positive(raw['surfaceFactor']) ?? 1,
+      snowFactor: _positive(raw['snowFactor']) ?? 1,
+      heatFactor: _positive(raw['heatFactor']) ?? 1,
+      gapFactor: _positive(raw['gapFactor']) ?? 1,
+      restBeforeSec: _nonNegative(raw['restBeforeSec']) ?? 0,
+    );
+  }
+}
+
+class _SegmentBuilder {
+  _SegmentBuilder({
+    required this.startM,
+    required this.key,
+    required this.surface,
+    required this.wetness,
+    required this.restBeforeSec,
+  });
+
+  final double startM;
+  final String key;
+  final SurfaceType surface;
+  final Wetness wetness;
+  final double restBeforeSec;
+
+  double endM = 0;
+  double distanceM = 0;
+  double normalizedSec = 0;
+  double movingSec = 0;
+  double snowDepthWeighted = 0;
+  double surfaceFactorWeighted = 0;
+  double snowFactorWeighted = 0;
+  double heatFactorWeighted = 0;
+  double gapFactorWeighted = 0;
+
+  double get distanceKm => distanceM / 1000;
+
+  void add({
+    required double endM,
+    required double distanceM,
+    required double normalizedSec,
+    required double movingSec,
+    required double effectiveSnowDepthM,
+    required double surfaceFactor,
+    required double snowFactor,
+    required double heatFactor,
+    required double gapFactor,
+  }) {
+    this.endM = endM;
+    this.distanceM += distanceM;
+    this.normalizedSec += normalizedSec;
+    this.movingSec += movingSec;
+    snowDepthWeighted += effectiveSnowDepthM * distanceM;
+    surfaceFactorWeighted += surfaceFactor * distanceM;
+    snowFactorWeighted += snowFactor * distanceM;
+    heatFactorWeighted += heatFactor * distanceM;
+    gapFactorWeighted += gapFactor * distanceM;
+  }
+
+  CalibrationSegment? build() {
+    if (distanceM <= 0 || normalizedSec <= 0) return null;
+    return CalibrationSegment(
+      startM: startM,
+      endM: endM,
+      distanceM: distanceM,
+      normalizedSec: normalizedSec,
+      movingSec: movingSec,
+      surface: surface,
+      wetness: wetness,
+      effectiveSnowDepthM: snowDepthWeighted / distanceM,
+      surfaceFactor: surfaceFactorWeighted / distanceM,
+      snowFactor: snowFactorWeighted / distanceM,
+      heatFactor: heatFactorWeighted / distanceM,
+      gapFactor: gapFactorWeighted / distanceM,
+      restBeforeSec: restBeforeSec,
+    );
+  }
+}
+
+Wetness? _wetnessFromName(String name) {
+  for (final value in Wetness.values) {
+    if (value.name == name) return value;
+  }
+  return null;
+}
+
+String _segmentConditionKey(
+  SurfaceType type,
+  Wetness wetness,
+  double snowDepthM,
+) {
+  // Глубину группируем по 10 см, чтобы не плодить сегменты на каждый метр.
+  final snowBucket = snowDepthM >= 0.02
+      ? (snowDepthM * 10).round().clamp(0, 20)
+      : 0;
+  return '${type.name}|${wetness.name}|$snowBucket';
+}
+
 /// Итог одного загруженного трека. Сырые точки не храним: для расчёта
-/// достаточно агрегатов по покрытиям.
+/// достаточно агрегатов по покрытиям, снежных корзин и сегментов.
 class CalibrationTrack {
   const CalibrationTrack({
     required this.id,
@@ -269,6 +588,11 @@ class CalibrationTrack {
     this.avgHeartRate,
     this.weather,
     this.shoe,
+    this.snowBins = const [],
+    this.segments = const [],
+    this.fatiguePct,
+    this.fatigueStartPaceSecPerKm,
+    this.fatigueEndPaceSecPerKm,
   });
 
   final String id;
@@ -384,6 +708,22 @@ class CalibrationTrack {
   /// трейловым кроссовкам; `null` означает «не указано» (тот же эталон).
   final ShoeKind? shoe;
 
+  /// Снежные наблюдения по температурным корзинам для калибровки снежной
+  /// кривой. Пусто у старых сводок и не-снежных треков.
+  final List<CalibrationSnowBin> snowBins;
+
+  /// Разбиение трека на однородные отрезки для усталостной модели.
+  final List<CalibrationSegment> segments;
+
+  /// Замедление к концу трека после поправки на GAP, обувь и окружение, %.
+  ///
+  /// Положительное значение — бегун стал медленнее (усталость), отрицательное
+  /// — разогнался. Вычисляется по первым и последним 20% ходовой дистанции.
+  /// `null` — трек слишком короткий или мало данных.
+  final double? fatiguePct;
+  final double? fatigueStartPaceSecPerKm;
+  final double? fatigueEndPaceSecPerKm;
+
   bool get hasAutoSurface => classifiedShare > 0.05;
 
   /// Для трека сохранён множитель окружения: ровный темп приведён к
@@ -481,6 +821,11 @@ class CalibrationTrack {
       avgHeartRate: avgHeartRate,
       weather: weather,
       shoe: next,
+      snowBins: snowBins,
+      segments: segments,
+      fatiguePct: fatiguePct,
+      fatigueStartPaceSecPerKm: fatigueStartPaceSecPerKm,
+      fatigueEndPaceSecPerKm: fatigueEndPaceSecPerKm,
     );
   }
 
@@ -516,6 +861,11 @@ class CalibrationTrack {
       avgHeartRate: avgHeartRate,
       weather: weather,
       shoe: shoe,
+      snowBins: snowBins,
+      segments: segments,
+      fatiguePct: fatiguePct,
+      fatigueStartPaceSecPerKm: fatigueStartPaceSecPerKm,
+      fatigueEndPaceSecPerKm: fatigueEndPaceSecPerKm,
     );
   }
 
@@ -551,6 +901,11 @@ class CalibrationTrack {
       avgHeartRate: avgHeartRate,
       weather: weather,
       shoe: shoe,
+      snowBins: snowBins,
+      segments: segments,
+      fatiguePct: fatiguePct,
+      fatigueStartPaceSecPerKm: fatigueStartPaceSecPerKm,
+      fatigueEndPaceSecPerKm: fatigueEndPaceSecPerKm,
     );
   }
 
@@ -598,6 +953,11 @@ class CalibrationTrack {
       avgHeartRate: avgHeartRate,
       weather: weather,
       shoe: shoe,
+      snowBins: snowBins,
+      segments: segments,
+      fatiguePct: fatiguePct,
+      fatigueStartPaceSecPerKm: fatigueStartPaceSecPerKm,
+      fatigueEndPaceSecPerKm: fatigueEndPaceSecPerKm,
     );
   }
 
@@ -632,6 +992,14 @@ class CalibrationTrack {
     if (avgHeartRate != null) 'hr': avgHeartRate,
     if (weather != null) 'weather': weather!.toJson(),
     if (shoe != null) 'shoe': shoe!.name,
+    if (snowBins.isNotEmpty)
+      'snowBins': [for (final bin in snowBins) bin.toJson()],
+    if (segments.isNotEmpty)
+      'segments': [for (final segment in segments) segment.toJson()],
+    if (fatiguePct != null) 'fatigue': fatiguePct,
+    if (fatigueStartPaceSecPerKm != null)
+      'fatigueStart': fatigueStartPaceSecPerKm,
+    if (fatigueEndPaceSecPerKm != null) 'fatigueEnd': fatigueEndPaceSecPerKm,
   };
 
   static CalibrationTrack? tryFromJson(dynamic raw) {
@@ -660,6 +1028,23 @@ class CalibrationTrack {
         final type = _surfaceFromName(entry.key.toString());
         final aggregate = CalibrationAggregate.tryFromJson(entry.value);
         if (type != null && aggregate != null) classes[type] = aggregate;
+      }
+    }
+    final snowBins = <CalibrationSnowBin>[];
+    final rawSnowBins = raw['snowBins'];
+    if (rawSnowBins is List) {
+      for (final item in rawSnowBins) {
+        final bin = CalibrationSnowBin.tryFromJson(item);
+        if (bin != null) snowBins.add(bin);
+      }
+      snowBins.sort((a, b) => a.tempC.compareTo(b.tempC));
+    }
+    final segments = <CalibrationSegment>[];
+    final rawSegments = raw['segments'];
+    if (rawSegments is List) {
+      for (final item in rawSegments) {
+        final segment = CalibrationSegment.tryFromJson(item);
+        if (segment != null) segments.add(segment);
       }
     }
     final createdMs = _double(raw['createdMs']);
@@ -696,6 +1081,11 @@ class CalibrationTrack {
       avgHeartRate: _double(raw['hr']),
       weather: WeatherSummary.tryFromJson(raw['weather']),
       shoe: _shoe(raw['shoe']),
+      snowBins: snowBins,
+      segments: segments,
+      fatiguePct: _double(raw['fatigue']),
+      fatigueStartPaceSecPerKm: _positive(raw['fatigueStart']),
+      fatigueEndPaceSecPerKm: _positive(raw['fatigueEnd']),
     );
   }
 
@@ -733,6 +1123,7 @@ CalibrationBuildResult buildCalibrationTrack({
   required CalibrationScenario scenario,
   required ParsedTrack parsed,
   List<SurfaceRun> surfaceRuns = const [],
+  List<SurfaceRun>? snowRuns,
   DateTime? createdAt,
   String? city,
   String? region,
@@ -756,6 +1147,20 @@ CalibrationBuildResult buildCalibrationTrack({
 
   final segments = track.segmentStarts.toSet();
   final classes = <SurfaceType, CalibrationAggregate>{};
+  final snowRunsForBins = snowRuns ?? surfaceRuns;
+  final snowIntervals = <_SnowInterval>[];
+  final enduranceSegments = <CalibrationSegment>[];
+  _SegmentBuilder? segmentBuilder;
+  var pendingRestSec = 0.0;
+  void flushSegment() {
+    final built = segmentBuilder?.build();
+    if (built != null) enduranceSegments.add(built);
+    segmentBuilder = null;
+  }
+
+  final fatigueDist = List<double>.filled(calibrationFatigueBins, 0);
+  final fatigueSec = List<double>.filled(calibrationFatigueBins, 0);
+  final totalPathM = parsed.metrics.totalDistance2d;
   var movingM = 0.0;
   var timedM = 0.0;
   var timedSec = 0.0;
@@ -765,17 +1170,16 @@ CalibrationBuildResult buildCalibrationTrack({
   var classifiedM = 0.0;
 
   for (var i = 1; i < track.length; i++) {
-    if (segments.contains(i)) continue;
+    if (segments.contains(i)) {
+      // Граница trkseg — пауза/переезд: путь между сегментами не бежим,
+      // но время паузы учитываем как отдых перед следующим сегментом.
+      final dt = track.timesSec[i] - track.timesSec[i - 1];
+      if (dt.isFinite && dt > 0) pendingRestSec += dt;
+      continue;
+    }
     final dt = track.timesSec[i] - track.timesSec[i - 1];
     final d = parsed.metrics.cumDist2d[i] - parsed.metrics.cumDist2d[i - 1];
     if (!dt.isFinite || dt <= 0) {
-      gapM += d;
-      continue;
-    }
-    if (dt > calibrationMaxGapSec) {
-      // Координаты между точками разошлись, но времени на этот путь нет:
-      // это пауза или переезд. В темп не берём, но запоминаем, чтобы
-      // предупредить о неполном треке.
       gapM += d;
       continue;
     }
@@ -785,6 +1189,22 @@ CalibrationBuildResult buildCalibrationTrack({
       gapM += d;
       continue;
     }
+    final grade = track.hasElevation && d > 0
+        ? (track.eles[i] - track.eles[i - 1]) / d
+        : 0.0;
+    final gap = gapFactor(grade);
+    final movingSpeed = d > 0 ? d / dt * math.max(1.0, gap) : 0.0;
+    if (dt > calibrationMaxGapSec) {
+      // Длинный разрыв: по следующей точке оцениваем, какая средняя
+      // скорость нужна была, чтобы пройти d за dt. Если она ниже порога
+      // бега, интервал — отдых/потеря GPS; если выше — это движение
+      // (например, редкая запись трека) и его можно учесть в темпе.
+      if (movingSpeed < calibrationMinSpeedMps) {
+        gapM += d;
+        pendingRestSec += dt;
+        continue;
+      }
+    }
 
     // Дистанцию для карточки считаем только по интервалам с корректным
     // временем. Иначе сегмент без времени раздувает «всего км», хотя в
@@ -793,15 +1213,14 @@ CalibrationBuildResult buildCalibrationTrack({
     timedSec += dt;
     if (d < calibrationMinIntervalM) continue;
 
-    final grade = track.hasElevation
-        ? (track.eles[i] - track.eles[i - 1]) / d
-        : 0.0;
-    final gap = gapFactor(grade);
     // Медленный шаг в гору — это движение, а не остановка. Порог проверяем
-    // по эквивалентной ровной скорости; спуск и равнину не смягчаем, иначе
+    // по эквивалентной ровной скорости; спуск и равнина не смягчаем, иначе
     // в ходовое время попадёт GPS-дрейф на месте.
-    final movingSpeed = d / dt * math.max(1.0, gap);
-    if (movingSpeed < calibrationMinSpeedMps) continue;
+    if (movingSpeed < calibrationMinSpeedMps) {
+      // Почти стояние: для модели усталости это отдых, а не темп.
+      if (movingSpeed < 0.5) pendingRestSec += dt;
+      continue;
+    }
 
     final middle =
         (parsed.metrics.cumDist2d[i - 1] + parsed.metrics.cumDist2d[i]) / 2;
@@ -826,18 +1245,110 @@ CalibrationBuildResult buildCalibrationTrack({
     // снег, урбанизацию, дорожный класс и укатку. Обувь исключаем — она
     // нормализуется отдельно.
     final double? environment;
+    final runShoe = run != null && run.shoeFactor.isFinite && run.shoeFactor > 0
+        ? run.shoeFactor
+        : 1.0;
     if (weather != null &&
         !weather.isNormals &&
         run != null &&
         run.factor.isFinite &&
         run.factor > 0) {
-      final runShoe = run.shoeFactor.isFinite && run.shoeFactor > 0
-          ? run.shoeFactor
-          : 1.0;
       environment = run.factor / runShoe;
     } else {
       environment = null;
     }
+
+    // Нормированный темп для оценки усталости: из него уже убраны GAP,
+    // обувь, покрытие, погода и снег. Если полного env нет, используем
+    // только то, что известно из участка.
+    var normalizedSec = intervalFlatSec;
+    final envForFatigue =
+        environment ??
+        (run != null && run.factor.isFinite && run.factor > 0
+            ? run.factor / runShoe
+            : 1.0);
+    if (envForFatigue.isFinite && envForFatigue > 0) {
+      normalizedSec = intervalFlatSec / envForFatigue;
+    }
+    final progress = totalPathM > 0
+        ? (middle / totalPathM).clamp(0.0, 1.0).toDouble()
+        : 0.0;
+    final fatigueBin = (progress * calibrationFatigueBins).floor().clamp(
+      0,
+      calibrationFatigueBins - 1,
+    );
+    fatigueDist[fatigueBin] += d;
+    fatigueSec[fatigueBin] += normalizedSec;
+
+    if (scenario == CalibrationScenario.snow) {
+      final snowRun = _runAt(snowRunsForBins, middle);
+      final tempC = snowRun?.tempC;
+      if (snowRun != null &&
+          tempC != null &&
+          tempC.isFinite &&
+          snowRun.type != SurfaceType.lakeIce &&
+          snowRun.effectiveSnowDepthM >= factors.snow.thresholdM &&
+          snowRun.snowFactor > 1.0) {
+        final nonSnow = snowRun.surfaceFactor * snowRun.heatFactor;
+        if (nonSnow.isFinite && nonSnow > 0) {
+          final adjustedFlatSec = intervalFlatSec / nonSnow;
+          final freshAdd = math.min(
+            factors.snow.freshAddMax,
+            snowRun.freshSnowCm * factors.snow.freshAddPerCm,
+          );
+          snowIntervals.add(
+            _SnowInterval(
+              distanceM: d,
+              adjustedFlatSec: adjustedFlatSec,
+              tempC: tempC,
+              effectiveDepthM: snowRun.effectiveSnowDepthM,
+              freshAdd: freshAdd,
+              crustFactor: snowRun.crustFactor > 0 ? snowRun.crustFactor : 1.0,
+              progress: progress,
+            ),
+          );
+        }
+      }
+    }
+
+    // Сегмент для усталостной модели: однородные условия или ~1 км.
+    var restBefore = 0.0;
+    if (pendingRestSec >= 30) {
+      flushSegment();
+      restBefore = pendingRestSec;
+    }
+    pendingRestSec = 0;
+    final surfaceType = type;
+    final segmentWetness = run?.wetness ?? Wetness.dry;
+    final snowDepth = run?.effectiveSnowDepthM ?? 0;
+    final segmentKey = _segmentConditionKey(
+      surfaceType,
+      segmentWetness,
+      snowDepth,
+    );
+    if (segmentBuilder != null &&
+        (segmentBuilder!.key != segmentKey ||
+            segmentBuilder!.distanceM >= 1000)) {
+      flushSegment();
+    }
+    segmentBuilder ??= _SegmentBuilder(
+      startM: middle - d / 2,
+      key: segmentKey,
+      surface: surfaceType,
+      wetness: segmentWetness,
+      restBeforeSec: restBefore,
+    );
+    segmentBuilder!.add(
+      endM: middle + d / 2,
+      distanceM: d,
+      normalizedSec: normalizedSec,
+      movingSec: dt,
+      effectiveSnowDepthM: snowDepth,
+      surfaceFactor: run?.surfaceFactor ?? 1,
+      snowFactor: run?.snowFactor ?? 1,
+      heatFactor: run?.heatFactor ?? 1,
+      gapFactor: gap,
+    );
 
     movingM += d;
     movingSec += dt;
@@ -851,6 +1362,7 @@ CalibrationBuildResult buildCalibrationTrack({
           environmentFactor: environment,
         );
   }
+  flushSegment();
 
   if (movingM < calibrationMinTrackM) {
     return const CalibrationBuildResult.failure(
@@ -872,6 +1384,66 @@ CalibrationBuildResult buildCalibrationTrack({
   final startLon = track.lons.isNotEmpty ? track.lons.first : null;
   final finishLat = track.lats.isNotEmpty ? track.lats.last : null;
   final finishLon = track.lons.isNotEmpty ? track.lons.last : null;
+
+  // Усталость: сравниваем нормированный темп в первых и последних 20%
+  // ходовой дистанции. Разница темпов — это не снег и не рельеф, а
+  // накопившееся замедление бегуна.
+  double? fatiguePct;
+  double? fatigueStartPace;
+  double? fatigueEndPace;
+  final startDist = fatigueDist[0] + fatigueDist[1];
+  final endDist =
+      fatigueDist[calibrationFatigueBins - 2] +
+      fatigueDist[calibrationFatigueBins - 1];
+  if (movingM >= calibrationMinFatigueTrackM &&
+      startDist >= calibrationMinFatigueWindowM &&
+      endDist >= calibrationMinFatigueWindowM) {
+    final startSec = fatigueSec[0] + fatigueSec[1];
+    final endSec =
+        fatigueSec[calibrationFatigueBins - 2] +
+        fatigueSec[calibrationFatigueBins - 1];
+    if (startSec > 0 && endSec > 0) {
+      fatigueStartPace = startSec / startDist * 1000;
+      fatigueEndPace = endSec / endDist * 1000;
+      if (fatigueStartPace > 0) {
+        fatiguePct = (fatigueEndPace / fatigueStartPace - 1) * 100;
+      }
+    }
+  }
+
+  final snowBuilders = <int, _SnowBinBuilder>{};
+  final fatigueSlope =
+      fatigueStartPace != null && fatigueEndPace != null && fatigueStartPace > 0
+      ? ((fatigueEndPace / fatigueStartPace - 1) / 0.8)
+            .clamp(-0.8, 3.0)
+            .toDouble()
+      : null;
+  for (final interval in snowIntervals) {
+    var adjusted = interval.adjustedFlatSec;
+    if (fatigueSlope != null) {
+      // Приводим темп участка к «свежему» темпу начала трека: линейный
+      // тренд усталости убираем, чтобы она не попала в снежный коэффициент.
+      final multiplier = 1 + fatigueSlope * (interval.progress - 0.1);
+      if (multiplier.isFinite && multiplier > 0.1) {
+        adjusted = adjusted / multiplier;
+      }
+    }
+    snowBuilders
+        .putIfAbsent(interval.tempC.round(), _SnowBinBuilder.new)
+        .add(
+          distanceM: interval.distanceM,
+          adjustedFlatSec: adjusted,
+          tempC: interval.tempC,
+          effectiveDepthM: interval.effectiveDepthM,
+          freshAdd: interval.freshAdd,
+          crustFactor: interval.crustFactor,
+        );
+  }
+  final snowBins = <CalibrationSnowBin>[];
+  for (final key in snowBuilders.keys.toList()..sort()) {
+    final bin = snowBuilders[key]!.build();
+    if (bin != null) snowBins.add(bin);
+  }
 
   return CalibrationBuildResult.track(
     CalibrationTrack(
@@ -900,6 +1472,11 @@ CalibrationBuildResult buildCalibrationTrack({
       avgHeartRate: track.averageHeartRate,
       weather: weather,
       shoe: shoe,
+      snowBins: snowBins,
+      segments: enduranceSegments,
+      fatiguePct: fatiguePct,
+      fatigueStartPaceSecPerKm: fatigueStartPace,
+      fatigueEndPaceSecPerKm: fatigueEndPace,
     ),
   );
 }
@@ -1110,19 +1687,82 @@ class CalibrationCheck {
   final double? high;
 }
 
+/// Узел снежной кривой: температура, было/стало и подтверждение данными.
+class CalibrationSnowKnot {
+  const CalibrationSnowKnot({
+    required this.tempC,
+    required this.before,
+    required this.after,
+    required this.distanceKm,
+    required this.calibrated,
+  });
+
+  final double tempC;
+  final double before;
+  final double after;
+  final double distanceKm;
+
+  /// Узел реально участвовал в наблюдениях; иначе он сглажен/усреднён.
+  final bool calibrated;
+
+  bool get changed => (after - before).abs() >= 0.005;
+}
+
+/// Результат калибровки температурной части снежной кривой.
+class CalibrationSnowCurve {
+  const CalibrationSnowCurve({
+    required this.current,
+    required this.proposed,
+    required this.knots,
+    required this.referenceDepthM,
+    required this.referenceTempC,
+    required this.minObservedTempC,
+    required this.maxObservedTempC,
+    required this.minObservedDepthM,
+    required this.maxObservedDepthM,
+    required this.trackCount,
+    required this.distanceKm,
+    required this.quality,
+    this.note,
+  });
+
+  final ProfileCurve current;
+  final ProfileCurve proposed;
+  final List<CalibrationSnowKnot> knots;
+
+  /// Опорные значения для графиков: медианы по снежным трекам.
+  final double referenceDepthM;
+  final double referenceTempC;
+
+  final double minObservedTempC;
+  final double maxObservedTempC;
+  final double minObservedDepthM;
+  final double maxObservedDepthM;
+  final int trackCount;
+  final double distanceKm;
+  final CalibrationQuality quality;
+  final String? note;
+
+  bool get applicable => quality != CalibrationQuality.insufficient;
+  bool get hasData => knots.any((knot) => knot.calibrated);
+}
+
 /// Итог калибровки.
 class CalibrationReport {
   const CalibrationReport({
     required this.factors,
     required this.checks,
+    this.snowCurve,
     this.warning,
   });
 
   final List<CalibrationFactor> factors;
   final List<CalibrationCheck> checks;
+  final CalibrationSnowCurve? snowCurve;
   final String? warning;
 
-  bool get isEmpty => factors.isEmpty && checks.isEmpty;
+  bool get isEmpty =>
+      factors.isEmpty && checks.isEmpty && (snowCurve?.applicable != true);
 }
 
 /// Регрессия и сравнение с городским эталоном.
@@ -1132,7 +1772,9 @@ class CalibrationEngine {
   static CalibrationReport fit(
     List<CalibrationTrack> allTracks, {
     int bootstrap = 300,
+    FactorProfile? profile,
   }) {
+    final factorProfile = profile ?? FactorProfile.defaults();
     final tracks = allTracks
         .where(
           (track) =>
@@ -1180,10 +1822,15 @@ class CalibrationEngine {
       ..sort((a, b) => a.surface.index.compareTo(b.surface.index));
 
     final checks = _mountainChecks(tracks, city, bootstrap);
+    final snowCurve = _fitSnowCurve(tracks, city, factorProfile);
     return CalibrationReport(
       factors: factors,
       checks: checks,
-      warning: factors.isEmpty && checks.isEmpty
+      snowCurve: snowCurve,
+      warning:
+          factors.isEmpty &&
+              checks.isEmpty &&
+              (snowCurve == null || !snowCurve.applicable)
           ? 'Пока нет данных для коэффициентов: добавьте треки в разделы.'
           : null,
     );
@@ -1197,6 +1844,7 @@ class CalibrationEngine {
     final totalDistance = <SurfaceType, double>{};
     final trackCounts = <SurfaceType, int>{};
     for (final track in tracks) {
+      if (track.scenario == CalibrationScenario.snow) continue;
       for (final entry in track.classes.entries) {
         totalDistance[entry.key] =
             (totalDistance[entry.key] ?? 0) + entry.value.distanceM;
@@ -1216,6 +1864,7 @@ class CalibrationEngine {
     // треков поглотят весь эффект.
     final dsu = _Dsu(SurfaceType.values.length);
     for (final track in tracks) {
+      if (track.scenario == CalibrationScenario.snow) continue;
       final present = [
         for (final entry in track.classes.entries)
           if (entry.value.distanceM >= calibrationMinClassM &&
@@ -1306,6 +1955,7 @@ class CalibrationEngine {
     final result = <CalibrationFactor>[];
     for (final scenario in CalibrationScenario.values) {
       if (scenario == CalibrationScenario.city ||
+          scenario == CalibrationScenario.snow ||
           !scenario.applicable ||
           scenario.targetSurface == null) {
         continue;
@@ -1416,6 +2066,285 @@ class CalibrationEngine {
     ];
   }
 
+  static CalibrationSnowCurve? _fitSnowCurve(
+    List<CalibrationTrack> tracks,
+    List<CalibrationTrack> city,
+    FactorProfile profile,
+  ) {
+    final snowTracks = tracks
+        .where((track) => track.scenario == CalibrationScenario.snow)
+        .toList();
+    if (snowTracks.isEmpty) return null;
+
+    final current = profile.snow.tempCoeff;
+    final xs = [for (final point in current.points) point.x];
+    final oldYs = [for (final point in current.points) point.y];
+    final referenceLog = _meanLogPace(city, SurfaceType.asphalt);
+    if (referenceLog == null || xs.length < 2) {
+      return _snowCurveInsufficient(
+        current: current,
+        note: 'Нет городского асфальтового эталона для снежной калибровки.',
+      );
+    }
+    final cityPace = math.exp(referenceLog);
+    final snow = profile.snow;
+    final observations = <_SnowObs>[];
+    final depthValues = <({double value, double weight})>[];
+    final tempValues = <({double value, double weight})>[];
+    final usedTracks = <String>{};
+    var totalSnowDistance = 0.0;
+
+    for (final track in snowTracks) {
+      for (final bin in track.snowBins) {
+        if (bin.distanceM <= 0 ||
+            !bin.adjustedFlatSec.isFinite ||
+            bin.adjustedFlatSec <= 0 ||
+            !bin.tempC.isFinite ||
+            bin.tempC > 0) {
+          continue;
+        }
+        if (bin.effectiveDepthM < snow.thresholdM) continue;
+        final observedFactor = bin.adjustedFlatPaceSecPerKm / cityPace;
+        if (!observedFactor.isFinite || observedFactor <= 0) continue;
+        final crust = bin.crustFactor.isFinite && bin.crustFactor > 0
+            ? bin.crustFactor
+            : 1.0;
+        final fresh = bin.freshAdd.isFinite && bin.freshAdd > 0
+            ? bin.freshAdd
+            : 0.0;
+        final y = observedFactor / crust - 1 - fresh;
+        if (y <= 0) continue;
+        final depth = math.min(bin.effectiveDepthM, snow.maxDepthM);
+        var depthTerm = snow.depthCoeff * depth;
+        if (depth > snow.deepFromM && bin.tempC >= snow.deepMinTempC) {
+          depthTerm += snow.deepCoeff * (depth - snow.deepFromM);
+        }
+        if (!depthTerm.isFinite || depthTerm <= 0) continue;
+        observations.add(
+          _SnowObs(
+            tempC: bin.tempC,
+            cObs: (y / depthTerm)
+                .clamp(calibrationSnowCoeffMin, calibrationSnowCoeffMax)
+                .toDouble(),
+            depthTerm: depthTerm,
+            weight: bin.distanceM,
+          ),
+        );
+        depthValues.add((value: bin.effectiveDepthM, weight: bin.distanceM));
+        tempValues.add((value: bin.tempC, weight: bin.distanceM));
+        totalSnowDistance += bin.distanceM;
+        usedTracks.add(track.id);
+      }
+    }
+
+    final trackCount = usedTracks.length;
+    final distanceKm = totalSnowDistance / 1000;
+    if (observations.isEmpty || totalSnowDistance < calibrationMinClassTotalM) {
+      return _snowCurveInsufficient(
+        current: current,
+        trackCount: trackCount,
+        distanceKm: distanceKm,
+        referenceDepthM: depthValues.isEmpty
+            ? 0.25
+            : _weightedMedian(depthValues),
+        referenceTempC: tempValues.isEmpty ? -8 : _weightedMedian(tempValues),
+        minTempC: tempValues.isEmpty
+            ? -8
+            : tempValues.map((item) => item.value).reduce(math.min),
+        maxTempC: tempValues.isEmpty
+            ? -8
+            : tempValues.map((item) => item.value).reduce(math.max),
+        minDepthM: depthValues.isEmpty
+            ? 0.25
+            : depthValues.map((item) => item.value).reduce(math.min),
+        maxDepthM: depthValues.isEmpty
+            ? 0.25
+            : depthValues.map((item) => item.value).reduce(math.max),
+        note:
+            'Недостаточно данных со снегом: нужно от 1 км снежных участков '
+            'с глубиной, температурой и эффективной расчисткой. '
+            'Старые снежные сводки нужно переимпортировать.',
+      );
+    }
+
+    final totalWeight = observations.fold<double>(
+      0,
+      (sum, obs) => sum + obs.weight,
+    );
+    final depthTermValues = [
+      for (final obs in observations)
+        (value: obs.depthTerm, weight: obs.weight),
+    ];
+    final depthTermRef = _weightedMedian(depthTermValues);
+    final n = xs.length;
+    final matrix = List.generate(n, (_) => List<double>.filled(n, 0));
+    final rhs = List<double>.filled(n, 0);
+    final knotWeight = List<double>.filled(n, 0);
+    for (final obs in observations) {
+      final weights = _curveInterpolationWeights(xs, obs.tempC);
+      final scale = depthTermRef > 0 ? obs.depthTerm / depthTermRef : 1.0;
+      final w =
+          obs.weight /
+          totalWeight *
+          (scale * scale).clamp(0.05, 4.0).toDouble();
+      for (var j = 0; j < n; j++) {
+        final wj = weights[j];
+        if (wj == 0) continue;
+        knotWeight[j] += obs.weight * wj;
+        rhs[j] += w * wj * obs.cObs;
+        for (var k = 0; k < n; k++) {
+          final wk = weights[k];
+          if (wk == 0) continue;
+          matrix[j][k] += w * wj * wk;
+        }
+      }
+    }
+
+    // Узлы без данных держим около текущей кривой, а соседние связываем
+    // штрафом на излом: переход получается плавным, без ступеньки.
+    for (var j = 0; j < n; j++) {
+      final prior = knotWeight[j] > 0 ? 0.01 : 1.0;
+      matrix[j][j] += prior;
+      rhs[j] += prior * oldYs[j];
+    }
+    const smoothness = 0.03;
+    for (var j = 1; j < n - 1; j++) {
+      const coeff = [1.0, -2.0, 1.0];
+      for (var a = 0; a < 3; a++) {
+        for (var b = 0; b < 3; b++) {
+          matrix[j - 1 + a][j - 1 + b] += smoothness * coeff[a] * coeff[b];
+        }
+      }
+    }
+    final solution = _solve(matrix, rhs);
+    final proposedYs = List<double>.of(oldYs);
+    if (solution != null) {
+      for (var j = 0; j < n; j++) {
+        final value = solution[j];
+        if (!value.isFinite) continue;
+        proposedYs[j] = value
+            .clamp(calibrationSnowCoeffMin, calibrationSnowCoeffMax)
+            .toDouble();
+      }
+    }
+    final knots = [
+      for (var j = 0; j < n; j++)
+        CalibrationSnowKnot(
+          tempC: xs[j],
+          before: oldYs[j],
+          after: proposedYs[j],
+          distanceKm: knotWeight[j] / 1000,
+          calibrated: knotWeight[j] > 0,
+        ),
+    ];
+    final quality = trackCount >= 3 && distanceKm >= 5
+        ? CalibrationQuality.strong
+        : trackCount >= 1 && distanceKm >= 1
+        ? CalibrationQuality.rough
+        : CalibrationQuality.insufficient;
+    final minTemp = tempValues.map((item) => item.value).reduce(math.min);
+    final maxTemp = tempValues.map((item) => item.value).reduce(math.max);
+    final minDepth = depthValues.map((item) => item.value).reduce(math.min);
+    final maxDepth = depthValues.map((item) => item.value).reduce(math.max);
+    return CalibrationSnowCurve(
+      current: current,
+      proposed: ProfileCurve([
+        for (var j = 0; j < n; j++) (x: xs[j], y: proposedYs[j]),
+      ]),
+      knots: knots,
+      referenceDepthM: _weightedMedian(depthValues),
+      referenceTempC: _weightedMedian(tempValues),
+      minObservedTempC: minTemp,
+      maxObservedTempC: maxTemp,
+      minObservedDepthM: minDepth,
+      maxObservedDepthM: maxDepth,
+      trackCount: trackCount,
+      distanceKm: distanceKm,
+      quality: quality,
+      note: quality == CalibrationQuality.insufficient
+          ? 'Недостаточно данных для уверенной калибровки снежной кривой.'
+          : null,
+    );
+  }
+
+  static CalibrationSnowCurve _snowCurveInsufficient({
+    required ProfileCurve current,
+    required String note,
+    int trackCount = 0,
+    double distanceKm = 0,
+    double referenceDepthM = 0.25,
+    double referenceTempC = -8,
+    double minTempC = -8,
+    double maxTempC = -8,
+    double minDepthM = 0.25,
+    double maxDepthM = 0.25,
+  }) {
+    return CalibrationSnowCurve(
+      current: current,
+      proposed: current,
+      knots: [
+        for (final point in current.points)
+          CalibrationSnowKnot(
+            tempC: point.x,
+            before: point.y,
+            after: point.y,
+            distanceKm: 0,
+            calibrated: false,
+          ),
+      ],
+      referenceDepthM: referenceDepthM,
+      referenceTempC: referenceTempC,
+      minObservedTempC: minTempC,
+      maxObservedTempC: maxTempC,
+      minObservedDepthM: minDepthM,
+      maxObservedDepthM: maxDepthM,
+      trackCount: trackCount,
+      distanceKm: distanceKm,
+      quality: CalibrationQuality.insufficient,
+      note: note,
+    );
+  }
+
+  static List<double> _curveInterpolationWeights(List<double> xs, double x) {
+    final result = List<double>.filled(xs.length, 0);
+    if (xs.isEmpty) return result;
+    if (x <= xs.first) {
+      result.first = 1;
+      return result;
+    }
+    if (x >= xs.last) {
+      result.last = 1;
+      return result;
+    }
+    for (var i = 0; i + 1 < xs.length; i++) {
+      if (x <= xs[i + 1]) {
+        final span = xs[i + 1] - xs[i];
+        final t = span > 0 ? (x - xs[i]) / span : 0.0;
+        result[i] = 1 - t;
+        result[i + 1] = t;
+        return result;
+      }
+    }
+    result.last = 1;
+    return result;
+  }
+
+  static double _weightedMedian(List<({double value, double weight})> items) {
+    if (items.isEmpty) return 0;
+    final sorted = List.of(items)..sort((a, b) => a.value.compareTo(b.value));
+    var total = 0.0;
+    for (final item in sorted) {
+      total += item.weight;
+    }
+    if (total <= 0) return sorted.first.value;
+    var cumulative = 0.0;
+    for (final item in sorted) {
+      cumulative += item.weight;
+      if (cumulative >= total / 2) return item.value;
+    }
+    return sorted.last.value;
+  }
+
   /// Средний лог темпа по классу покрытия.
   ///
   /// Если у трека есть классы, берётся только целевой класс: асфальтовые
@@ -1471,6 +2400,7 @@ class CalibrationEngine {
     final result = <_Observation>[];
     for (var trackIndex = 0; trackIndex < tracks.length; trackIndex++) {
       final track = tracks[trackIndex];
+      if (track.scenario == CalibrationScenario.snow) continue;
       for (final type in classes) {
         final aggregate = track.classes[type];
         if (aggregate == null ||
@@ -1599,6 +2529,20 @@ class CalibrationEngine {
     final index = ((sorted.length - 1) * fraction).round();
     return sorted[index.clamp(0, sorted.length - 1)];
   }
+}
+
+class _SnowObs {
+  const _SnowObs({
+    required this.tempC,
+    required this.cObs,
+    required this.depthTerm,
+    required this.weight,
+  });
+
+  final double tempC;
+  final double cObs;
+  final double depthTerm;
+  final double weight;
 }
 
 class _Observation {

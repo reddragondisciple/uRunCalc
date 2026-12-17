@@ -84,7 +84,7 @@ void main() {
           wetness: Wetness.dry,
           profile: profile,
         ),
-        closeTo(1.05, 0.001),
+        closeTo(1.06, 0.001),
       );
     });
 
@@ -173,7 +173,7 @@ void main() {
               profile: profile,
             ) *
             trailMud,
-        closeTo(1.45, 0.001),
+        closeTo(1.23, 0.001),
       );
     });
 
@@ -289,7 +289,7 @@ void main() {
       expect(factor, inInclusiveRange(1.10, 1.15));
     });
 
-    test('groomed snow is capped at 1.25', () {
+    test('groomed snow is capped by groomed.factorCap', () {
       final factor = snowFactor(
         snowDepthM: 1.00,
         tempC: -15,
@@ -299,7 +299,8 @@ void main() {
         groomed: true,
         profile: profile,
       );
-      expect(factor, lessThanOrEqualTo(1.25));
+      expect(factor, lessThanOrEqualTo(profile.groomed.factorCap));
+      expect(factor, closeTo(1.50, 0.001));
     });
 
     test('city clearance reduces effective depth', () {
@@ -454,6 +455,175 @@ void main() {
     });
   });
 
+  group('snow hides wetness and grass', () {
+    test('thresholds depend on previous days and race day temperature', () {
+      // Холодно и до, и в день гонки: порог 2 см.
+      expect(
+        wetnessSnowThresholdM(tempC: -2, prevAvgTempC: -2),
+        closeTo(0.02, 0.0001),
+      );
+      expect(
+        snowExcludesWetness(snowDepthM: 0.02, tempC: -2, prevAvgTempC: -2),
+        isTrue,
+      );
+      expect(
+        snowExcludesWetness(snowDepthM: 0.019, tempC: -2, prevAvgTempC: -2),
+        isFalse,
+      );
+      // До гонки было плюсово, на старте мороз: порог 5 см.
+      expect(
+        wetnessSnowThresholdM(tempC: -2, prevAvgTempC: 2),
+        closeTo(0.05, 0.0001),
+      );
+      expect(
+        snowExcludesWetness(snowDepthM: 0.049, tempC: -2, prevAvgTempC: 2),
+        isFalse,
+      );
+      expect(
+        snowExcludesWetness(snowDepthM: 0.05, tempC: -2, prevAvgTempC: 2),
+        isTrue,
+      );
+      // В день гонки плюс: порог 10 см при любой истории.
+      expect(
+        wetnessSnowThresholdM(tempC: 2, prevAvgTempC: -5),
+        closeTo(0.10, 0.0001),
+      );
+      expect(
+        snowExcludesWetness(snowDepthM: 0.099, tempC: 2, prevAvgTempC: -5),
+        isFalse,
+      );
+      expect(
+        snowExcludesWetness(snowDepthM: 0.10, tempC: 2, prevAvgTempC: -5),
+        isTrue,
+      );
+    });
+
+    test('threshold changes smoothly through zero', () {
+      final atZero = wetnessSnowThresholdM(tempC: 0, prevAvgTempC: -2);
+      expect(atZero, closeTo(0.06, 0.0001));
+      final before = wetnessSnowThresholdM(tempC: -0.05, prevAvgTempC: -2);
+      final after = wetnessSnowThresholdM(tempC: 0.05, prevAvgTempC: -2);
+      expect(before, lessThan(atZero));
+      expect(atZero, lessThan(after));
+      expect(after - before, lessThan(0.01));
+      // Переход по температуре прошлых дней тоже без скачка.
+      final prevBefore = wetnessSnowThresholdM(tempC: -2, prevAvgTempC: -0.05);
+      final prevAtZero = wetnessSnowThresholdM(tempC: -2, prevAvgTempC: 0);
+      final prevAfter = wetnessSnowThresholdM(tempC: -2, prevAvgTempC: 0.05);
+      expect(prevBefore, lessThan(prevAtZero));
+      expect(prevAtZero, lessThan(prevAfter));
+      expect(prevAfter - prevBefore, lessThan(0.01));
+    });
+
+    test('snow curve factor evaluates temperature and effective depth', () {
+      final base = snowCurveFactor(
+        curve: profile.snow.tempCoeff,
+        profile: profile,
+        effectiveDepthM: 0.25,
+        tempC: -8,
+      );
+      expect(base, closeTo(1 + 0.21 * 0.25 * 2.0, 0.001));
+      final custom = snowCurveFactor(
+        curve: const ProfileCurve([(x: -8, y: 3.0), (x: 0, y: 0.5)]),
+        profile: profile,
+        effectiveDepthM: 0.25,
+        tempC: -8,
+      );
+      expect(custom, closeTo(1 + 0.21 * 0.25 * 3.0, 0.001));
+      expect(
+        snowCurveFactor(
+          curve: profile.snow.tempCoeff,
+          profile: profile,
+          effectiveDepthM: 0.01,
+          tempC: -8,
+        ),
+        1.0,
+      );
+      expect(
+        snowCurveFactor(
+          curve: profile.snow.tempCoeff,
+          profile: profile,
+          effectiveDepthM: 0.25,
+          tempC: 2,
+        ),
+        closeTo(1.20, 0.001),
+      );
+      // Выше 30 см включается добавка глубокого снега.
+      expect(
+        snowCurveFactor(
+          curve: profile.snow.tempCoeff,
+          profile: profile,
+          effectiveDepthM: 0.52,
+          tempC: -8,
+        ),
+        closeTo(1 + (0.21 * 0.52 + 0.30 * 0.22) * 2.0, 0.005),
+      );
+    });
+
+    test('grass factor is excluded only deeper than 10 cm', () {
+      expect(
+        surfaceFactor(
+          surface: SurfaceType.grass,
+          wetness: Wetness.dry,
+          profile: profile,
+          snowDepthM: 0.10,
+        ),
+        closeTo(1.06, 0.001),
+      );
+      expect(
+        surfaceFactor(
+          surface: SurfaceType.grass,
+          wetness: Wetness.dry,
+          profile: profile,
+          snowDepthM: 0.101,
+        ),
+        closeTo(1.0, 0.001),
+      );
+      expect(
+        surfaceFactor(
+          surface: SurfaceType.dirt,
+          wetness: Wetness.dry,
+          profile: profile,
+          snowDepthM: 0.50,
+        ),
+        closeTo(1.06, 0.001),
+      );
+    });
+
+    test('segment factor drops wetness but keeps base surface', () {
+      final covered = segmentFactor(
+        surface: SurfaceType.dirt,
+        wetness: Wetness.saturated,
+        isBog: false,
+        bogFactorValue: 1,
+        shoe: null,
+        isFord: false,
+        heatFactorValue: 1,
+        snowFactorValue: 1.2,
+        snowDepthM: 0.05,
+        tempC: -5,
+        prevAvgTempC: -5,
+        profile: profile,
+      );
+      expect(covered, closeTo(1.06 * 1.2, 0.001));
+      final grassCovered = segmentFactor(
+        surface: SurfaceType.grass,
+        wetness: Wetness.saturated,
+        isBog: false,
+        bogFactorValue: 1,
+        shoe: null,
+        isFord: false,
+        heatFactorValue: 1,
+        snowFactorValue: 1.2,
+        snowDepthM: 0.11,
+        tempC: -5,
+        prevAvgTempC: -5,
+        profile: profile,
+      );
+      expect(grassCovered, closeTo(1.2, 0.001));
+    });
+  });
+
   group('bog', () {
     test('snow keeps the bog unfrozen', () {
       expect(
@@ -512,8 +682,12 @@ void main() {
       final restored = FactorProfile.tryFromJson(profile.toJson());
 
       expect(restored.version, profile.version);
-      expect(restored.surface[SurfaceType.dirt], 1.05);
-      expect(restored.surface[SurfaceType.pavingStones], 1.03);
+      expect(restored.surface[SurfaceType.dirt], 1.06);
+      expect(restored.surface[SurfaceType.pavingStones], 1.02);
+      expect(restored.surface[SurfaceType.ground], 1.04);
+      expect(restored.surface[SurfaceType.grass], 1.06);
+      expect(restored.surface[SurfaceType.compacted], 1.00);
+      expect(restored.surface[SurfaceType.sand], 1.05);
       expect(restored.wetness[Wetness.saturated], 1.20);
       expect(restored.shoes[ShoeKind.road]![ShoeSurfaceClass.saturated], 1.23);
       expect(
@@ -530,6 +704,91 @@ void main() {
       expect(restored.snow.crustMinSnowM, 0.15);
       expect(restored.snow.snowOnIcePerCm, 0.008);
       expect(restored.snow.snowOnIceStartCm, 22.0);
+      expect(restored.snow.deepCap, 3.00);
+      expect(restored.groomed.factorCap, 1.50);
+      expect(restored.clampMin, 0.50);
+      expect(restored.clampMax, 3.00);
+    });
+
+    test('version 3 old surface defaults migrate to calibrated values', () {
+      final json = profile.toJson();
+      json['version'] = 3;
+      final surface = Map<String, dynamic>.from(json['surface'] as Map)
+        ..addAll({
+          'paving_stones': 1.03,
+          'compacted': 1.05,
+          'dirt': 1.05,
+          'ground': 1.12,
+          'grass': 1.15,
+          'sand': 1.30,
+          'mud': 1.45,
+          'unknown': 1.05,
+        });
+      json['surface'] = surface;
+
+      final restored = FactorProfile.tryFromJson(json);
+
+      expect(restored.surface[SurfaceType.ground], 1.04);
+      expect(restored.surface[SurfaceType.grass], 1.06);
+      expect(restored.surface[SurfaceType.sand], 1.05);
+      expect(restored.surface[SurfaceType.dirt], 1.06);
+      expect(restored.surface[SurfaceType.compacted], 1.00);
+      expect(restored.surface[SurfaceType.pavingStones], 1.02);
+      expect(restored.surface[SurfaceType.mud], 1.23);
+    });
+
+    test('version 3 custom surface factors are preserved', () {
+      final json = profile.toJson();
+      json['version'] = 3;
+      final surface = Map<String, dynamic>.from(json['surface'] as Map)
+        ..['ground'] = 1.25
+        ..['dirt'] = 1.02
+        ..['grass'] = 1.15;
+      json['surface'] = surface;
+
+      final restored = FactorProfile.tryFromJson(json);
+
+      expect(restored.surface[SurfaceType.ground], 1.25);
+      expect(restored.surface[SurfaceType.dirt], 1.02);
+      expect(restored.surface[SurfaceType.grass], 1.06);
+    });
+
+    test('version 2 old default limits migrate to expanded safeguards', () {
+      final json = profile.toJson();
+      json['version'] = 2;
+      final snow = Map<String, dynamic>.from(json['snow'] as Map)
+        ..['deepCap'] = 1.90;
+      json['snow'] = snow;
+      final groomed = Map<String, dynamic>.from(json['groomed'] as Map)
+        ..['factorCap'] = 1.25;
+      json['groomed'] = groomed;
+      json['clamp'] = {'min': 0.70, 'max': 2.00};
+
+      final restored = FactorProfile.tryFromJson(json);
+
+      expect(restored.snow.deepCap, 3.00);
+      expect(restored.groomed.factorCap, 1.50);
+      expect(restored.clampMin, 0.50);
+      expect(restored.clampMax, 3.00);
+    });
+
+    test('version 2 custom limits are preserved', () {
+      final json = profile.toJson();
+      json['version'] = 2;
+      final snow = Map<String, dynamic>.from(json['snow'] as Map)
+        ..['deepCap'] = 2.30;
+      json['snow'] = snow;
+      final groomed = Map<String, dynamic>.from(json['groomed'] as Map)
+        ..['factorCap'] = 1.33;
+      json['groomed'] = groomed;
+      json['clamp'] = {'min': 0.65, 'max': 2.40};
+
+      final restored = FactorProfile.tryFromJson(json);
+
+      expect(restored.snow.deepCap, 2.30);
+      expect(restored.groomed.factorCap, 1.33);
+      expect(restored.clampMin, 0.65);
+      expect(restored.clampMax, 2.40);
     });
 
     test('broken JSON falls back to defaults', () {

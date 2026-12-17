@@ -604,6 +604,10 @@ class SurfaceRun {
     this.heatFactor = 1.0,
     this.snowFactor = 1.0,
     this.shoeFactor = 1.0,
+    this.effectiveSnowDepthM = 0,
+    this.tempC,
+    this.freshSnowCm = 0,
+    this.crustFactor = 1.0,
   });
 
   final double startM;
@@ -637,6 +641,19 @@ class SurfaceRun {
   final double heatFactor;
   final double snowFactor;
   final double shoeFactor;
+
+  /// Эффективная глубина снега участка после расчистки и укатки, м.
+  /// Нужна калибровке снежной кривой.
+  final double effectiveSnowDepthM;
+
+  /// Температура воздуха на участке, °C. `null` — погоды не было.
+  final double? tempC;
+
+  /// Снегопад на участке, см.
+  final double freshSnowCm;
+
+  /// Множитель корки после оттепели на участке (1.00 — без корки).
+  final double crustFactor;
 }
 
 /// Участок с известной степенью урбанизации.
@@ -710,7 +727,7 @@ class EnvironmentData {
 
   /// Версия JSON-кэша окружения. Старые записи не читаются: это производные
   /// данные, их дешевле пересчитать, чем показывать без новых полей.
-  static const int jsonSchemaVersion = 8;
+  static const int jsonSchemaVersion = 11;
 
   final EnvironmentSettings settings;
   final List<WeatherSample> weather;
@@ -1043,6 +1060,11 @@ class EnvironmentData {
     'heatFactor': run.heatFactor,
     'snowFactor': run.snowFactor,
     'shoeFactor': run.shoeFactor,
+    if (run.effectiveSnowDepthM > 0)
+      'effectiveSnowDepthM': run.effectiveSnowDepthM,
+    if (run.tempC != null) 'tempC': run.tempC,
+    if (run.freshSnowCm > 0) 'freshSnowCm': run.freshSnowCm,
+    if (run.crustFactor != 1.0) 'crustFactor': run.crustFactor,
   };
 
   static SurfaceRun? _runFromJson(dynamic raw) {
@@ -1073,6 +1095,10 @@ class EnvironmentData {
       heatFactor: _readDouble(raw['heatFactor'], 1),
       snowFactor: _readDouble(raw['snowFactor'], 1),
       shoeFactor: _readDouble(raw['shoeFactor'], 1),
+      effectiveSnowDepthM: _readDouble(raw['effectiveSnowDepthM']),
+      tempC: raw.containsKey('tempC') ? _readDouble(raw['tempC']) : null,
+      freshSnowCm: _readDouble(raw['freshSnowCm']),
+      crustFactor: _readDouble(raw['crustFactor'], 1),
     );
   }
 

@@ -99,16 +99,22 @@ SurfaceType surfaceAfterMud({
 /// Множитель покрытия с мокростью, §8.1.
 ///
 /// Для болота мокрость заменяется на [bogFactor], иначе `wetness[bog]` и
-/// `bogFactor` удвоили бы эффект.
+/// `bogFactor` удвоили бы эффект. При сезонном снеге глубже 10 см трава под
+/// ним не тормозит отдельно: её множитель равен 1.00.
 double surfaceFactor({
   required SurfaceType surface,
   required Wetness wetness,
   required FactorProfile profile,
   bool isBog = false,
   double bogFactor = 1.0,
+  double snowDepthM = 0,
 }) {
   final type = effectiveSurfaceType(surface);
-  final typePart = profile.surface[type] ?? profile.surface[SurfaceType.dirt]!;
+  final grassHidden =
+      type == SurfaceType.grass && snowExcludesGrass(snowDepthM);
+  final typePart = grassHidden
+      ? 1.0
+      : profile.surface[type] ?? profile.surface[SurfaceType.dirt]!;
   // У мокрых состояний покрытия влажность уже внутри типа. Ещё один
   // множитель удваивал бы штраф: грязь всегда насыщена, снег и лёд не
   // зависят от влажности почвы.
@@ -250,6 +256,134 @@ double snowOnIceFactor({
   return 1 + profile.snow.snowOnIcePerCm * excess;
 }
 
+/// Эффективная глубина снега после расчистки и укатки, §5.6–5.7.
+///
+/// [urbanity] — 0..1, [roadClass] — класс дороги, [groomed] — укатанность.
+double effectiveSnowDepth({
+  required double snowDepthM,
+  required double urbanity,
+  required RoadClass roadClass,
+  required bool groomed,
+  required FactorProfile profile,
+}) {
+  if (snowDepthM <= 0 || !snowDepthM.isFinite) return 0;
+  final clearance = clampDouble(
+    1 - urbanity * 0.75,
+    profile.settlement.minClearance,
+    1.0,
+  );
+  final road = profile.roadClearance[roadClass] ?? 1.0;
+  var effective = snowDepthM * clearance * road;
+  if (groomed) {
+    effective = math.min(
+      effective * profile.groomed.depthScale,
+      profile.groomed.maxDepthScale * snowDepthM,
+    );
+  }
+  return effective;
+}
+
+/// Пороги снега для исключения факторов влажности, метры.
+const double snowWetnessColdThresholdM = 0.02;
+const double snowWetnessPrevWarmThresholdM = 0.05;
+const double snowWetnessWarmThresholdM = 0.10;
+
+/// Полуширина плавного перехода температур через ноль, °C.
+const double snowWetnessTransitionC = 1.0;
+
+/// Порог снега, выше которого не учитывается фактор травы, метры.
+const double snowGrassThresholdM = 0.10;
+
+double _zeroTransition01(double tempC, double halfBandC) {
+  if (tempC <= -halfBandC) return 0;
+  if (tempC >= halfBandC) return 1;
+  final t = (tempC + halfBandC) / (2 * halfBandC);
+  return t * t * (3 - 2 * t);
+}
+
+/// Порог эффективной глубины снега для исключения влажности и грязи, §5.4.
+///
+/// Три опорных состояния:
+/// - предыдущие дни и день гонки ниже нуля → 2 см;
+/// - предыдущие дни выше нуля, день гонки ниже нуля → 5 см;
+/// - день гонки выше нуля → 10 см.
+///
+/// Между ними порог меняется плавно в полосе ±[snowWetnessTransitionC]
+/// вокруг нуля, без скачка при переходе температуры через 0 °C.
+double wetnessSnowThresholdM({
+  required double tempC,
+  required double prevAvgTempC,
+}) {
+  final dayWarm = _zeroTransition01(tempC, snowWetnessTransitionC);
+  final prevWarm = _zeroTransition01(prevAvgTempC, snowWetnessTransitionC);
+  return snowWetnessColdThresholdM +
+      (snowWetnessWarmThresholdM - snowWetnessColdThresholdM) * dayWarm +
+      (snowWetnessPrevWarmThresholdM - snowWetnessColdThresholdM) *
+          prevWarm *
+          (1 - dayWarm);
+}
+
+/// Исключать ли влажность почвы и мокрость/грязь под снегом, §5.4.
+bool snowExcludesWetness({
+  required double snowDepthM,
+  required double tempC,
+  required double prevAvgTempC,
+}) {
+  if (snowDepthM <= 0 || !snowDepthM.isFinite) return false;
+  return snowDepthM >=
+      wetnessSnowThresholdM(tempC: tempC, prevAvgTempC: prevAvgTempC);
+}
+
+/// Исключать ли фактор травы под снегом, §8.1.
+///
+/// Строго глубже 10 см: на границе 10 см трава ещё учитывается.
+bool snowExcludesGrass(double snowDepthM) =>
+    snowDepthM.isFinite && snowDepthM > snowGrassThresholdM;
+
+/// Базовый снежный множитель для графика и калибровки кривой.
+///
+/// В отличие от [snowFactor] не добавляет свежий снег, корку и укатку:
+/// показывает саму зависимость от температуры/глубины по [curve].
+/// [effectiveDepthM] — уже эффективная глубина снега, м.
+double snowCurveFactor({
+  required ProfileCurve curve,
+  required FactorProfile profile,
+  required double effectiveDepthM,
+  required double tempC,
+}) {
+  final snow = profile.snow;
+  if (effectiveDepthM <= 0 || effectiveDepthM < snow.thresholdM) return 1.0;
+  if (tempC > 0) {
+    if (effectiveDepthM < snow.dirtBelowM) {
+      final t = clampDouble(
+        (effectiveDepthM - snow.thresholdM) /
+            math.max(0.0001, snow.dirtBelowM - snow.thresholdM),
+        0,
+        1,
+      );
+      return clampDouble(
+        snow.dirtFactorMin + (snow.dirtFactorMax - snow.dirtFactorMin) * t,
+        1.0,
+        profile.clampMax,
+      );
+    }
+    final t = clampDouble((effectiveDepthM - snow.slushAboveM) / 0.30, 0, 1);
+    return clampDouble(
+      snow.slushFactorMin + (snow.slushFactorMax - snow.slushFactorMin) * t,
+      1.0,
+      profile.clampMax,
+    );
+  }
+  final depth = math.min(effectiveDepthM, snow.maxDepthM);
+  final coeff = curve.at(tempC);
+  var factor = 1 + snow.depthCoeff * depth * coeff;
+  if (depth > snow.deepFromM && tempC >= snow.deepMinTempC) {
+    factor += snow.deepCoeff * (depth - snow.deepFromM) * coeff;
+  }
+  factor = math.min(factor, snow.deepCap);
+  return clampDouble(factor, 1.0, profile.clampMax);
+}
+
 /// Множитель снега, §5.5 и §8.3.
 ///
 /// [urbanity] — 0..1, [roadClass] — класс дороги, [groomed] — укатанность.
@@ -269,19 +403,13 @@ double snowFactor({
 }) {
   if (snowDepthM <= 0 || !snowDepthM.isFinite) return 1.0;
 
-  final clearance = clampDouble(
-    1 - urbanity * 0.75,
-    profile.settlement.minClearance,
-    1.0,
+  final effective = effectiveSnowDepth(
+    snowDepthM: snowDepthM,
+    urbanity: urbanity,
+    roadClass: roadClass,
+    groomed: groomed,
+    profile: profile,
   );
-  final road = profile.roadClearance[roadClass] ?? 1.0;
-  var effective = snowDepthM * clearance * road;
-  if (groomed) {
-    effective = math.min(
-      effective * profile.groomed.depthScale,
-      profile.groomed.maxDepthScale * snowDepthM,
-    );
-  }
 
   final snow = profile.snow;
   if (effective < snow.thresholdM) return 1.0;
@@ -379,19 +507,41 @@ double segmentFactor({
   required bool isFord,
   required double heatFactorValue,
   required double snowFactorValue,
+  required double snowDepthM,
+  required double tempC,
+  required double prevAvgTempC,
   required FactorProfile profile,
 }) {
+  final excludeWetness = snowExcludesWetness(
+    snowDepthM: snowDepthM,
+    tempC: tempC,
+    prevAvgTempC: prevAvgTempC,
+  );
+  final factorWetness = excludeWetness ? Wetness.dry : wetness;
+  final type = effectiveSurfaceType(surface);
+  final surfaceForFactor = excludeWetness && type == SurfaceType.mud
+      ? SurfaceType.dirt
+      : type;
   final surfacePart = surfaceFactor(
-    surface: surface,
-    wetness: wetness,
+    surface: surfaceForFactor,
+    wetness: factorWetness,
     profile: profile,
     isBog: isBog,
     bogFactor: bogFactorValue,
+    snowDepthM: snowDepthM,
   );
+  final snowCovers =
+      snowFactorValue > 1.0 &&
+      !isBog &&
+      type != SurfaceType.lakeIce &&
+      type != SurfaceType.snowPacked &&
+      type != SurfaceType.snowDeep;
   final shoePart = shoeFactor(
     shoe: shoe,
-    surface: surface,
-    wetness: wetness,
+    // На снегу обувь сравнивается со снежным классом, а не с травой или
+    // асфальтом под ним. Без глубины выбираем консервативный глубокий снег.
+    surface: snowCovers ? SurfaceType.snowDeep : surfaceForFactor,
+    wetness: factorWetness,
     profile: profile,
     isFord: isFord,
   );

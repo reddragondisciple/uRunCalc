@@ -407,6 +407,8 @@ class AppStrings {
       'она зависит от того, как покрытия распределены по дистанции. Если '
       'сравнение с городом грубое, а внутри трека больше данных, '
       'внутритрековая оценка становится основной.';
+  static String calibrationFatigue(String start, String end, String pct) =>
+      'усталость $start→$end ($pct)';
   static String calibrationPaceActual(String pace) => 'факт. $pace/км';
   static String calibrationPaceFlat(String pace, {required bool trail}) =>
       trail ? 'ровный (трейл) $pace/км' : 'ровный $pace/км';
@@ -418,10 +420,65 @@ class AppStrings {
       'Контроль GAP и техничности: отношение ровного темпа горного трека '
       'к городскому. Коэффициент не применяется.';
   static const String calibrationImportErrors = 'Не удалось добавить:';
+  static const String calibrationSnowCurveTitle = 'Снежная кривая';
+  static const String calibrationSnowCurveDescription =
+      'Калибруется температурная часть снежного множителя по вашим трекам. '
+      'Из темпа убраны обувь, базовое покрытие и жара; глубина — эффективная, '
+      'с расчисткой и укаткой. Время снежных участков поправлено на усталость '
+      'по сравнению темпа начала и конца трека. Узлы без данных плавно '
+      'усредняются к текущей кривой, форма по глубине не меняется. Свежий снег '
+      'и корка на графике не показаны.';
+  static const String calibrationSnowCurveTempAxis = 'По температуре';
+  static const String calibrationSnowCurveDepthAxis = 'По глубине';
+  static const String calibrationSnowCurveOld = 'сейчас';
+  static const String calibrationSnowCurveNew = 'по трекам';
+  static const String calibrationSnowCurveApply = 'Применить снежную кривую';
+  static const String calibrationSnowCurveSmooth = 'усреднено';
+  static const String calibrationSnowCurveNoData = 'нет данных';
+  static const String calibrationSnowCurveInsufficientTitle =
+      'Снежная кривая пока не рассчитана';
+  static const String calibrationSnowCurveTempHint =
+      'Температурная часть кривой обновлена по трекам; узлы без данных '
+      'сглажены к исходному профилю.';
+  static String calibrationSnowCurveDepthHint(
+    String thresholdCm,
+    String deepFromCm,
+    String cap,
+  ) =>
+      'Форма по глубине не меняется: порог $thresholdCm см, глубокий снег '
+      'от $deepFromCm см, потолок $cap.';
+  static String calibrationSnowCurveAtDepth(String cm) =>
+      'при эффективной глубине $cm см';
+  static String calibrationSnowCurveAtTemp(String temp) =>
+      'при температуре $temp °C';
+  static String calibrationSnowCurveTempRange(String min, String max) =>
+      'Диапазон данных: $min…$max °C';
+  static String calibrationSnowCurveDepthRange(String min, String max) =>
+      'Диапазон глубин: $min…$max см';
+  static String calibrationSnowCurveKnotLine({
+    required String temp,
+    required String before,
+    required String after,
+    required String status,
+  }) =>
+      '$temp °C: $before → $after'
+      '${status.isEmpty ? '' : ' · $status'}';
+  static String calibrationSnowCurveStats({
+    required int tracks,
+    required String km,
+    required String quality,
+  }) => '$tracks трек(ов) · $km км со снегом · $quality';
+  static String calibrationSnowCurveApplyLine(
+    String temp,
+    String before,
+    String after, {
+    bool smoothed = false,
+  }) => '$temp °C: $before → $after${smoothed ? ' (сглажено)' : ''}';
+
   static const String calibrationApplyTitle = 'Применить калибровку?';
   static const String calibrationApplyBody =
-      'Изменятся только выбранные коэффициенты покрытия. Остальные значения '
-      'профиля останутся прежними.';
+      'Изменятся только выбранные коэффициенты и снежная кривая. Остальные '
+      'значения профиля останутся прежними.';
   static const String calibrationApplied = 'Коэффициенты обновлены';
   static const String calibrationNoData =
       'Недостаточно данных: добавьте городской трек и хотя бы один трек '
@@ -697,6 +754,7 @@ class AppStrings {
   static const String elevationChartSegmentFocus = 'Сегмент';
   static const String elevationChartLegend = 'Уклон, окно 100 м';
   static const String elevationChartAltitudeUnit = 'м';
+  static const String elevationChartSnowFactor = 'Снег';
 
   static String elevationChartAxisKm(String km) => '$km км';
 

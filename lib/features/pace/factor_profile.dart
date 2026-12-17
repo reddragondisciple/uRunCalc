@@ -237,7 +237,31 @@ class FactorProfile {
   });
 
   /// Версия 2: матрица обуви стала относительной к трейловым кроссовкам.
-  static const int currentVersion = 2;
+  /// Версия 3: расширены технические пределы (clamp 0.50…3.00, deepCap 3.00,
+  /// фактор укатанного снега до 1.50).
+  /// Версия 4: стартовые коэффициенты покрытий уточнены по личным трекам
+  /// (ground/grass/compacted/sand/mud снижены, dirt немного поднят); старые
+  /// значения по умолчанию мигрируют, пользовательские правки сохраняются.
+  /// `mud` учитывает поправку на дорожные кроссовки в мокром треке 26.07.2026.
+  static const int currentVersion = 4;
+
+  /// Старые значения технических пределов для миграции версии 2 → 3.
+  static const double _legacySnowDeepCap = 1.90;
+  static const double _legacyGroomedFactorCap = 1.25;
+  static const double _legacyClampMin = 0.70;
+  static const double _legacyClampMax = 2.00;
+
+  /// Прежние стартовые коэффициенты покрытий для миграции версии 3 → 4.
+  static const Map<SurfaceType, double> _legacySurfaceDefaults = {
+    SurfaceType.pavingStones: 1.03,
+    SurfaceType.compacted: 1.05,
+    SurfaceType.dirt: 1.05,
+    SurfaceType.ground: 1.12,
+    SurfaceType.grass: 1.15,
+    SurfaceType.sand: 1.30,
+    SurfaceType.mud: 1.45,
+    SurfaceType.unknown: 1.05,
+  };
 
   final int version;
   final Map<SurfaceType, double> surface;
@@ -268,19 +292,19 @@ class FactorProfile {
       surface: const {
         SurfaceType.asphalt: 1.00,
         SurfaceType.concrete: 1.01,
-        SurfaceType.pavingStones: 1.03,
-        SurfaceType.compacted: 1.05,
-        SurfaceType.dirt: 1.05,
-        SurfaceType.ground: 1.12,
-        SurfaceType.grass: 1.15,
-        SurfaceType.sand: 1.30,
-        SurfaceType.mud: 1.45,
+        SurfaceType.pavingStones: 1.02,
+        SurfaceType.compacted: 1.00,
+        SurfaceType.dirt: 1.06,
+        SurfaceType.ground: 1.04,
+        SurfaceType.grass: 1.06,
+        SurfaceType.sand: 1.05,
+        SurfaceType.mud: 1.23,
         SurfaceType.snowPacked: 1.35,
         SurfaceType.snowDeep: 1.90,
         SurfaceType.rock: 1.28,
         SurfaceType.ice: 1.55,
         SurfaceType.lakeIce: 1.05,
-        SurfaceType.unknown: 1.05,
+        SurfaceType.unknown: 1.06,
       },
       wetness: const {
         Wetness.dry: 1.00,
@@ -369,7 +393,7 @@ class FactorProfile {
         thresholdM: 0.02,
         depthCoeff: 0.21,
         maxDepthM: 1.00,
-        deepCap: 1.90,
+        deepCap: 3.00,
         deepCoeff: 0.30,
         deepFromM: 0.30,
         deepMinTempC: -18.0,
@@ -429,10 +453,10 @@ class FactorProfile {
         depthScale: 0.65,
         maxDepthScale: 0.70,
         packedShift: 0.30,
-        factorCap: 1.25,
+        factorCap: 1.50,
       ),
-      clampMin: 0.70,
-      clampMax: 2.00,
+      clampMin: 0.50,
+      clampMax: 3.00,
     );
   }
 
@@ -450,6 +474,17 @@ class FactorProfile {
       surface[surfaceKey(entry.key)] = entry.value;
     }
     json['surface'] = surface;
+    return FactorProfile.tryFromJson(json);
+  }
+
+  /// Копия профиля с новой температурной кривой снега.
+  FactorProfile withSnowTempCoeff(ProfileCurve curve) {
+    final json = toJson();
+    final snow = Map<String, dynamic>.of(
+      (json['snow'] as Map).cast<String, dynamic>(),
+    );
+    snow['tempCoeff'] = curve.toJson();
+    json['snow'] = snow;
     return FactorProfile.tryFromJson(json);
   }
 
@@ -550,7 +585,7 @@ class FactorProfile {
     // Версия 1 хранила абсолютные множители обуви: они второй раз платили
     // за грязь, которую уже учитывало покрытие. Сбрасываем только матрицу
     // обуви — остальные поля и ручные правки профиля сохраняются.
-    final shoes = version < currentVersion
+    final shoes = version < 2
         ? fallback.shoes
         : _shoeMap(raw['shoes'], fallback.shoes);
 
@@ -564,10 +599,30 @@ class FactorProfile {
     final snowStateRaw = _map(raw['snowState']);
     final groomedRaw = _map(raw['groomed']);
     final clampRaw = _map(raw['clamp']);
+    final legacyLimits = version < 3;
+    double migratedLimit(dynamic rawValue, double oldDefault, double next) {
+      final value = _double(rawValue);
+      if (value == null) return next;
+      if (legacyLimits && (value - oldDefault).abs() < 1e-9) return next;
+      return value;
+    }
+
+    final rawSurface = _map(raw['surface']);
+    final surface = _surfaceMap(raw['surface'], fallback.surface);
+    if (version < 4) {
+      // Меняем только значения, совпадающие со старыми стартовыми: ручные
+      // правки пользователя (и результаты калибровки) сохраняются.
+      for (final entry in _legacySurfaceDefaults.entries) {
+        final stored = _double(rawSurface[surfaceKey(entry.key)]);
+        if (stored != null && (stored - entry.value).abs() < 1e-9) {
+          surface[entry.key] = fallback.surface[entry.key]!;
+        }
+      }
+    }
 
     return FactorProfile(
       version: version,
-      surface: _surfaceMap(raw['surface'], fallback.surface),
+      surface: surface,
       wetness: _wetnessMap(raw['wetness'], fallback.wetness),
       weightTop: _double(soil['weightTop']) ?? fallback.weightTop,
       weightDeep: _double(soil['weightDeep']) ?? fallback.weightDeep,
@@ -584,7 +639,11 @@ class FactorProfile {
         thresholdM: _double(snowRaw['thresholdM']) ?? fallback.snow.thresholdM,
         depthCoeff: _double(snowRaw['depthCoeff']) ?? fallback.snow.depthCoeff,
         maxDepthM: _double(snowRaw['maxDepthM']) ?? fallback.snow.maxDepthM,
-        deepCap: _double(snowRaw['deepCap']) ?? fallback.snow.deepCap,
+        deepCap: migratedLimit(
+          snowRaw['deepCap'],
+          _legacySnowDeepCap,
+          fallback.snow.deepCap,
+        ),
         deepCoeff: _double(deep['coeff']) ?? fallback.snow.deepCoeff,
         deepFromM: _double(deep['fromM']) ?? fallback.snow.deepFromM,
         deepMinTempC: _double(deep['minTempC']) ?? fallback.snow.deepMinTempC,
@@ -666,11 +725,22 @@ class FactorProfile {
             fallback.groomed.maxDepthScale,
         packedShift:
             _double(groomedRaw['packedShift']) ?? fallback.groomed.packedShift,
-        factorCap:
-            _double(groomedRaw['factorCap']) ?? fallback.groomed.factorCap,
+        factorCap: migratedLimit(
+          groomedRaw['factorCap'],
+          _legacyGroomedFactorCap,
+          fallback.groomed.factorCap,
+        ),
       ),
-      clampMin: _double(clampRaw['min']) ?? fallback.clampMin,
-      clampMax: _double(clampRaw['max']) ?? fallback.clampMax,
+      clampMin: migratedLimit(
+        clampRaw['min'],
+        _legacyClampMin,
+        fallback.clampMin,
+      ),
+      clampMax: migratedLimit(
+        clampRaw['max'],
+        _legacyClampMax,
+        fallback.clampMax,
+      ),
     );
   }
 

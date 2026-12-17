@@ -63,6 +63,25 @@ class _TrackOsm implements OsmProvider {
   }
 }
 
+class _GrassOsm implements OsmProvider {
+  const _GrassOsm();
+
+  @override
+  Future<OsmData> fetch({required List<TrackSamplePoint> points}) async {
+    return OsmData(
+      features: [
+        OsmFeature(
+          id: 3,
+          tags: const {'highway': 'path', 'surface': 'grass'},
+          geometry: [
+            for (final point in points) OsmPoint(point.lat, point.lon),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 class _WaterOsm implements OsmProvider {
   const _WaterOsm();
 
@@ -380,6 +399,7 @@ WeatherSample _sample({
   double snowfall = 0,
   double priorTmax = 0,
   double priorPrecip = 0,
+  double avgTemp = 0,
   WeatherMode mode = WeatherMode.historical,
 }) {
   return WeatherSample(
@@ -403,6 +423,7 @@ WeatherSample _sample({
     soilMoistureDeep: soil,
     soilMoistureEff: soil,
     freezingLevelM: 3000,
+    avgTemp5C: avgTemp,
     mode: mode,
   );
 }
@@ -410,7 +431,7 @@ WeatherSample _sample({
 void main() {
   final profile = FactorProfile.defaults();
 
-  test('surface only: dirt is 1.05, no weather band', () async {
+  test('surface only: dirt is 1.06, no weather band', () async {
     final data =
         await EnvironmentService(
           osm: const _TrackOsm(),
@@ -424,7 +445,7 @@ void main() {
 
     expect(data.surface, isNotEmpty);
     expect(data.surface.every((run) => run.type == SurfaceType.dirt), isTrue);
-    expect(data.surface.first.factor, closeTo(1.05, 0.001));
+    expect(data.surface.first.factor, closeTo(1.06, 0.001));
     expect(data.surface.first.wetness, Wetness.dry);
     expect(data.hasForecast, isFalse);
     expect(data.surfaceCoverage, closeTo(1.0, 0.001));
@@ -452,8 +473,190 @@ void main() {
     expect(run.wetness, Wetness.saturated);
     expect(run.type, SurfaceType.mud);
     expect(run.shoeFactor, closeTo(1.23, 0.001));
-    // 1.45 × 1.23 × тепло 1.01: влажность уже внутри типа mud.
-    expect(run.factor, closeTo(1.45 * 1.23 * 1.01, 0.001));
+    // 1.23 × 1.23 × тепло 1.01: влажность уже внутри типа mud.
+    expect(run.factor, closeTo(1.23 * 1.23 * 1.01, 0.001));
+  });
+
+  test(
+    'winter 25 cm snow hides wetness but keeps base dirt and shoes',
+    () async {
+      final data =
+          await EnvironmentService(
+            osm: const _TrackOsm(),
+            weather: _FakeWeather(
+              samples: [
+                _sample(
+                  temp: -8,
+                  apparent: -8,
+                  soil: 0.45,
+                  snowDepth: 0.25,
+                  avgTemp: -8,
+                ),
+              ],
+            ),
+          ).compute(
+            parsed: _track(),
+            settings: EnvironmentSettings(
+              surfaceEnabled: true,
+              weatherEnabled: true,
+              shoesEnabled: true,
+              shoe: ShoeKind.road,
+              startUtc: DateTime.utc(2026, 2, 3, 9),
+            ),
+            profile: profile,
+            flatPaceSecPerKm: 360,
+          );
+
+      final run = data.surface.first;
+      expect(run.type, SurfaceType.dirt);
+      expect(run.wetness, Wetness.saturated);
+      // Влажность и грязь исключены, но базовый фактор грунта 1.06 остаётся.
+      expect(run.surfaceFactor, closeTo(1.06, 0.001));
+      // 1 + 0.21 × 0.25 × 2.00 = 1.105.
+      expect(run.snowFactor, closeTo(1.105, 0.001));
+      // Дорожные на глубоком снегу: 1.15, а не выигрыш сухого грунта.
+      expect(run.shoeFactor, closeTo(1.15, 0.001));
+      expect(run.factor, closeTo(1.06 * 1.105 * 1.15, 0.001));
+    },
+  );
+
+  test('positive temperature with 25 cm snow is slush, not mud', () async {
+    final data =
+        await EnvironmentService(
+          osm: const _TrackOsm(),
+          weather: _FakeWeather(
+            samples: [
+              _sample(
+                temp: 2,
+                apparent: 2,
+                soil: 0.45,
+                snowDepth: 0.25,
+                avgTemp: -8,
+              ),
+            ],
+          ),
+        ).compute(
+          parsed: _track(),
+          settings: EnvironmentSettings(
+            surfaceEnabled: true,
+            weatherEnabled: true,
+            startUtc: DateTime.utc(2026, 2, 3, 9),
+          ),
+          profile: profile,
+          flatPaceSecPerKm: 360,
+        );
+
+    final run = data.surface.first;
+    expect(run.type, SurfaceType.dirt);
+    expect(run.surfaceFactor, closeTo(1.06, 0.001));
+    // 0.25 м — слякоть: 1.15 + 0.10 × (0.25 − 0.10) / 0.30 = 1.20.
+    expect(run.snowFactor, closeTo(1.20, 0.001));
+    expect(run.factor, closeTo(1.06 * 1.20, 0.001));
+  });
+
+  test('grass is excluded under snow deeper than 10 cm', () async {
+    Future<SurfaceRun> runFor(double snowDepth) async {
+      final data =
+          await EnvironmentService(
+            osm: const _GrassOsm(),
+            weather: _FakeWeather(
+              samples: [
+                _sample(
+                  temp: -8,
+                  apparent: -8,
+                  soil: 0.45,
+                  snowDepth: snowDepth,
+                  avgTemp: -8,
+                ),
+              ],
+            ),
+          ).compute(
+            parsed: _track(),
+            settings: EnvironmentSettings(
+              surfaceEnabled: true,
+              weatherEnabled: true,
+              startUtc: DateTime.utc(2026, 2, 3, 9),
+            ),
+            profile: profile,
+            flatPaceSecPerKm: 360,
+          );
+      return data.surface.first;
+    }
+
+    // Ровно 10 см — трава ещё учитывается; влажность уже исключена.
+    final atLimit = await runFor(0.10);
+    expect(atLimit.type, SurfaceType.grass);
+    expect(atLimit.surfaceFactor, closeTo(1.06, 0.001));
+    final deeper = await runFor(0.11);
+    expect(deeper.type, SurfaceType.grass);
+    expect(deeper.surfaceFactor, closeTo(1.0, 0.001));
+  });
+
+  test(
+    'starts without wetness if snow excludes it but not if below threshold',
+    () async {
+      Future<SurfaceRun> runFor(double snowDepth) async {
+        final data =
+            await EnvironmentService(
+              osm: const _TrackOsm(),
+              weather: _FakeWeather(
+                samples: [
+                  _sample(
+                    temp: 2,
+                    apparent: 2,
+                    soil: 0.45,
+                    snowDepth: snowDepth,
+                    avgTemp: 2,
+                  ),
+                ],
+              ),
+            ).compute(
+              parsed: _track(),
+              settings: EnvironmentSettings(
+                surfaceEnabled: true,
+                weatherEnabled: true,
+                startUtc: DateTime.utc(2026, 2, 3, 9),
+              ),
+              profile: profile,
+              flatPaceSecPerKm: 360,
+            );
+        return data.surface.first;
+      }
+
+      // Плюс в день гонки: влажность исключается только от 10 см.
+      final shallow = await runFor(0.05);
+      expect(shallow.type, SurfaceType.mud);
+      expect(shallow.surfaceFactor, closeTo(1.23, 0.001));
+      final deep = await runFor(0.10);
+      expect(deep.type, SurfaceType.dirt);
+      expect(deep.surfaceFactor, closeTo(1.06, 0.001));
+    },
+  );
+
+  test('shallow warm snow still uses the OSM surface and mud', () async {
+    final data =
+        await EnvironmentService(
+          osm: const _TrackOsm(),
+          weather: _FakeWeather(
+            samples: [
+              _sample(temp: 2, apparent: 2, soil: 0.45, snowDepth: 0.01),
+            ],
+          ),
+        ).compute(
+          parsed: _track(),
+          settings: EnvironmentSettings(
+            surfaceEnabled: true,
+            weatherEnabled: true,
+            startUtc: DateTime.utc(2026, 2, 3, 9),
+          ),
+          profile: profile,
+          flatPaceSecPerKm: 360,
+        );
+
+    final run = data.surface.first;
+    expect(run.type, SurfaceType.mud);
+    expect(run.snowFactor, 1.0);
+    expect(run.factor, closeTo(1.23, 0.001));
   });
 
   test('heat uses apparent temperature', () async {
@@ -653,7 +856,7 @@ void main() {
           flatPaceSecPerKm: 360,
         );
 
-    expect(data.surface.first.factor, closeTo(1.05, 0.001));
+    expect(data.surface.first.factor, closeTo(1.06, 0.001));
     expect(data.hasForecast, isFalse);
     expect(data.warning, contains('Погода'));
   });
@@ -838,7 +1041,7 @@ void main() {
 
     expect(raster.calls, 1);
     expect(data.surface.every((run) => run.type == SurfaceType.ground), isTrue);
-    expect(data.surface.first.factor, closeTo(1.12, 0.001));
+    expect(data.surface.first.factor, closeTo(1.04, 0.001));
     expect(data.surfaceCoverage, closeTo(1.0, 0.001));
     expect(data.rasterCoverage, closeTo(1.0, 0.001));
   });
@@ -871,8 +1074,8 @@ void main() {
     expect(run.bogConfidence, closeTo(0.5, 0.001));
     // 1.20 при уверенности 0.5 тянется к 1.00: получаем 1.10.
     expect(run.bogFactor, closeTo(1.10, 0.001));
-    // grass 1.15 × bog 1.10.
-    expect(run.factor, closeTo(1.265, 0.001));
+    // grass 1.06 × bog 1.10.
+    expect(run.factor, closeTo(1.166, 0.001));
   });
 
   test('raster failure keeps OSM surface and warns', () async {
@@ -891,7 +1094,7 @@ void main() {
         );
 
     expect(data.surface.first.type, SurfaceType.dirt);
-    expect(data.surface.first.factor, closeTo(1.05, 0.001));
+    expect(data.surface.first.factor, closeTo(1.06, 0.001));
     expect(data.rasterCoverage, 0);
     expect(data.warning, contains('Растр'));
   });

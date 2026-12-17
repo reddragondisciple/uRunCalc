@@ -139,6 +139,62 @@ String formatAddedPercent(double percent) {
   return '$sign${percent.abs().round()}%';
 }
 
+/// Вклад сезонного снега в время на отрезке.
+class SnowShare {
+  const SnowShare({
+    required this.percent,
+    required this.addedPercent,
+    required this.factor,
+  });
+
+  /// Доля длины отрезка, где снеговой множитель больше 1.00, %.
+  final double percent;
+
+  /// Сколько процентов времени добавил снег относительно всего отрезка.
+  final double addedPercent;
+
+  /// Средний снеговой множитель на покрытой снегом длине.
+  final double factor;
+}
+
+/// Вклад сезонного снега на отрезке `[fromKm, toKm]`.
+///
+/// Как и [surfaceShares], считаем по длине участков. `percent` — доля длины
+/// со снегом, `addedPercent` — вклад в общее время отрезка с учётом этой доли.
+/// `null`, если погода выключена, снега нет или на отрезке нет покрытия.
+SnowShare? snowShare(
+  EnvironmentData? environment, {
+  double? fromKm,
+  double? toKm,
+}) {
+  if (environment == null || !environment.settings.weatherEnabled) return null;
+  final source = environment.surface;
+  if (source.isEmpty) return null;
+  final fromM = (fromKm ?? double.negativeInfinity) * 1000;
+  final toM = (toKm ?? double.infinity) * 1000;
+  var total = 0.0;
+  var covered = 0.0;
+  var weighted = 0.0;
+  for (final run in source) {
+    final start = math.max(run.startM, fromM);
+    final end = math.min(run.endM, toM);
+    final length = end - start;
+    if (length <= 0) continue;
+    total += length;
+    if (run.snowFactor > 1.0) {
+      covered += length;
+      weighted += run.snowFactor * length;
+    }
+  }
+  if (total <= 0 || covered <= 0) return null;
+  final factor = weighted / covered;
+  return SnowShare(
+    percent: covered / total * 100,
+    addedPercent: (factor - 1) * (covered / total) * 100,
+    factor: factor,
+  );
+}
+
 /// Вклад погоды в время на отрезке.
 class WeatherContribution {
   const WeatherContribution({

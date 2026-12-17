@@ -115,14 +115,14 @@ void main() {
       profile: profile,
     );
     expect(warm[SurfaceType.asphalt], closeTo(1.0, 1e-9));
-    expect(warm[SurfaceType.dirt], closeTo(1.05, 1e-9));
+    expect(warm[SurfaceType.dirt], closeTo(1.06, 1e-9));
 
     final cold = classEnvironmentFromWeather(
       types: [SurfaceType.dirt],
       samples: [_sample(tempC: -5, apparentC: -5, snowDepthM: 0.3)],
       profile: profile,
     );
-    expect(cold[SurfaceType.dirt], greaterThan(1.05));
+    expect(cold[SurfaceType.dirt], greaterThan(1.06));
   });
 
   test('среднее по точкам трека, а не последняя точка', () {

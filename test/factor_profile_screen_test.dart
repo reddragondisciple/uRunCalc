@@ -78,6 +78,6 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('factors-save')));
     await tester.pumpAndSettle();
 
-    expect(saved!.surface[SurfaceType.dirt], 1.05);
+    expect(saved!.surface[SurfaceType.dirt], 1.06);
   });
 }

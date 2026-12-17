@@ -411,21 +411,15 @@ class EnvironmentService {
       final wetness = weather == null
           ? Wetness.dry
           : wetnessFromSoil(weather.soilMoistureEff, profile);
-      var type = surfaceAfterMud(
-        surface: run.type,
-        wetness: wetness,
-        tempC: weather?.tempC ?? 0,
-      );
       // Вода зимой — это лёд озера, а не грунт. Отдельный тип нужен, чтобы
       // не путать его с льдом на тропе и с озером летом. Ориентируемся на
       // дату гонки, а не на температуру в моменте: в оттепель лёд толщиной
       // 10–15 см не превращается в грунт.
-      if (run.isWater &&
+      final isLakeIce =
+          run.isWater &&
           (startLocal == null
               ? (weather?.tempC ?? 0) < 0
-              : _isIceSeason(startLocal))) {
-        type = SurfaceType.lakeIce;
-      }
+              : _isIceSeason(startLocal));
       final bogBase = run.isBog
           ? bogFactor(
               kind: run.bogKind ?? 'bog',
@@ -440,6 +434,22 @@ class EnvironmentService {
       final bogConfidence = run.bogConfidence.clamp(0.0, 1.0).toDouble();
       final bog = run.isBog ? 1 + (bogBase - 1) * bogConfidence : 1.0;
 
+      final effectiveSnow = weather == null
+          ? 0.0
+          : effectiveSnowDepth(
+              snowDepthM: weather.snowDepthM,
+              urbanity: run.urbanity,
+              roadClass: run.roadClass,
+              groomed: settings.groomedSnow,
+              profile: profile,
+            );
+      final excludeWetness =
+          weather != null &&
+          snowExcludesWetness(
+            snowDepthM: effectiveSnow,
+            tempC: weather.tempC,
+            prevAvgTempC: weather.avgTemp5C,
+          );
       final heat = weather == null
           ? 1.0
           : heatFactor(weather.apparentC, profile);
@@ -455,22 +465,47 @@ class EnvironmentService {
               profile: profile,
               // На льду оттепель с дождём даёт чёрный/мокрый лёд, а не
               // снежную корку: штраф за корку здесь не применяем.
-              priorTmaxC: type == SurfaceType.lakeIce ? 0 : weather.priorTmaxC,
-              priorPrecipMm: type == SurfaceType.lakeIce
-                  ? 0
-                  : weather.priorPrecipMm,
+              priorTmaxC: isLakeIce ? 0 : weather.priorTmaxC,
+              priorPrecipMm: isLakeIce ? 0 : weather.priorPrecipMm,
             );
-      if (weather != null && type == SurfaceType.lakeIce) {
+      if (weather != null && isLakeIce) {
         snow *= snowOnIceFactor(
           snowDepthM: weather.snowDepthM,
           profile: profile,
         );
       }
+      // Когда снег скрывает влажность, мокрая почва не превращает покрытие
+      // в грязь: тип остаётся базовым (трава/грунт), а мокрость — сухой.
+      final type = isLakeIce
+          ? SurfaceType.lakeIce
+          : excludeWetness
+          ? effectiveSurfaceType(run.type)
+          : surfaceAfterMud(
+              surface: run.type,
+              wetness: wetness,
+              tempC: weather?.tempC ?? 0,
+            );
+      final factorWetness = excludeWetness ? Wetness.dry : wetness;
+      final snowOnGround = weather != null && snow > 1.0;
+      final shoeSnowCovered =
+          snowOnGround &&
+          !run.isBog &&
+          type != SurfaceType.lakeIce &&
+          type != SurfaceType.snowPacked &&
+          type != SurfaceType.snowDeep;
+      final shoeSurface = shoeSnowCovered
+          ? _snowShoeSurface(
+              run: run,
+              weather: weather,
+              settings: settings,
+              profile: profile,
+            )
+          : type;
       final shoe = settings.shoesEnabled
           ? shoeFactor(
               shoe: settings.shoe,
-              surface: type,
-              wetness: wetness,
+              surface: shoeSurface,
+              wetness: factorWetness,
               profile: profile,
               isFord: run.isFord,
             )
@@ -478,10 +513,11 @@ class EnvironmentService {
       final surfacePart = settings.surfaceEnabled
           ? surfaceFactor(
               surface: type,
-              wetness: wetness,
+              wetness: factorWetness,
               profile: profile,
               isBog: run.isBog,
               bogFactor: bog,
+              snowDepthM: effectiveSnow,
             )
           : 1.0;
       final weatherPart = settings.weatherEnabled ? heat * snow : 1.0;
@@ -490,6 +526,15 @@ class EnvironmentService {
         profile.clampMin,
         profile.clampMax,
       );
+      final crust = weather == null
+          ? 1.0
+          : crustFactor(
+              snowDepthM: effectiveSnow,
+              tempC: weather.tempC,
+              priorTmaxC: isLakeIce ? 0 : weather.priorTmaxC,
+              priorPrecipMm: isLakeIce ? 0 : weather.priorPrecipMm,
+              profile: profile,
+            );
 
       runs.add(
         SurfaceRun(
@@ -512,6 +557,10 @@ class EnvironmentService {
           heatFactor: heat,
           snowFactor: snow,
           shoeFactor: shoe,
+          effectiveSnowDepthM: effectiveSnow,
+          tempC: weather?.tempC,
+          freshSnowCm: weather?.snowfallCm ?? 0,
+          crustFactor: crust,
         ),
       );
 
@@ -987,25 +1036,43 @@ class EnvironmentService {
     return best;
   }
 
+  /// Класс обуви под сезонным снегом: укатанный или глубокий.
+  ///
+  /// Маршрут выбирает его по той же эффективной глубине, что и снеговой
+  /// множитель, чтобы дорожные кроссовки не получали выигрыш от асфальта
+  /// или грунта, скрытых снегом.
+  SurfaceType _snowShoeSurface({
+    required SurfaceRun run,
+    required WeatherSample weather,
+    required EnvironmentSettings settings,
+    required FactorProfile profile,
+  }) {
+    final effective = effectiveSnowDepth(
+      snowDepthM: weather.snowDepthM,
+      urbanity: run.urbanity,
+      roadClass: run.roadClass,
+      groomed: settings.groomedSnow,
+      profile: profile,
+    );
+    final packed =
+        settings.groomedSnow ||
+        (run.urbanity >= 0.3 && effective < profile.snowState.packedBelowM);
+    return packed ? SurfaceType.snowPacked : SurfaceType.snowDeep;
+  }
+
   SnowEstimate _snowEstimate({
     required SurfaceRun run,
     required WeatherSample weather,
     required EnvironmentSettings settings,
     required FactorProfile profile,
   }) {
-    final clearance = clampDouble(
-      1 - run.urbanity * 0.75,
-      profile.settlement.minClearance,
-      1.0,
+    final effective = effectiveSnowDepth(
+      snowDepthM: weather.snowDepthM,
+      urbanity: run.urbanity,
+      roadClass: run.roadClass,
+      groomed: settings.groomedSnow,
+      profile: profile,
     );
-    final road = profile.roadClearance[run.roadClass] ?? 1.0;
-    var effective = weather.snowDepthM * clearance * road;
-    if (settings.groomedSnow) {
-      effective = math.min(
-        effective * profile.groomed.depthScale,
-        profile.groomed.maxDepthScale * weather.snowDepthM,
-      );
-    }
 
     final probabilities = <SnowState, double>{};
     if (effective < profile.snow.thresholdM) {

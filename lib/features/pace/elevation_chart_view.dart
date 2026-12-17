@@ -274,6 +274,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
       toKm: _toKm,
       runs: data.surfaceRuns,
     );
+    final snow = snowShare(data.environment, fromKm: _fromKm, toKm: _toKm);
     final weather = weatherContribution(
       data.environment,
       fromKm: _fromKm,
@@ -601,7 +602,7 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
               ),
             ),
           ),
-        if (shares.isNotEmpty && !showGraph)
+        if ((shares.isNotEmpty || snow != null) && !showGraph)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
             child: Align(
@@ -630,6 +631,30 @@ class _ElevationChartScaffoldState extends State<_ElevationChartScaffold> {
                             '${surfaceTypeLabel(share.type)} '
                             '${formatSurfacePercent(share.percent)}'
                             '${_addedSuffix(share.addedPercent)}',
+                            style: detailStyle,
+                          ),
+                        ],
+                      ),
+                    if (snow != null)
+                      Row(
+                        key: const ValueKey('elevation-chart-snow-factor'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: surfaceOverlayColor(
+                                SurfaceType.snowPacked,
+                              ),
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${AppStrings.elevationChartSnowFactor} '
+                            '${formatSurfacePercent(snow.percent)}'
+                            '${_addedSuffix(snow.addedPercent)}',
                             style: detailStyle,
                           ),
                         ],

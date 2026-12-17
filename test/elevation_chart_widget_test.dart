@@ -1170,6 +1170,134 @@ void main() {
       expect(formatSurfacePercent(shares[3].percent), '<1%');
     });
 
+    test('под сезонным снегом покрытие не добавляет время', () {
+      const environment = EnvironmentData(
+        settings: EnvironmentSettings(
+          surfaceEnabled: true,
+          weatherEnabled: true,
+        ),
+        surface: [
+          SurfaceRun(
+            startM: 0,
+            endM: 1000,
+            type: SurfaceType.dirt,
+            wetness: Wetness.saturated,
+            confidence: 1,
+            factor: 1.2,
+            surfaceFactor: 1.0,
+            snowFactor: 1.2,
+          ),
+        ],
+      );
+
+      final share = surfaceShares(environment).single;
+
+      expect(share.addedPercent, closeTo(0, 0.001));
+      expect(formatAddedPercent(share.addedPercent), isEmpty);
+    });
+
+    test('снег считается на всей трассе и на выбранном отрезке', () {
+      const environment = EnvironmentData(
+        settings: EnvironmentSettings(
+          surfaceEnabled: true,
+          weatherEnabled: true,
+        ),
+        surface: [
+          SurfaceRun(
+            startM: 0,
+            endM: 5000,
+            type: SurfaceType.asphalt,
+            wetness: Wetness.dry,
+            confidence: 1,
+            snowFactor: 1.2,
+          ),
+          SurfaceRun(
+            startM: 5000,
+            endM: 15000,
+            type: SurfaceType.dirt,
+            wetness: Wetness.dry,
+            confidence: 1,
+            snowFactor: 1.0,
+          ),
+          SurfaceRun(
+            startM: 15000,
+            endM: 20000,
+            type: SurfaceType.asphalt,
+            wetness: Wetness.dry,
+            confidence: 1,
+            snowFactor: 1.4,
+          ),
+        ],
+      );
+
+      final whole = snowShare(environment)!;
+      expect(whole.percent, closeTo(50, 0.001));
+      expect(whole.factor, closeTo(1.3, 0.001));
+      expect(whole.addedPercent, closeTo(15, 0.001));
+
+      final first = snowShare(environment, fromKm: 0, toKm: 5)!;
+      expect(first.percent, closeTo(100, 0.001));
+      expect(first.addedPercent, closeTo(20, 0.001));
+
+      expect(snowShare(environment, fromKm: 5, toKm: 15), isNull);
+    });
+
+    testWidgets('снег в легенде пересчитывается для сегмента', (tester) async {
+      final base = _environment();
+      final snowy = base.copyWith(
+        surface: const [
+          SurfaceRun(
+            startM: 0,
+            endM: 10000,
+            type: SurfaceType.asphalt,
+            wetness: Wetness.dry,
+            confidence: 1,
+            factor: 1.2,
+            surfaceFactor: 1.0,
+            heatFactor: 1.0,
+            snowFactor: 1.2,
+          ),
+          SurfaceRun(
+            startM: 10000,
+            endM: 20000,
+            type: SurfaceType.asphalt,
+            wetness: Wetness.dry,
+            confidence: 1,
+            factor: 1.0,
+            surfaceFactor: 1.0,
+            heatFactor: 1.0,
+            snowFactor: 1.0,
+          ),
+        ],
+      );
+      await _pumpHost(
+        tester,
+        size: portrait,
+        data: _data(environment: snowy),
+      );
+
+      expect(find.text('Снег 50% (+10%)'), findsOneWidget);
+
+      final canvas = find.byKey(const ValueKey('elevation-chart-canvas'));
+      final p =
+          tester.getTopLeft(canvas) +
+          Offset(tester.getSize(canvas).width * 0.25, 40);
+      await tester.tapAt(p);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(p);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Снег 100% (+20%)'), findsOneWidget);
+
+      await tester.fling(canvas, const Offset(-300, 0), 1000);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('elevation-chart-snow-factor')),
+        findsNothing,
+      );
+    });
+
     test('пустое окружение не даёт долей покрытия', () {
       expect(surfaceShares(null), isEmpty);
       expect(

@@ -13,6 +13,7 @@ CalibrationTrack _track({
   double? overallPace,
   double km = 10,
   bool referenceOnly = false,
+  List<CalibrationSnowBin> snowBins = const [],
 }) {
   final aggregates = <SurfaceType, CalibrationAggregate>{};
   var distance = 0.0;
@@ -42,6 +43,7 @@ CalibrationTrack _track({
     classifiedShare: classes == null ? 0 : 1,
     referenceOnly: referenceOnly,
     classes: aggregates,
+    snowBins: snowBins,
     createdAt: DateTime.utc(2026, 1, 1),
   );
 }
@@ -55,6 +57,34 @@ String _gpx({int points = 12, int seconds = 30}) {
     buffer.write(
       '<trkpt lat="$lat" lon="37"><ele>100</ele><time>$time</time></trkpt>',
     );
+  }
+  buffer.write('</trkseg></trk></gpx>');
+  return buffer.toString();
+}
+
+String _fadeGpx({
+  int intervals = 30,
+  double stepM = 100,
+  int startSec = 20,
+  int endSec = 35,
+}) {
+  final start = DateTime.utc(2026, 1, 1);
+  final buffer = StringBuffer('<gpx><trk><trkseg>');
+  var lat = 55.0;
+  var seconds = 0;
+  void point() {
+    final time = start.add(Duration(seconds: seconds)).toIso8601String();
+    buffer.write(
+      '<trkpt lat="$lat" lon="37"><ele>100</ele><time>$time</time></trkpt>',
+    );
+  }
+
+  point();
+  for (var i = 0; i < intervals; i++) {
+    final sec = (startSec + (endSec - startSec) * i / (intervals - 1)).round();
+    lat += stepM / 111111;
+    seconds += sec;
+    point();
   }
   buffer.write('</trkseg></trk></gpx>');
   return buffer.toString();
@@ -197,6 +227,146 @@ void main() {
         restored.classes[SurfaceType.dirt]!.environmentFactor,
         closeTo(1.5, 1e-9),
       );
+    });
+
+    test('усталость измеряется по началу и концу трека', () {
+      final parsed = parseTrackContent(
+        content: _fadeGpx(),
+        withCandidates: false,
+      ).parsed!;
+      final track = buildCalibrationTrack(
+        id: 'fade',
+        name: 'fade.gpx',
+        scenario: CalibrationScenario.dirtDry,
+        parsed: parsed,
+      ).track!;
+
+      expect(track.fatigueStartPaceSecPerKm, closeTo(215, 10));
+      expect(track.fatigueEndPaceSecPerKm, closeTo(335, 15));
+      expect(track.fatiguePct, closeTo(56, 10));
+      final restored = CalibrationTrack.tryFromJson(track.toJson())!;
+      expect(restored.fatiguePct, closeTo(track.fatiguePct!, 1e-9));
+      expect(
+        restored.fatigueStartPaceSecPerKm,
+        closeTo(track.fatigueStartPaceSecPerKm!, 1e-9),
+      );
+      expect(
+        restored.fatigueEndPaceSecPerKm,
+        closeTo(track.fatigueEndPaceSecPerKm!, 1e-9),
+      );
+    });
+
+    test('трек разбивается на сегменты для усталостной модели', () {
+      final parsed = parseTrackContent(
+        content: _fadeGpx(intervals: 30),
+        withCandidates: false,
+      ).parsed!;
+      final track = buildCalibrationTrack(
+        id: 'segments',
+        name: 'segments.gpx',
+        scenario: CalibrationScenario.dirtDry,
+        parsed: parsed,
+      ).track!;
+
+      expect(track.segments, isNotEmpty);
+      final totalM = track.segments.fold<double>(
+        0,
+        (sum, segment) => sum + segment.distanceM,
+      );
+      expect(totalM, closeTo(track.movingKm * 1000, 1));
+      expect(
+        track.segments.every((segment) => segment.normalizedPaceSecPerKm > 0),
+        isTrue,
+      );
+      final restored = CalibrationTrack.tryFromJson(track.toJson())!;
+      expect(restored.segments, hasLength(track.segments.length));
+      expect(
+        restored.segments.first.normalizedPaceSecPerKm,
+        closeTo(track.segments.first.normalizedPaceSecPerKm, 1e-6),
+      );
+    });
+
+    test('усталость убирается из снежных корзин', () {
+      final parsed = parseTrackContent(
+        content: _fadeGpx(),
+        withCandidates: false,
+      ).parsed!;
+      final run = const SurfaceRun(
+        startM: 0,
+        endM: 4000,
+        type: SurfaceType.dirt,
+        wetness: Wetness.dry,
+        confidence: 1,
+        surfaceFactor: 1.05,
+        heatFactor: 1.0,
+        snowFactor: 1.1,
+        factor: 1.155,
+        effectiveSnowDepthM: 0.25,
+        tempC: -8,
+        crustFactor: 1.0,
+      );
+      final track = buildCalibrationTrack(
+        id: 'fade-snow',
+        name: 'fade-snow.gpx',
+        scenario: CalibrationScenario.snow,
+        parsed: parsed,
+        surfaceRuns: [run],
+      ).track!;
+
+      expect(track.fatiguePct!, greaterThan(40));
+      expect(track.snowBins, hasLength(1));
+      // Без поправки средний темп был бы около 275/1.05 = 262 с/км;
+      // после снятия усталости он близок к свежему темпу начала трека.
+      expect(
+        track.snowBins.single.adjustedFlatPaceSecPerKm,
+        closeTo(215 / 1.05, 12),
+      );
+    });
+
+    test('снежный сценарий сохраняет снежные корзины с глубиной', () {
+      final parsed = parseTrackContent(
+        content: _gpx(),
+        withCandidates: false,
+      ).parsed!;
+      final built = buildCalibrationTrack(
+        id: 'snow',
+        name: 'snow.gpx',
+        scenario: CalibrationScenario.snow,
+        parsed: parsed,
+        surfaceRuns: const [
+          SurfaceRun(
+            startM: 0,
+            endM: 2000,
+            type: SurfaceType.dirt,
+            wetness: Wetness.dry,
+            confidence: 1,
+            surfaceFactor: 1.05,
+            heatFactor: 1.0,
+            snowFactor: 1.1,
+            factor: 1.155,
+            effectiveSnowDepthM: 0.25,
+            tempC: -8,
+            crustFactor: 1.0,
+          ),
+        ],
+      );
+
+      final track = built.track!;
+      // Базовое покрытие остаётся тем, что под снегом, а не подменяется.
+      expect(track.classes.keys, [SurfaceType.dirt]);
+      expect(track.snowBins, hasLength(1));
+      final bin = track.snowBins.single;
+      expect(bin.tempC, closeTo(-8, 0.001));
+      expect(bin.effectiveDepthM, closeTo(0.25, 0.001));
+      expect(
+        bin.adjustedFlatSec,
+        closeTo(track.classes[SurfaceType.dirt]!.flatSec / 1.05, 1e-6),
+      );
+
+      final restored = CalibrationTrack.tryFromJson(track.toJson())!;
+      expect(restored.snowBins, hasLength(1));
+      expect(restored.snowBins.single.effectiveDepthM, closeTo(0.25, 1e-6));
+      expect(restored.snowBins.single.tempC, closeTo(-8, 1e-6));
     });
 
     test('нормы погоды и старые сводки не нормализуют темп', () {
@@ -409,6 +579,129 @@ void main() {
       expect(track.gapKm, closeTo(0.6, 0.03));
       expect(track.pathKm, closeTo(2.2, 0.05));
       expect(track.hasTimeGaps, isTrue);
+    });
+
+    test('длинный разрыв с медленным перемещением считается отдыхом', () {
+      final start = DateTime.utc(2026, 1, 1);
+      const step = 100 / 111111;
+      final buffer = StringBuffer('<gpx><trk><trkseg>');
+      void writePoint(double lat, int sec) {
+        final time = start.add(Duration(seconds: sec)).toIso8601String();
+        buffer.write(
+          '<trkpt lat="$lat" lon="37"><ele>100</ele>'
+          '<time>$time</time></trkpt>',
+        );
+      }
+
+      for (var i = 0; i < 12; i++) {
+        writePoint(55 + i * step, i * 30);
+      }
+      // 300 с почти на месте: 2 м за разрыв — это отдых, а не бег.
+      final restLat = 55 + 11 * step + 2 / 111111;
+      writePoint(restLat, 11 * 30 + 300);
+      for (var i = 1; i <= 5; i++) {
+        writePoint(restLat + i * step, 11 * 30 + 300 + i * 30);
+      }
+      buffer.write('</trkseg></trk></gpx>');
+
+      final parsed = parseTrackContent(
+        content: buffer.toString(),
+        withCandidates: false,
+      ).parsed!;
+      final track = buildCalibrationTrack(
+        id: 'rest',
+        name: 'rest.gpx',
+        scenario: CalibrationScenario.dirtDry,
+        parsed: parsed,
+      ).track!;
+
+      expect(track.movingKm, closeTo(1.6, 0.03));
+      expect(track.gapKm, closeTo(0.002, 0.001));
+      expect(
+        track.segments.where((segment) => segment.restBeforeSec > 0),
+        hasLength(1),
+      );
+      expect(
+        track.segments
+            .firstWhere((segment) => segment.restBeforeSec > 0)
+            .restBeforeSec,
+        closeTo(300, 1),
+      );
+    });
+
+    test('длинный разрыв при правдоподобной скорости остаётся движением', () {
+      final start = DateTime.utc(2026, 1, 1);
+      final buffer = StringBuffer('<gpx><trk><trkseg>');
+      const step = 500 / 111111;
+      for (var i = 0; i < 4; i++) {
+        final time = start.add(Duration(seconds: i * 120)).toIso8601String();
+        buffer.write(
+          '<trkpt lat="${55 + i * step}" lon="37"><ele>100</ele>'
+          '<time>$time</time></trkpt>',
+        );
+      }
+      buffer.write('</trkseg></trk></gpx>');
+      final parsed = parseTrackContent(
+        content: buffer.toString(),
+        withCandidates: false,
+      ).parsed!;
+      final track = buildCalibrationTrack(
+        id: 'sparse',
+        name: 'sparse.gpx',
+        scenario: CalibrationScenario.dirtDry,
+        parsed: parsed,
+      ).track!;
+
+      expect(track.movingKm, closeTo(1.5, 0.01));
+      expect(track.movingSec, closeTo(360, 1));
+      expect(track.gapKm, closeTo(0, 1e-6));
+      expect(
+        track.segments.every((segment) => segment.restBeforeSec == 0),
+        isTrue,
+      );
+    });
+
+    test('граница trkseg учитывается как отдых', () {
+      final start = DateTime.utc(2026, 1, 1);
+      final buffer = StringBuffer('<gpx><trk><trkseg>');
+      void writePoint(double lat, int sec) {
+        final time = start.add(Duration(seconds: sec)).toIso8601String();
+        buffer.write(
+          '<trkpt lat="$lat" lon="37"><ele>100</ele>'
+          '<time>$time</time></trkpt>',
+        );
+      }
+
+      const step = 100 / 111111;
+      for (var i = 0; i < 7; i++) {
+        writePoint(55 + i * step, i * 30);
+      }
+      buffer.write('</trkseg><trkseg>');
+      final boundaryLat = 55 + 6 * step;
+      writePoint(boundaryLat, 480);
+      for (var i = 1; i <= 6; i++) {
+        writePoint(boundaryLat + i * step, 480 + i * 30);
+      }
+      buffer.write('</trkseg></trk></gpx>');
+
+      final parsed = parseTrackContent(
+        content: buffer.toString(),
+        withCandidates: false,
+      ).parsed!;
+      final track = buildCalibrationTrack(
+        id: 'segments',
+        name: 'segments.gpx',
+        scenario: CalibrationScenario.dirtDry,
+        parsed: parsed,
+      ).track!;
+
+      expect(track.movingKm, closeTo(1.2, 0.02));
+      expect(track.movingSec, closeTo(360, 2));
+      final rests = track.segments
+          .where((segment) => segment.restBeforeSec > 0)
+          .toList();
+      expect(rests, hasLength(1));
+      expect(rests.single.restBeforeSec, closeTo(300, 1));
     });
 
     test('без растра использует покрытие раздела', () {
@@ -739,6 +1032,112 @@ void main() {
       ]);
 
       expect(report.factors.single.method, CalibrationMethod.baseline);
+    });
+
+    test('снежная кривая калибруется по снежным корзинам', () {
+      final profile = FactorProfile.defaults();
+      // Город 5:00/км, снег 0.25 м при −8 °C даёт множитель 1.1575:
+      // это соответствует tempCoeff ≈ 3.0 вместо стартовых 2.0.
+      final snowPace = 300 * 1.1575;
+      final report = CalibrationEngine.fit([
+        _track(
+          id: 'city',
+          scenario: CalibrationScenario.city,
+          classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
+        ),
+        _track(
+          id: 'snow',
+          scenario: CalibrationScenario.snow,
+          overallPace: snowPace,
+          km: 4,
+          snowBins: [
+            CalibrationSnowBin(
+              distanceM: 4000,
+              adjustedFlatSec: snowPace * 4,
+              tempC: -8,
+              effectiveDepthM: 0.25,
+            ),
+          ],
+        ),
+      ], profile: profile);
+
+      final curve = report.snowCurve!;
+      expect(curve.applicable, isTrue);
+      expect(curve.quality, CalibrationQuality.rough);
+      expect(
+        curve.knots.firstWhere((knot) => knot.tempC == -8).calibrated,
+        isTrue,
+      );
+      expect(curve.proposed.at(-8), closeTo(3.0, 0.35));
+      // Узлы без наблюдений остаются около текущего профиля, без обрыва.
+      expect(
+        curve.proposed.at(-15),
+        closeTo(profile.snow.tempCoeff.at(-15), 0.15),
+      );
+      expect(
+        curve.proposed.at(-2),
+        closeTo(profile.snow.tempCoeff.at(-2), 0.15),
+      );
+      expect(report.factors, isEmpty);
+    });
+
+    test('снежная калибровка не режется старым потолком 5', () {
+      final profile = FactorProfile.defaults();
+      final snowPace = 300 * 2.0;
+      final report = CalibrationEngine.fit([
+        _track(
+          id: 'city',
+          scenario: CalibrationScenario.city,
+          classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
+        ),
+        _track(
+          id: 'snow',
+          scenario: CalibrationScenario.snow,
+          overallPace: snowPace,
+          km: 4,
+          snowBins: [
+            CalibrationSnowBin(
+              distanceM: 4000,
+              adjustedFlatSec: snowPace * 4,
+              tempC: -8,
+              effectiveDepthM: 0.25,
+            ),
+          ],
+        ),
+      ], profile: profile);
+
+      final curve = report.snowCurve!;
+      expect(curve.proposed.at(-8), greaterThan(5.0));
+      expect(curve.proposed.at(-8), lessThanOrEqualTo(20.0));
+    });
+
+    test('снежная кривая без корзин просит переимпорт', () {
+      final report = CalibrationEngine.fit([
+        _track(
+          id: 'city',
+          scenario: CalibrationScenario.city,
+          classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
+        ),
+        _track(
+          id: 'old-snow',
+          scenario: CalibrationScenario.snow,
+          overallPace: 400,
+        ),
+      ]);
+
+      expect(report.snowCurve, isNotNull);
+      expect(report.snowCurve!.applicable, isFalse);
+      expect(report.snowCurve!.note, contains('переимпортировать'));
+    });
+
+    test('withSnowTempCoeff меняет только кривую снега', () {
+      final profile = FactorProfile.defaults();
+      final next = profile.withSnowTempCoeff(
+        const ProfileCurve([(x: -8, y: 2.5), (x: 0, y: 0.5)]),
+      );
+      expect(next.snow.tempCoeff.at(-8), closeTo(2.5, 1e-9));
+      expect(next.snow.depthCoeff, profile.snow.depthCoeff);
+      expect(next.surface[SurfaceType.dirt], profile.surface[SurfaceType.dirt]);
     });
 
     test('горный трек даёт проверку GAP, но не коэффициент', () {

@@ -90,6 +90,7 @@ double _sampleFactor(
   FactorProfile profile, {
   required bool groomed,
 }) {
+  final roadClass = _roadFor(type);
   return segmentFactor(
     surface: type,
     wetness: wetnessFromSoil(sample.soilMoistureEff, profile),
@@ -103,10 +104,19 @@ double _sampleFactor(
       tempC: sample.tempC,
       freshSnowCm: sample.snowfallCm,
       urbanity: 0,
-      roadClass: _roadFor(type),
+      roadClass: roadClass,
       groomed: groomed,
       profile: profile,
     ),
+    snowDepthM: effectiveSnowDepth(
+      snowDepthM: sample.snowDepthM,
+      urbanity: 0,
+      roadClass: roadClass,
+      groomed: groomed,
+      profile: profile,
+    ),
+    tempC: sample.tempC,
+    prevAvgTempC: sample.avgTemp5C,
     profile: profile,
   );
 }

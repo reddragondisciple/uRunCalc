@@ -143,6 +143,10 @@ void main() {
             heatFactor: 1.1,
             snowFactor: 1.05,
             shoeFactor: 1.15,
+            effectiveSnowDepthM: 0.25,
+            tempC: -8,
+            freshSnowCm: 2,
+            crustFactor: 1.1,
           ),
         ],
         updatedAt: DateTime.utc(2026, 7, 24, 19, 3),
@@ -156,6 +160,10 @@ void main() {
       expect(restored.surface.single.heatFactor, 1.1);
       expect(restored.surface.single.snowFactor, 1.05);
       expect(restored.surface.single.shoeFactor, 1.15);
+      expect(restored.surface.single.effectiveSnowDepthM, 0.25);
+      expect(restored.surface.single.tempC, -8);
+      expect(restored.surface.single.freshSnowCm, 2);
+      expect(restored.surface.single.crustFactor, 1.1);
     });
 
     test('inside the covered track returns the run factor', () {

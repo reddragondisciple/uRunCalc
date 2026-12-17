@@ -45,6 +45,31 @@ CalibrationTrack _city({double gapKm = 0}) {
   );
 }
 
+CalibrationTrack _snowWithBins() {
+  return CalibrationTrack(
+    id: 'snow',
+    name: 'snow.gpx',
+    scenario: CalibrationScenario.snow,
+    totalKm: 40,
+    movingKm: 40,
+    ascentM: 300,
+    flatPaceSecPerKm: 340,
+    classifiedShare: 1,
+    classes: const {
+      SurfaceType.dirt: CalibrationAggregate(distanceM: 40000, flatSec: 13600),
+    },
+    snowBins: const [
+      CalibrationSnowBin(
+        distanceM: 40000,
+        adjustedFlatSec: 13600,
+        tempC: -8,
+        effectiveDepthM: 0.25,
+      ),
+    ],
+    createdAt: DateTime.utc(2026, 1, 2),
+  );
+}
+
 CalibrationTrack _dirt() {
   return CalibrationTrack(
     id: 'dirt',
@@ -136,6 +161,98 @@ void main() {
 
     expect(applied, isNotNull);
     expect(applied!.surface[SurfaceType.dirt], closeTo(1.10, 0.001));
+  });
+
+  testWidgets('снежная кривая показывается с графиком и применяется', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      CalibrationTrackStore.tracksKey: jsonEncode([
+        _city().toJson(),
+        _snowWithBins().toJson(),
+      ]),
+    });
+
+    FactorProfile? applied;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                key: const ValueKey('open-calibration'),
+                onPressed: () async {
+                  applied = await Navigator.of(context).push<FactorProfile>(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          CalibrationScreen(profile: FactorProfile.defaults()),
+                    ),
+                  );
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('open-calibration')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('calibration-calculate')));
+    await tester.pumpAndSettle();
+
+    final snowCard = find.byKey(const ValueKey('calibration-snow-curve'));
+    await tester.scrollUntilVisible(
+      snowCard,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(snowCard, findsOneWidget);
+    expect(find.text(AppStrings.calibrationSnowCurveTitle), findsOneWidget);
+    expect(
+      find.text(AppStrings.calibrationSnowCurveDescription),
+      findsOneWidget,
+    );
+    expect(find.text(AppStrings.calibrationSnowCurveTempAxis), findsOneWidget);
+    expect(find.text(AppStrings.calibrationSnowCurveDepthAxis), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('calibration-snow-curve-chart')),
+      findsOneWidget,
+    );
+
+    final depthAxis = find.text(AppStrings.calibrationSnowCurveDepthAxis);
+    await tester.ensureVisible(depthAxis);
+    await tester.pumpAndSettle();
+    await tester.tap(depthAxis);
+    await tester.pumpAndSettle();
+    final reference = tester.widget<Text>(
+      find.byKey(const ValueKey('calibration-snow-curve-reference')),
+    );
+    expect(reference.data, contains('при температуре'));
+    expect(find.textContaining('Форма по глубине не меняется'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('calibration-apply')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.byKey(const ValueKey('calibration-apply')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('calibration-apply')));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(AppStrings.calibrationSnowCurveTitle),
+      findsWidgets,
+    );
+    await tester.tap(find.text('Применить'));
+    await tester.pumpAndSettle();
+
+    expect(applied, isNotNull);
+    expect(
+      applied!.snow.tempCoeff.at(-8),
+      isNot(closeTo(FactorProfile.defaults().snow.tempCoeff.at(-8), 0.01)),
+    );
   });
 
   testWidgets('галочка личной модели снимается и сохраняется', (tester) async {

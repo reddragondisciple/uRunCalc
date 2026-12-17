@@ -13,6 +13,7 @@ import 'environment_data.dart';
 import 'environment_service.dart';
 import 'factor_profile.dart';
 import 'pace_gpx_import_ui.dart';
+import 'snow_curve_chart.dart';
 import 'pace_prediction.dart';
 import 'track_location_provider.dart';
 
@@ -50,6 +51,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
   List<CalibrationTrack> _tracks = [];
   CalibrationReport? _report;
   final Set<SurfaceType> _selected = {};
+  bool _snowSelected = false;
   bool _busy = false;
   String _busyLabel = '';
   bool _autoSurface = true;
@@ -174,6 +176,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
       }
       _report = null;
       _selected.clear();
+      _snowSelected = false;
     });
     await _store.save(_tracks);
   }
@@ -185,6 +188,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
       _tracks[index] = _tracks[index].withModelEnabled(enabled);
       _report = null;
       _selected.clear();
+      _snowSelected = false;
     });
     await _store.save(_tracks);
   }
@@ -199,6 +203,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
       _tracks[index] = updated;
       _report = null;
       _selected.clear();
+      _snowSelected = false;
     });
     await _store.save(_tracks);
   }
@@ -293,6 +298,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
       );
 
       var runs = const <SurfaceRun>[];
+      var allRuns = const <SurfaceRun>[];
       WeatherSummary? weather;
       final wantsWeather = startUtc != null;
       if (_autoSurface || wantsWeather) {
@@ -317,7 +323,8 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
             movingSecAt: (distanceM) =>
                 calibrationElapsedSecAt(parsed.parsed!, distanceM),
           );
-          if (_autoSurface) runs = data.surface;
+          allRuns = data.surface;
+          if (_autoSurface) runs = allRuns;
           weather = WeatherSummary.fromSamples(data.weather);
         } catch (error) {
           errors.add('${file.name}: $error');
@@ -332,6 +339,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
         scenario: scenario,
         parsed: parsed.parsed!,
         surfaceRuns: runs,
+        snowRuns: allRuns,
         city: place?.city,
         region: place?.region,
         weather: weather,
@@ -352,6 +360,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
       _busyLabel = '';
       _report = null;
       _selected.clear();
+      _snowSelected = false;
     });
     if (errors.isNotEmpty) await _showImportErrors(errors);
   }
@@ -380,6 +389,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
       _tracks.add(built.track!);
       _report = null;
       _selected.clear();
+      _snowSelected = false;
     });
     await _store.save(_tracks);
   }
@@ -389,6 +399,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
       _tracks.removeWhere((item) => item.id == track.id);
       _report = null;
       _selected.clear();
+      _snowSelected = false;
     });
     await _store.save(_tracks);
   }
@@ -416,6 +427,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
       _tracks = [];
       _report = null;
       _selected.clear();
+      _snowSelected = false;
     });
     await _store.save(_tracks);
   }
@@ -427,7 +439,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
     });
     // Даём кадру показать прогресс: регрессия и бутстрэп синхронные.
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    final report = CalibrationEngine.fit(_tracks);
+    final report = CalibrationEngine.fit(_tracks, profile: widget.profile);
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -439,6 +451,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
           for (final factor in report.factors)
             if (factor.applicable) factor.surface,
         ]);
+      _snowSelected = report.snowCurve?.applicable == true;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
@@ -457,7 +470,10 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
       for (final factor in report.factors)
         if (_selected.contains(factor.surface) && factor.applicable) factor,
     ];
-    if (selected.isEmpty) return;
+    final snow = _snowSelected && report.snowCurve?.applicable == true
+        ? report.snowCurve
+        : null;
+    if (selected.isEmpty && snow == null) return;
 
     final changes = <SurfaceType, double>{
       for (final factor in selected)
@@ -470,6 +486,17 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
         '${surfaceTypeLabel(factor.surface)}: '
             '${_currentValue(factor.surface).toStringAsFixed(2)} → '
             '${changes[factor.surface]!.toStringAsFixed(2)}',
+      if (snow != null && snow.knots.any((knot) => knot.changed)) ...[
+        '${AppStrings.calibrationSnowCurveTitle}:',
+        for (final knot in snow.knots)
+          if (knot.changed)
+            AppStrings.calibrationSnowCurveApplyLine(
+              _signedTemp(knot.tempC),
+              knot.before.toStringAsFixed(2),
+              knot.after.toStringAsFixed(2),
+              smoothed: !knot.calibrated,
+            ),
+      ],
     ];
     final confirmed = await showDialog<bool>(
       context: context,
@@ -501,8 +528,17 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    final updated = widget.profile.withSurfaceFactors(changes);
+    var updated = widget.profile.withSurfaceFactors(changes);
+    if (snow != null) {
+      updated = updated.withSnowTempCoeff(snow.proposed);
+    }
     Navigator.of(context).pop(updated);
+  }
+
+  static String _signedTemp(double value) {
+    if (value.abs() < 0.5) return '0';
+    final text = value.abs().toStringAsFixed(value.abs() % 1 == 0 ? 0 : 1);
+    return value > 0 ? '+$text' : '-$text';
   }
 
   double _currentValue(SurfaceType surface) =>
@@ -610,6 +646,7 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
                           report: _report!,
                           profile: widget.profile,
                           selected: _selected,
+                          snowSelected: _snowSelected,
                           onToggle: (surface, value) {
                             setState(() {
                               if (value) {
@@ -618,6 +655,9 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
                                 _selected.remove(surface);
                               }
                             });
+                          },
+                          onToggleSnow: (value) {
+                            setState(() => _snowSelected = value);
                           },
                           onApply: _apply,
                         ),
@@ -864,6 +904,17 @@ class _ScenarioCard extends StatelessWidget {
         AppStrings.calibrationWeatherNormalized
       else if (track.weather != null && !track.weather!.isNormals)
         AppStrings.calibrationWeatherNotNormalized,
+      if (track.fatiguePct != null &&
+          track.fatigueStartPaceSecPerKm != null &&
+          track.fatigueEndPaceSecPerKm != null)
+        AppStrings.calibrationFatigue(
+          formatPaceSeconds(track.fatigueStartPaceSecPerKm!.round()),
+          formatPaceSeconds(track.fatigueEndPaceSecPerKm!.round()),
+          track.fatiguePct!.abs() < 0.5
+              ? '0'
+              : '${track.fatiguePct! > 0 ? '+' : ''}'
+                    '${track.fatiguePct!.toStringAsFixed(0)}%',
+        ),
       if (track.ascentM > 0) '+${track.ascentM.round()} м',
       if (track.hasAutoSurface)
         'OSM ${(track.classifiedShare * 100).round()}%'
@@ -969,19 +1020,28 @@ class _ResultsCard extends StatelessWidget {
     required this.report,
     required this.profile,
     required this.selected,
+    required this.snowSelected,
     required this.onToggle,
+    required this.onToggleSnow,
     required this.onApply,
   });
 
   final CalibrationReport report;
   final FactorProfile profile;
   final Set<SurfaceType> selected;
+  final bool snowSelected;
   final void Function(SurfaceType surface, bool value) onToggle;
+  final ValueChanged<bool> onToggleSnow;
   final Future<void> Function() onApply;
 
   @override
   Widget build(BuildContext context) {
-    final applicable = report.factors.any((factor) => factor.applicable);
+    final snowCurve = report.snowCurve;
+    final applicable =
+        report.factors.any((factor) => factor.applicable) ||
+        (snowCurve?.applicable == true);
+    final canApply =
+        selected.isNotEmpty || (snowSelected && snowCurve?.applicable == true);
     return Card(
       key: const ValueKey('calibration-results'),
       margin: const EdgeInsets.fromLTRB(12, 12, 12, 6),
@@ -1020,6 +1080,13 @@ class _ResultsCard extends StatelessWidget {
                   ? (value) => onToggle(factor.surface, value)
                   : null,
             ),
+          if (snowCurve != null)
+            SnowCurveCard(
+              data: snowCurve,
+              profile: profile,
+              checked: snowSelected && snowCurve.applicable,
+              onChanged: snowCurve.applicable ? onToggleSnow : null,
+            ),
           for (final check in report.checks) _CheckTile(check: check),
           if (applicable)
             Padding(
@@ -1028,7 +1095,7 @@ class _ResultsCard extends StatelessWidget {
                 alignment: Alignment.centerRight,
                 child: FilledButton.icon(
                   key: const ValueKey('calibration-apply'),
-                  onPressed: selected.isEmpty ? null : onApply,
+                  onPressed: canApply ? onApply : null,
                   icon: const Icon(Icons.check, size: 18),
                   label: const Text(AppStrings.calibrationApply),
                 ),
