@@ -5,6 +5,7 @@
 library;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -36,26 +37,30 @@ abstract class LivePositionSource {
   Stream<LivePosition> get positions;
 }
 
-/// Реализация на `geolocator` для мобильных платформ.
+/// Реализация для мобильных платформ.
+///
+/// На Android поток и последняя точка читаются через нативный канал
+/// `uruncalc/live_gps` (`LocationManager`, GPS-провайдер): fused-провайдер
+/// из `geolocator` при выключенном Wi-Fi запускает поиск сетей и повторяет
+/// системный запрос о геолокации по Wi-Fi после каждого отказа. На iOS
+/// используется `geolocator` с профилем тренировки и без фоновых обновлений.
 class GeolocatorPositionSource implements LivePositionSource {
   const GeolocatorPositionSource();
 
-  /// Настройки потока.
+  static const MethodChannel _androidMethods = MethodChannel(
+    'uruncalc/live_gps',
+  );
+  static const EventChannel _androidEvents = EventChannel(
+    'uruncalc/live_gps_events',
+  );
+  static Stream<LivePosition>? _androidStream;
+
+  /// Настройки потока iOS.
   ///
-  /// На Android интервал по умолчанию — 5 с, а `distanceFilter` только
-  /// отсекает выдачу: приёмник всё равно работает на высокой точности.
-  /// Поэтому интервал задан явно: 8 с при беге — это точка раз в ~24 м,
-  /// чего хватает для окна темпа в 10 минут, но заметно меньше пробуждений
-  /// чипа. На iOS выставлен профиль тренировки и запрет фоновых обновлений:
+  /// На Android интервал и фильтр заданы в нативном канале: 8 с и 8 м.
+  /// На iOS выставлен профиль тренировки и запрет фоновых обновлений:
   /// экран карты сам останавливает поток при сворачивании.
   static LocationSettings get _settings {
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return AndroidSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 8,
-        intervalDuration: const Duration(seconds: 8),
-      );
-    }
     if (defaultTargetPlatform == TargetPlatform.iOS) {
       return AppleSettings(
         accuracy: LocationAccuracy.high,
@@ -105,6 +110,9 @@ class GeolocatorPositionSource implements LivePositionSource {
   @override
   Future<LivePosition?> lastKnownPosition() async {
     if (!isSupported) return null;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return _androidLastKnownPosition();
+    }
     try {
       final position = await Geolocator.getLastKnownPosition();
       return position == null ? null : _convert(position);
@@ -114,11 +122,36 @@ class GeolocatorPositionSource implements LivePositionSource {
     }
   }
 
+  Future<LivePosition?> _androidLastKnownPosition() async {
+    try {
+      final raw = await _androidMethods.invokeMethod<Object?>(
+        'lastKnownPosition',
+      );
+      return _decodePlatformPosition(raw);
+    } catch (error) {
+      debugPrint('uRunCalc: нет последней позиции Android: $error');
+      return null;
+    }
+  }
+
   @override
   Stream<LivePosition> get positions {
     if (!isSupported) return const Stream<LivePosition>.empty();
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return _androidStream ??= _androidEvents.receiveBroadcastStream().map(
+        _requirePlatform,
+      );
+    }
     return Geolocator.getPositionStream(locationSettings: _settings)
         .map(_convert);
+  }
+
+  LivePosition _requirePlatform(Object? raw) {
+    final position = _decodePlatformPosition(raw);
+    if (position == null) {
+      throw const FormatException('Некорректное измерение GPS');
+    }
+    return position;
   }
 
   LivePosition _convert(Position position) {
@@ -129,4 +162,24 @@ class GeolocatorPositionSource implements LivePositionSource {
       speedMps: position.speed,
     );
   }
+}
+
+LivePosition? _decodePlatformPosition(Object? raw) {
+  if (raw is! Map) return null;
+  final lat = raw['lat'];
+  final lon = raw['lon'];
+  final timeMs = raw['timeMs'];
+  if (lat is! num || lon is! num || timeMs is! num) return null;
+  if (!lat.isFinite || !lon.isFinite || !timeMs.isFinite) return null;
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  final accuracy = raw['accuracy'];
+  final speed = raw['speed'];
+  return LivePosition(
+    point: LatLng(lat.toDouble(), lon.toDouble()),
+    time: DateTime.fromMillisecondsSinceEpoch(timeMs.toInt()),
+    accuracyM: accuracy is num && accuracy.isFinite
+        ? accuracy.toDouble()
+        : null,
+    speedMps: speed is num && speed.isFinite ? speed.toDouble() : null,
+  );
 }

@@ -34,8 +34,11 @@ true`.
 
 Стало (`live_position_source.dart`):
 
-- Android — `intervalDuration: 8 s`, `distanceFilter: 8`, точность `high`;
-- iOS — `distanceFilter: 8`, `activityType: fitness`,
+- Android — нативный `LocationManager` с GPS-провайдером через канал
+  `uruncalc/live_gps`, интервал 8 с и `distanceFilter: 8`; fused-провайдер
+  не используется, чтобы выключенный Wi-Fi не вызывал повторный системный
+  запрос о поиске сетей;
+- iOS — `geolocator`, `distanceFilter: 8`, `activityType: fitness`,
   `pauseLocationUpdatesAutomatically: false`,
   `allowBackgroundLocationUpdates: false`;
 - при `paused/hidden/detached` поток отменяется, при `resumed` поднимается

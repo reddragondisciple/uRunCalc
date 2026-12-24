@@ -206,10 +206,12 @@ Flutter заменяет серым `ErrorWidget` без текста, поэт�
 - `geolocator` запрашивает `ACCESS_FINE_LOCATION` и
   `ACCESS_COARSE_LOCATION` на Android (плюс `ACCESS_BACKGROUND_LOCATION`
   для геозоны старта) и описания геолокации с `UIBackgroundModes: location`
-  на iOS. Поток координат: Android — `LocationAccuracy.high`,
-  `distanceFilter: 8`, `intervalDuration: 8 с`; iOS — тот же фильтр,
-  `activityType: fitness`, без фоновых обновлений. Дополнительно берётся
-  последняя известная точка.
+  на iOS. Поток координат: Android — нативный `LocationManager` с
+  GPS-провайдером через канал `uruncalc/live_gps`, интервал 8 с и фильтр
+  8 м (fused-провайдер не используется: при выключенном Wi-Fi он повторяет
+  системный запрос о поиске сетей после отказа); iOS — `geolocator`,
+  `LocationAccuracy.high`, тот же фильтр, `activityType: fitness`, без
+  фоновых обновлений. Дополнительно берётся последняя известная точка.
 - При сворачивании и блокировке экрана (`paused/hidden/detached`) поток и
   таймер устаревания останавливаются, история темпа и состояние сохраняются;
   на `resumed` поток поднимается заново без повторного запроса разрешения.

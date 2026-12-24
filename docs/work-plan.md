@@ -2973,6 +2973,31 @@ README, `docs/architecture.md` и `docs/work-plan.md` обновлены.
 пользователем: загруженные ранее тайлы должны открываться без сети, включая
 просроченные.
 
+## Журнал сессии 2026-12-24. Live-режим и запрос Wi-Fi-геолокации
+
+Проблема: при первом запуске live-режима на Android появлялся системный
+запрос о поиске сетей Wi-Fi для геолокации, а после отказа повторялся, пока
+пользователь не согласится.
+
+Причина: `geolocator` на Android использует fused-провайдер; при выключенном
+Wi-Fi он запускает `WifiManager.startScan`, а система показывает
+`WifiScanModeActivity`. После отказа экран приложения останавливался, затем
+`_resumeLive` заново поднимал поток и снова вызывал запрос.
+
+Сделано:
+
+- Android live-поток и последняя точка переведены на нативный канал
+  `uruncalc/live_gps` (`LocationManager`, GPS-провайдер, 8 с и 8 м; при
+  отсутствии GPS — сетевой провайдер). Fused-провайдер больше не запускает
+  поиск Wi-Fi-сетей, поэтому запрос не повторяется и не мешает работе.
+- Поток кэшируется как broadcast в `GeolocatorPositionSource`, чтобы live и
+  SOS могли слушать его одновременно. iOS по-прежнему на `geolocator`.
+- Тесты: нативные каналы последней точки и потока на Android; всего 1315
+  тестов. `dart format` и `flutter analyze` чисты.
+- Документы: `README.md`, `docs/architecture.md`,
+  `docs/coverage-sources.md`, `docs/battery-and-network.md`,
+  `docs/work-plan.md`.
+
 ---
 
 ## Будущие функции (отдельно от текущих спринтов)
@@ -2995,7 +3020,7 @@ README, `docs/architecture.md` и `docs/work-plan.md` обновлены.
    ```bash
    git status
    dart format --output=none --set-exit-if-changed lib test integration_test
-   flutter analyze && flutter test   # ожидается 1313 тестов
+   flutter analyze && flutter test   # ожидается 1315 тестов
    ```
 
 3. Спринты 1–4 закрыты. В спринте 5 остались отдельные UI-тесты диалогов
