@@ -13,7 +13,7 @@ MapTileCacheManager createMapTileCacheManager({
   int maxBytes = 250 * 1024 * 1024,
 }) => impl.createMapTileCacheManager(rootPath: rootPath, maxBytes: maxBytes);
 
-/// Провайдер тайлов с дисковым кэшем и поддержкой `NetworkTileProvider`.
+/// Провайдер тайлов с дисковым кэшем: сначала диск, потом сеть.
 TileProvider createCachedTileProvider({
   required String rootPath,
   required String sourceId,

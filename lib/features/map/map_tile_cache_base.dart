@@ -2,11 +2,12 @@ import 'dart:math' as math;
 
 /// Сохранённый район карты, тайлы которого нельзя удалять при очистке кэша.
 ///
-/// Защищённым может быть только один район. При сохранении нового района
-/// предыдущий манифест заменяется — старый район теряет защиту.
+/// Защита действует для всех растровых подложек: и для уже загруженных
+/// тайлов, и для тех, что попадут в кэш позже. Защищённым может быть только
+/// один район. При сохранении нового района предыдущий манифест заменяется —
+/// старый район теряет защиту.
 class PinnedMapRegion {
   const PinnedMapRegion({
-    required this.sourceId,
     required this.south,
     required this.west,
     required this.north,
@@ -14,7 +15,6 @@ class PinnedMapRegion {
     required this.savedAtMs,
   });
 
-  final String sourceId;
   final double south;
   final double west;
   final double north;
@@ -40,7 +40,7 @@ class PinnedMapRegion {
   }
 
   Map<String, dynamic> toJson() => {
-    'sourceId': sourceId,
+    'version': 2,
     'south': south,
     'west': west,
     'north': north,
@@ -50,17 +50,16 @@ class PinnedMapRegion {
 
   static PinnedMapRegion? tryFromJson(dynamic raw) {
     if (raw is! Map) return null;
-    final sourceId = raw['sourceId'];
+    // Поле `sourceId` из старого манифеста намеренно игнорируется: сохранённый
+    // район теперь общий для всех подложек.
     final south = _readDouble(raw['south']);
     final west = _readDouble(raw['west']);
     final north = _readDouble(raw['north']);
     final east = _readDouble(raw['east']);
-    if (sourceId is! String || sourceId.isEmpty) return null;
     if (south == null || west == null || north == null || east == null) {
       return null;
     }
     final region = PinnedMapRegion(
-      sourceId: sourceId,
       south: south,
       west: west,
       north: north,
@@ -81,6 +80,9 @@ abstract interface class MapTileCacheManager {
   Future<void> savePinnedRegion(PinnedMapRegion region);
 
   Future<void> clearPinnedRegion();
+
+  /// Сколько тайлов указанного района уже лежит в кэше.
+  Future<int> countCachedTiles(PinnedMapRegion region);
 
   /// Удаляет незащищённые тайлы, если кэш превысил лимит.
   Future<void> prune();

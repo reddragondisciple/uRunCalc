@@ -201,20 +201,15 @@ extension _TrackMapLayersPart on _TrackMapScreenState {
     final tour = widget.tourMode;
     // В туре сохранение — демонстрация шага. Даже если кэш или тайлы ещё не
     // готовы, сценарий не должен застрять: показываем результат и идём дальше.
-    if (!tour) {
-      if (cache == null || !cache.isSupported) {
-        _showMessage(AppStrings.trackMapCacheUnavailable);
-        return;
-      }
-      if (!_basemap.hasTiles) {
-        _showMessage(AppStrings.trackMapSaveNeedsBasemap);
-        return;
-      }
+    if (!tour && (cache == null || !cache.isSupported)) {
+      _showMessage(AppStrings.trackMapCacheUnavailable);
+      return;
     }
 
     final visible = _mapController.camera.visibleBounds;
     // Защищаем не только текущий кадр, но и весь район трека: иначе
     // сохранение на крупном зуме оставило бы обзорные тайлы без защиты.
+    // Район общий для всех подложек, поэтому выбор подложки не важен.
     final trackBounds = _visibleBounds;
     var south = trackBounds == null
         ? visible.south
@@ -239,7 +234,6 @@ extension _TrackMapLayersPart on _TrackMapScreenState {
     }
 
     final region = PinnedMapRegion(
-      sourceId: _basemap.id,
       south: south,
       west: west,
       north: north,
@@ -276,8 +270,14 @@ extension _TrackMapLayersPart on _TrackMapScreenState {
     await cache?.savePinnedRegion(region);
     await cache?.prune();
     unawaited(_recordTilePrune());
+    final cachedTiles = tour ? 0 : await cache?.countCachedTiles(region) ?? 0;
     if (!mounted) return;
-    _showMessage(AppStrings.trackMapSaved, highlight: tour);
+    _showMessage(
+      tour
+          ? AppStrings.trackMapSavedTour
+          : AppStrings.trackMapSaved(cachedTiles),
+      highlight: tour,
+    );
     if (tour) widget.onTourSaved?.call();
   }
 
@@ -326,6 +326,14 @@ extension _TrackMapLayersPart on _TrackMapScreenState {
                           refresh(() => _setBasemap(value));
                         },
                       ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4, bottom: 8),
+                      child: Text(
+                        AppStrings.trackMapCacheHint,
+                        key: const ValueKey('track-map-cache-hint'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
                     const Divider(),
                     const _SectionLabel(AppStrings.trackMapLayersTracks),
                     if (_loadingTracks)

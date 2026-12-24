@@ -32,6 +32,9 @@ class _FakeMapCache implements MapTileCacheManager {
   }
 
   @override
+  Future<int> countCachedTiles(PinnedMapRegion region) async => 0;
+
+  @override
   Future<void> prune() async {}
 }
 

@@ -11,10 +11,11 @@ import 'package:ultra_run_calc/features/map/track_map_data.dart';
 import 'package:ultra_run_calc/features/map/track_map_screen.dart';
 
 class _FakeCache implements MapTileCacheManager {
-  _FakeCache({this.supported = true, this.region});
+  _FakeCache({this.supported = true, this.region, this.cachedTiles = 0});
 
   final bool supported;
   PinnedMapRegion? region;
+  final int cachedTiles;
   int saveCalls = 0;
   int pruneCalls = 0;
 
@@ -34,6 +35,9 @@ class _FakeCache implements MapTileCacheManager {
   Future<void> clearPinnedRegion() async {
     region = null;
   }
+
+  @override
+  Future<int> countCachedTiles(PinnedMapRegion region) async => cachedTiles;
 
   @override
   Future<void> prune() async {
@@ -133,17 +137,17 @@ void main() {
     expect(second.pruneCalls, 0);
   });
 
-  testWidgets('без подложки сохранение просит выбрать источник', (
+  testWidgets('без подложки район всё равно защищается для всех подложек', (
     tester,
   ) async {
-    final cache = _FakeCache();
+    final cache = _FakeCache(cachedTiles: 3);
     await _pumpScreen(tester, basemap: MapBasemap.none, cache: cache);
 
     await tester.tap(find.byKey(const ValueKey('track-map-save')));
     await tester.pumpAndSettle();
 
-    expect(find.text(AppStrings.trackMapSaveNeedsBasemap), findsOneWidget);
-    expect(cache.saveCalls, 0);
+    expect(cache.saveCalls, 1);
+    expect(find.text(AppStrings.trackMapSaved(3)), findsOneWidget);
   });
 
   testWidgets('треки мероприятия загружаются автоматически', (tester) async {
@@ -215,7 +219,6 @@ void main() {
   ) async {
     final cache = _FakeCache(
       region: const PinnedMapRegion(
-        sourceId: 'cyclosm',
         south: 55,
         west: 37,
         north: 56,
@@ -239,8 +242,37 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(cache.saveCalls, 1);
-    expect(cache.region!.sourceId, MapBasemap.cyclOsm.id);
-    expect(find.text(AppStrings.trackMapSaved), findsOneWidget);
+    expect(cache.region!.savedAtMs, greaterThan(1));
+    expect(find.text(AppStrings.trackMapSaved(0)), findsOneWidget);
+  });
+
+  testWidgets('сохранение сообщает, сколько тайлов района уже в кэше', (
+    tester,
+  ) async {
+    final cache = _FakeCache(cachedTiles: 42);
+    await _pumpScreen(
+      tester,
+      basemap: MapBasemap.cyclOsm,
+      cache: cache,
+      providerBuilder: (_) => _MemoryTileProvider(),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('track-map-save')));
+    await tester.pumpAndSettle();
+
+    expect(cache.saveCalls, 1);
+    expect(find.text(AppStrings.trackMapSaved(42)), findsOneWidget);
+  });
+
+  testWidgets('слои карты объясняют, как работает офлайн-кэш', (tester) async {
+    final cache = _FakeCache();
+    await _pumpScreen(tester, basemap: MapBasemap.none, cache: cache);
+
+    await tester.tap(find.byKey(const ValueKey('track-map-basemap')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('track-map-cache-hint')), findsOneWidget);
+    expect(find.text(AppStrings.trackMapCacheHint), findsOneWidget);
   });
 
   testWidgets('без файлового кэша сохранение объясняет про браузер', (

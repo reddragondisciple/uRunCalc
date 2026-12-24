@@ -1048,16 +1048,39 @@ class AppStrings {
   static const String trackMapDisplayColor = 'Цвет';
   static const String trackMapDisplayElevation = 'Подъём';
   static const String trackMapDisplayCoverage = 'Покрытие';
-  static const String trackMapSave = 'Сохранить карту для офлайна';
-  static const String trackMapSaveTitle = 'Сохранить район?';
+  static const String trackMapSave = 'Защитить загруженные тайлы';
+  static const String trackMapSaveTitle = 'Защитить район?';
   static const String trackMapSaveWarning =
       'Предыдущий сохранённый район потеряет защиту. Его тайлы останутся в '
       'кэше, но могут быть удалены при очистке. Защищённым будет только новый '
-      'район.';
-  static const String trackMapSaved =
-      'Район сохранён: его тайлы не будут удалены при очистке кэша';
-  static const String trackMapSaveNeedsBasemap =
-      'Сначала выберите растровую подложку';
+      'район — для всех подложек.\n\nСохраняются только уже загруженные '
+      'тайлы: пролистайте нужные участки и масштабы с интернетом заранее.';
+  static const String trackMapCacheHint =
+      'Карта запоминает только тайлы, которые вы уже просмотрели с '
+      'интернетом. Без сети они откроются с диска. Кнопка сохранения защищает '
+      'тайлы района от очистки для всех подложек, включая те, что загрузятся '
+      'позже; недостающие она не скачивает.';
+  static const String trackMapSavedTour = 'Район защищён для всех подложек.';
+
+  static String trackMapSaved(int tiles) {
+    if (tiles <= 0) {
+      return 'Район защищён для всех подложек, но в кэше пока нет его тайлов. '
+          'Откройте нужные участки и масштабы с интернетом.';
+    }
+    return 'Район защищён для всех подложек: в кэше $tiles ${_tileWord(tiles)}. '
+        'Без сети видны только уже загруженные участки и масштабы.';
+  }
+
+  static String _tileWord(int count) {
+    final lastTwo = count % 100;
+    final last = count % 10;
+    if (last == 1 && lastTwo != 11) return 'тайл';
+    if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) {
+      return 'тайла';
+    }
+    return 'тайлов';
+  }
+
   static const String trackMapCacheUnavailable =
       'Файловый кэш недоступен на этой платформе: карту кэширует браузер';
   static const String trackMapNoTrack =
@@ -1617,13 +1640,21 @@ class AppStrings {
       'Показаны типы покрытия на трассе и доля дистанции. В скобках — на '
       'сколько покрытие ухудшило время.';
 
-  static const String ultraTourMapItem = 'Переходим на карту трека.';
+  static const String ultraTourMapItem =
+      'Переходим на карту трека: трек, ПП и подложка.';
 
   static const String ultraTourMapSave =
-      'Сохраним район карты, чтобы он работал без сети.';
+      'Карта хранит на устройстве только те тайлы, которые вы уже посмотрели '
+      'с интернетом: без сети они откроются с диска, даже если кэшу больше '
+      'двух недель. Кнопка сохранения не скачивает недостающие тайлы, а '
+      'защищает от очистки загруженные тайлы района для всех подложек — '
+      'перед сохранением пролистайте нужные участки и масштабы.';
 
   static const String ultraTourMapSaved =
-      'Район сохранён — карта доступна офлайн.';
+      'Район сохранён для всех подложек: загруженные тайлы защищены от '
+      'очистки и откроются без сети, а тайлы, загруженные в этом районе '
+      'позже, тоже попадут под защиту. Приложение показывает, сколько тайлов '
+      'района уже в кэше.';
 
   static const String ultraTourFinish =
       'Тур завершён. Пройти снова можно через шестерёнку → «Обучение».';

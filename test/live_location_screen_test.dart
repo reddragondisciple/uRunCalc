@@ -29,6 +29,9 @@ class _FakeCache implements MapTileCacheManager {
   Future<void> clearPinnedRegion() async {}
 
   @override
+  Future<int> countCachedTiles(PinnedMapRegion region) async => 0;
+
+  @override
   Future<void> prune() async {}
 }
 
