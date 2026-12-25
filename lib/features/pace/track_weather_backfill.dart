@@ -206,7 +206,7 @@ Future<CalibrationTrack?> _backfillOne(
       types: track.classes.keys,
       samples: fetched.samples,
       profile: profile,
-      groomed: track.scenario == CalibrationScenario.snow,
+      groomed: false,
     );
     if (factors.isEmpty) return null;
     return track.withClassEnvironment(factors);

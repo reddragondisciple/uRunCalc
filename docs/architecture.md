@@ -378,33 +378,48 @@ IO LULC 2021 и погода на дату тура. GPX — из слота T10
   коэффициентов и его редактор; версия 4 хранит уточнённые стартовые
   коэффициенты покрытий и мигрирует старые значения по умолчанию,
   сохраняя пользовательские правки;
-- `calibration.dart`, `calibration_store.dart`,
-  `calibration_screen.dart` — калибровка по личным трекам; в
-  `calibration_store.dart` также выбор личной модели
-  (`personal_model_selection_v1`); при импорте
+- `calibration.dart`, `calibration_store.dart` — личные треки и
+  коэффициенты: вид трека (`CalibrationTrackKind.asphalt`/`trail`), разбор
+  покрытий, снежные корзины и усталость. Сводки лежат в
+  `calibration_tracks_v2`; старые `calibration_tracks_v1` со сценариями
+  читаются и мигрируют (`city → asphalt`, остальные → `trail`). При импорте
   ровный темп нормализуется по `SurfaceRun.factor` (покрытие, мокрость,
-  снег с урбанизацией и укаткой) и хранит `env` в агрегатах; раздел
-  «Снег и лёд» собирает `snowBins` с эффективной глубиной, температурой,
-  свежим снегом и коркой и калибрует `SnowProfile.tempCoeff` с гладким
-  усреднением узлов без данных (`CalibrationSnowCurve`); также считается
-  усталость (`fatiguePct`, начало/конец трека после поправки на условия),
-  вычитается из снежных корзин и сохраняет однородные сегменты трека
-  (`CalibrationSegment`: условия, нормированное время, отдых); ручные
-  результаты (`referenceOnly`) в коэффициентах не участвуют;
-  `snow_curve_chart.dart` — карточка снежной кривой с переключением
+  снег с урбанизацией и укаткой) и хранит `env` в агрегатах; трейл без
+  разбора получает класс `unknown` и `classifiedShare = 0`. Снежные
+  наблюдения (`snowBins`) собираются со всех трейловых треков и калибруют
+  `SnowProfile.tempCoeff` с гладким усреднением узлов без данных
+  (`CalibrationSnowCurve`); также считается усталость (`fatiguePct`,
+  начало/конец трека после поправки на условия), вычитается из снежных
+  корзин и сохраняет однородные сегменты трека (`CalibrationSegment`:
+  условия, нормированное время, отдых). `CalibrationEngine.fit` принимает
+  `CalibrationTrackSelection`: асфальтовый эталон и треки по каждому
+  покрытию; без явного выбора берёт все подходящие. В
+  `calibration_store.dart` также выбор личной модели
+  (`personal_model_selection_v1`); ручные результаты (`referenceOnly`)
+  старых версий в коэффициентах не участвуют;
+- `snow_curve_chart.dart` — карточка снежной кривой с переключением
   температуры/глубины;
+- `personal_tracks_screen.dart` — экран «Личные треки»: сверху переходы в
+  калибровку и личную модель, ниже разделы «Асфальт» (ручной ввод или GPX)
+  и «Трейл» (GPX с разбором OSM/WorldCover, доли покрытий, повторный
+  разбор). `personal_track_source_store*.dart` хранит исходный GPX только
+  для неразобранных треков: файл в каталоге приложения на нативе, память
+  на web; удаляется после успешного разбора или удаления трека.
+- `calibration_screen.dart` — «Калибровка коэффициентов окружения»:
+  эталон-асфальт и списки подходящих треков по каждому найденному
+  покрытию с галочками, снежная кривая, расчёт и применение;
 - `endurance_model.dart` — модель очков выносливости: усталостная кривая
   по отрезкам 3–5 км (`buildFatigueCurve`), сводка по условиям
   (`buildConditionPaceBreakdown`), симуляция (`simulateEndurance`),
   средний множитель усталости (`averageFatigueMultiplier`) и оценка для
   однородной цели. Подключена как кандидат личной модели `endurance`;
   подробности — в [docs/endurance-model.md](endurance-model.md);
-- `personal_model_dialog.dart`, `personal_model_selector.dart` — список
-  треков личной модели, похожесть и исключение выбросов; переключатель двух
-  моделей с короной у рекомендуемой (`recommendedPersonalModel` в
-  `reference_tracks.dart`, рисованная корона —
-  `lib/widgets/crown_icon.dart`, на узком экране сегменты складываются
-  вертикально);
+- `personal_model_screen.dart`, `personal_model_selector.dart` — экран
+  личной модели: список загруженных треков с галочкой участия и DNF,
+  похожесть и исключение выбросов; переключатель двух моделей с короной у
+  рекомендуемой (`recommendedPersonalModel` в `reference_tracks.dart`,
+  рисованная корона — `lib/widgets/crown_icon.dart`, на узком экране
+  сегменты складываются вертикально);
 - `track_location_provider.dart` — определение места старта.
 
 ## Time и Info
@@ -444,6 +459,11 @@ IO LULC 2021 и погода на дату тура. GPX — из слота T10
   значений.
 - GPX-файлы лежат в каталоге приложения; в `SharedPreferences` хранятся
   только метаданные и путь. Лимит чтения — 50 МБ.
+- Личные треки лежат в `calibration_tracks_v2` (старые
+  `calibration_tracks_v1` мигрируют при чтении). Исходный GPX
+  неразобранного трека хранится в
+  `<каталог поддержки>/personal_track_sources/` и удаляется после
+  успешного разбора; на web исходник живёт в памяти до перезапуска.
 - Кэш окружения хранится раздельно: `environment_cache_v4_ultra` и
   `environment_cache_v4_pace`, до 24 треков в каждом.
 - Сырые ответы OSM и растров — в
@@ -574,7 +594,8 @@ IO LULC 2021 и погода на дату тура. GPX — из слота T10
   `track_location_provider_test`,
   `calibration_test`, `calibration_screen_test`,
   `factor_profile_screen_test`, `pace_prediction_test`,
-  `reference_tracks_test`, `personal_model_dialog_test`.
+  `reference_tracks_test`, `personal_model_screen_test`,
+  `personal_tracks_screen_test`, `calibration_store_test`.
 - **Time и печать**: `time_calculator_test`, `time_math_test`,
   `print_table_test`, `print_table_office_test`, `pace_split_print_test`,
   `pace_split_office_test`, `persisted_json_store_test`.

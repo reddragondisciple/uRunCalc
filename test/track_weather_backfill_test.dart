@@ -48,7 +48,7 @@ CalibrationTrack _track({
   return CalibrationTrack(
     id: id,
     name: id,
-    scenario: CalibrationScenario.dirtDry,
+    kind: CalibrationTrackKind.trail,
     totalKm: 30,
     movingKm: 30,
     ascentM: 300,

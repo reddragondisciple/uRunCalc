@@ -1,7 +1,8 @@
-/// Хранение сводок треков калибровки в `SharedPreferences`.
+/// Хранение сводок личных треков в `SharedPreferences`.
 ///
-/// Сырые GPX не сохраняем: после импорта достаточно агрегатов по покрытиям.
-/// Так история калибровки переживает перезапуск и остаётся маленькой.
+/// После разбора достаточно агрегатов по покрытиям, поэтому сырой GPX
+/// хранится отдельно и только для неразобранных треков
+/// (`personal_track_source_store.dart`).
 library;
 
 import 'dart:convert';
@@ -12,26 +13,43 @@ import 'calibration.dart';
 import 'reference_tracks.dart';
 
 class CalibrationTrackStore {
-  static const String tracksKey = 'calibration_tracks_v1';
-  static const String autoSurfaceKey = 'calibration_auto_surface_v1';
+  /// Личные треки: вид трека и разобранные покрытия.
+  static const String tracksKey = 'calibration_tracks_v2';
+
+  /// Старые сводки с разделами-сценариями. Читаются только для миграции.
+  static const String legacyTracksKeyV1 = 'calibration_tracks_v1';
   static const String personalModelSelectionKey = 'personal_model_selection_v1';
 
   Future<List<CalibrationTrack>> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(tracksKey);
-      if (raw == null || raw.isEmpty) return [];
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return [];
-      final tracks = <CalibrationTrack>[];
-      for (final item in decoded) {
-        final track = CalibrationTrack.tryFromJson(item);
-        if (track != null) tracks.add(track);
+      final current = prefs.getString(tracksKey);
+      if (current != null) return _parse(current);
+      final legacy = prefs.getString(legacyTracksKeyV1);
+      if (legacy == null || legacy.isEmpty) return [];
+      final migrated = _parse(legacy);
+      if (migrated.isNotEmpty) {
+        await prefs.setString(
+          tracksKey,
+          jsonEncode([for (final track in migrated) track.toJson()]),
+        );
       }
-      return tracks;
+      return migrated;
     } catch (_) {
       return [];
     }
+  }
+
+  static List<CalibrationTrack> _parse(String raw) {
+    if (raw.isEmpty) return [];
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return [];
+    final tracks = <CalibrationTrack>[];
+    for (final item in decoded) {
+      final track = CalibrationTrack.tryFromJson(item);
+      if (track != null) tracks.add(track);
+    }
+    return tracks;
   }
 
   Future<void> save(List<CalibrationTrack> tracks) async {
@@ -40,20 +58,6 @@ class CalibrationTrackStore {
       tracksKey,
       jsonEncode([for (final track in tracks) track.toJson()]),
     );
-  }
-
-  Future<bool> loadAutoSurface() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      return prefs.getBool(autoSurfaceKey) ?? true;
-    } catch (_) {
-      return true;
-    }
-  }
-
-  Future<void> saveAutoSurface(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(autoSurfaceKey, value);
   }
 
   Future<PersonalModelSelection> loadPersonalModelSelection() async {

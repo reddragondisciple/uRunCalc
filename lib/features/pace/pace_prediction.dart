@@ -185,7 +185,7 @@ PacePrediction? predictAsphaltPace({
 
   final asphalt = <CalibrationTrack>[];
   for (final track in tracks) {
-    if (track.scenario != CalibrationScenario.city) continue;
+    if (!track.isAsphalt) continue;
     if (!_usable(track)) continue;
     asphalt.add(track);
   }
@@ -198,7 +198,7 @@ PacePrediction? predictAsphaltPace({
   // не добавляют информации о замедлении и только размывают выборку.
   final trail = <CalibrationTrack>[];
   for (final track in tracks) {
-    if (track.scenario == CalibrationScenario.city) continue;
+    if (track.isAsphalt) continue;
     if (track.movingKm <= maxAsphaltKm) continue;
     if (!_usable(track)) continue;
     trail.add(track);
@@ -283,9 +283,11 @@ double asphaltEquivalentFlatPace(
   // Ручной результат уже задан в «сухом асфальте»: не применяем к нему
   // ещё раз коэффициент раздела.
   if (track.referenceOnly) return track.flatPaceSecPerKm;
+  final fallbackType = track.isAsphalt
+      ? SurfaceType.asphalt
+      : SurfaceType.unknown;
   if (track.classes.isEmpty) {
-    return track.flatPaceSecPerKm /
-        _surfaceFactor(track.scenario.targetSurface, profile);
+    return track.flatPaceSecPerKm / _surfaceFactor(fallbackType, profile);
   }
 
   var weighted = 0.0;
@@ -303,8 +305,7 @@ double asphaltEquivalentFlatPace(
     weight += distanceM;
   }
   if (weight <= 0) {
-    return track.flatPaceSecPerKm /
-        _surfaceFactor(track.scenario.targetSurface, profile);
+    return track.flatPaceSecPerKm / _surfaceFactor(fallbackType, profile);
   }
   return weighted / weight;
 }

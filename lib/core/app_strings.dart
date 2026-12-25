@@ -222,8 +222,7 @@ class AppStrings {
   static const String paceSettingsWeather = 'Погода';
   static const String paceSettingsShoes = 'Кроссовки';
   static const String paceSettingsFactors = 'Коэффициенты окружения';
-  static const String paceSettingsCalibration = 'Калибровка по трекам';
-  static const String paceSettingsPersonalModel = 'Личная модель по трекам';
+  static const String paceSettingsPersonalTracks = 'Личные треки';
   static const String paceSettingsNutrition = 'Расчёт воды/гелей';
   static const String paceSettingsBackup = 'Данные и резервная копия';
   static const String paceSettingsCache = 'Кэш и память';
@@ -348,24 +347,67 @@ class AppStrings {
   static const String nutritionPlanIncomplete =
       'Заполните все плановые времена и расстояния — расчёт появится автоматически.';
 
+  // Личные треки.
+  static const String personalTracksTitle = 'Личные треки';
+  static const String personalTracksCalibrationHint =
+      'Коэффициенты покрытий по выбранным трекам';
+  static const String personalTracksModelHint =
+      'Прогноз темпа по загруженным трекам';
+  static const String personalTracksAsphaltTitle = 'Асфальт';
+  static const String personalTracksAsphaltHint =
+      'Эталон для коэффициентов и прогноза. Можно ввести данные вручную '
+      'или добавить GPX.';
+  static const String personalTracksTrailTitle = 'Трейл';
+  static const String personalTracksTrailHint =
+      'GPX-треки: доли покрытия определяются разбором OSM и WorldCover.';
+  static const String personalTracksAddAsphaltGpx = 'Добавить из GPX';
+  static const String personalTracksAddAsphaltManual = 'Ввести вручную';
+  static const String personalTracksAddTrailGpx = 'Добавить треки';
+  static const String personalTracksNoAsphalt = 'Асфальтовых треков пока нет';
+  static const String personalTracksNoTrail = 'Трейловых треков пока нет';
+  static const String personalTrackNotAnalyzed = 'Покрытие не разобрано';
+  static const String personalTrackReanalyze = 'Разобрать ещё раз';
+  static const String personalTrackDelete = 'Удалить трек';
+  static const String personalTracksReanalysisFailed =
+      'Не удалось разобрать покрытие. Попробуйте позже.';
+  static const String personalTracksSourceMissing =
+      'Исходный GPX не сохранён — добавьте файл заново.';
+  static const String personalTracksChanged = 'Личные треки обновлены.';
+  static const String personalTracksManualTitle = 'Асфальтовый забег вручную';
+  static const String personalTracksManualDate = 'Дата, ГГГГ-ММ-ДД';
+  static const String personalTracksManualInvalidDate = 'Дата как ГГГГ-ММ-ДД';
+  static const String personalTracksBusyFiles = 'Читаю треки…';
+  static const String personalTracksBusyCalculating = 'Разбираю покрытие…';
+  static String personalTrackBreakdownLine(List<String> parts) =>
+      'Покрытие: ${parts.join(' · ')}';
+  static String personalTracksBusyFile(int current, int total, String name) =>
+      '$current из $total: $name';
+  static String personalTracksBusyAnalyze(
+    int current,
+    int total,
+    String name,
+  ) => '$current из $total: $name — покрытие';
+  static String personalTracksReanalyzing(String name) =>
+      'Разбираю покрытие: $name';
+
   // Калибровка по личным трекам.
-  static const String calibrationTitle = 'Калибровка по трекам';
+  static const String calibrationTitle = 'Калибровка коэффициентов окружения';
   static const String calibrationIntro =
-      'Загрузите свои треки по разделам. Городские пробежки — точка отсчёта. '
-      'Ровный темп считается по GAP и без стоянок. Если в треке есть асфальт '
-      'и другое покрытие, поправка считается внутри трека; иначе — по '
-      'сравнению с городом и помечается как грубая. Ровный темп приводится к '
-      'трейловым кроссовкам, поэтому может быть быстрее фактического.';
-  static const String calibrationAutoSurface = 'Уточнять покрытие по OSM';
-  static const String calibrationAutoSurfaceHint =
-      'OSM и WorldCover режут трек на участки покрытия. Без сети трек '
-      'попадёт в покрытие своего раздела.';
-  static const String calibrationAddTracks = 'Добавить треки';
-  static const String calibrationAddReferenceGpx = 'Добавить из GPX';
-  static const String calibrationAddManualReference = 'Ввести вручную';
-  static const String calibrationNoTracks = 'Треков пока нет';
+      'Отметьте, какие из загруженных треков учитывать. Асфальтовые треки '
+      'задают точку отсчёта, трейловые предлагаются для тех покрытий, '
+      'которые нашёл разбор. Ровный темп считается по GAP и без стоянок и '
+      'приводится к трейловым кроссовкам.';
+  static const String calibrationBaselineTitle = 'Эталон: асфальт';
+  static const String calibrationBaselineHint =
+      'Отметьте асфальтовые треки, по которым считается точка отсчёта.';
+  static const String calibrationSurfacesHint =
+      'Отметьте треки, которые учитывать для этого покрытия.';
+  static const String calibrationNoBaseline =
+      'Нет асфальтовых треков: сначала добавьте их в «Личных треках».';
+  static const String calibrationNoSurfaces =
+      'Нет разобранных трейловых треков для расчёта коэффициентов.';
+  static const String calibrationSnowSelectionTitle = 'Снежная кривая: треки';
   static const String calibrationReference = 'эталон';
-  static const String calibrationManualReferenceTitle = 'Асфальтовый эталон';
   static const String calibrationManualName = 'Название';
   static const String calibrationManualDistance = 'Дистанция, км';
   static const String calibrationManualTime = 'Время';
@@ -378,11 +420,6 @@ class AppStrings {
   static const String calibrationCalculate = 'Рассчитать';
   static const String calibrationApply = 'Применить выбранные';
   static const String calibrationResults = 'Результат';
-  static const String calibrationDeleteTrack = 'Удалить трек';
-  static const String calibrationTrackModelTooltip =
-      'Учитывать трек в личной модели прогноза';
-  static const String calibrationTrackModelOff =
-      'не учитывается в личной модели';
   static const String calibrationDnfOn = 'DNF — не финиш';
   static const String calibrationDnfOff = 'Отметить DNF';
   static const String calibrationShoesTitle = 'Кроссовки в треке';
@@ -391,11 +428,6 @@ class AppStrings {
       'попадает в коэффициент покрытия.';
   static const String calibrationShoeUnknown = 'обувь не указана';
   static const String calibrationShoeEdit = 'Изменить обувь';
-  static const String calibrationClearAll = 'Удалить все треки';
-  static const String calibrationClearTitle = 'Удалить все треки?';
-  static const String calibrationClearBody =
-      'Сводки треков и результаты калибровки будут удалены. Профиль '
-      'коэффициентов не изменится.';
   static const String calibrationQualityStrong = 'надёжно';
   static const String calibrationQualityRough = 'грубо';
   static const String calibrationQualityInsufficient = 'мало данных';
@@ -417,9 +449,6 @@ class AppStrings {
   static const String calibrationWeatherNotNormalized =
       'погода не нормализована';
   static const String calibrationManualResult = 'результат вручную';
-  static const String calibrationMountainCheck =
-      'Контроль GAP и техничности: отношение ровного темпа горного трека '
-      'к городскому. Коэффициент не применяется.';
   static const String calibrationImportErrors = 'Не удалось добавить:';
   static const String calibrationSnowCurveTitle = 'Снежная кривая';
   static const String calibrationSnowCurveDescription =
@@ -482,8 +511,8 @@ class AppStrings {
       'значения профиля останутся прежними.';
   static const String calibrationApplied = 'Коэффициенты обновлены';
   static const String calibrationNoData =
-      'Недостаточно данных: добавьте городской трек и хотя бы один трек '
-      'в другой раздел.';
+      'Недостаточно данных: отметьте асфальтовый трек и хотя бы один '
+      'трейловый трек с покрытием.';
   static const String calibrationTrackTimeMissing =
       'В треке нет времени — калибровка невозможна.';
   static String calibrationTrackGapWarning(String timed, String path) =>
@@ -495,11 +524,10 @@ class AppStrings {
       'Прогноз темпа по вашим трекам. Снимите галочку, если день был '
       'нетипичным: трек останется в истории, но не попадёт в модель.';
   static const String personalModelNoTracks =
-      'Нет треков с временем. Добавьте их в «Калибровку».';
+      'Нет треков с временем. Добавьте их в «Личных треках».';
   static const String personalModelApply = 'Сохранить';
   static const String personalModelApplied =
       'Личная модель обновлена. Пересчитайте план.';
-  static const String personalModelAddManual = 'Добавить результат вручную';
   static const String personalModelChoiceTitle = 'Модель прогноза';
   static const String personalModelChoiceStandard = 'Обычная';
   static const String personalModelChoiceEndurance = 'Очки выносливости';
@@ -520,28 +548,6 @@ class AppStrings {
   }) =>
       '$label: $pace/км · $personalModelError ≈ $error'
       '${selected ? ' · выбрана' : ''}';
-  static const String personalModelManualTitle = 'Результат вручную';
-  static const String personalModelManualHint =
-      'Для гонки без GPX. Ровный темп — в трейловых кроссовках на сухом '
-      'асфальте. Если не знаешь — оставь пустым, оценим по GAP. Время '
-      'можно указать общее: в модель оно пойдёт как фактический темп, '
-      'без km-effort.';
-  static const String personalModelManualDefaultName = 'Результат вручную';
-  static const String personalModelManualName = 'Название';
-  static const String personalModelManualDistance = 'Дистанция, км';
-  static const String personalModelManualTime = 'Время, ч:мм:сс';
-  static const String personalModelManualAscent = 'Набор, м';
-  static const String personalModelManualDate = 'Дата, ГГГГ-ММ-ДД';
-  static const String personalModelManualFlat =
-      'Ровный темп, мм:сс (необязательно)';
-  static const String personalModelManualSection = 'Раздел';
-  static const String personalModelManualInvalidDistance =
-      'Укажи дистанцию больше нуля';
-  static const String personalModelManualInvalidTime =
-      'Укажи время как ч:мм:сс';
-  static const String personalModelManualInvalidFlat =
-      'Ровный темп как мм:сс или ч:мм:сс';
-  static const String personalModelManualInvalidDate = 'Дата как ГГГГ-ММ-ДД';
   static const String personalModelTarget = 'Цель';
   static const String personalModelNoTerrain = 'без рельефа';
   static const String personalModelError = 'ошибка';

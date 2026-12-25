@@ -9,16 +9,14 @@ import 'package:ultra_run_calc/features/pace/calibration_screen.dart';
 import 'package:ultra_run_calc/features/pace/calibration_store.dart';
 import 'package:ultra_run_calc/features/pace/environment_data.dart';
 import 'package:ultra_run_calc/features/pace/factor_profile.dart';
-import 'package:ultra_run_calc/features/pace/weather_summary.dart';
 
-CalibrationTrack _city({double gapKm = 0}) {
+CalibrationTrack _city({String id = 'city'}) {
   return CalibrationTrack(
-    id: 'city',
+    id: id,
     name: 'city.gpx',
-    scenario: CalibrationScenario.city,
+    kind: CalibrationTrackKind.asphalt,
     totalKm: 10,
     movingKm: 10,
-    gapKm: gapKm,
     ascentM: 20,
     flatPaceSecPerKm: 300,
     timedPaceSecPerKm: 310,
@@ -30,18 +28,26 @@ CalibrationTrack _city({double gapKm = 0}) {
       ),
     },
     createdAt: DateTime.utc(2026, 1, 1),
-    city: 'Москва',
-    avgHeartRate: 150,
-    weather: const WeatherSummary(
-      mode: WeatherMode.historical,
-      tempMinC: 12,
-      tempMaxC: 20,
-      precipMm: 0,
-      humidityMinPct: 55,
-      humidityMaxPct: 70,
-      soilMoistureMin: 0.2,
-      soilMoistureMax: 0.3,
-    ),
+  );
+}
+
+CalibrationTrack _dirt({String id = 'dirt', double pace = 330}) {
+  return CalibrationTrack(
+    id: id,
+    name: '$id.gpx',
+    kind: CalibrationTrackKind.trail,
+    totalKm: 10,
+    movingKm: 10,
+    ascentM: 120,
+    flatPaceSecPerKm: pace,
+    classifiedShare: 1,
+    classes: {
+      SurfaceType.dirt: CalibrationAggregate(
+        distanceM: 10000,
+        flatSec: pace * 10,
+      ),
+    },
+    createdAt: DateTime.utc(2026, 1, 2),
   );
 }
 
@@ -49,7 +55,7 @@ CalibrationTrack _snowWithBins() {
   return CalibrationTrack(
     id: 'snow',
     name: 'snow.gpx',
-    scenario: CalibrationScenario.snow,
+    kind: CalibrationTrackKind.trail,
     totalKm: 40,
     movingKm: 40,
     ascentM: 300,
@@ -70,32 +76,43 @@ CalibrationTrack _snowWithBins() {
   );
 }
 
-CalibrationTrack _dirt() {
-  return CalibrationTrack(
-    id: 'dirt',
-    name: 'dirt.gpx',
-    scenario: CalibrationScenario.dirtDry,
-    totalKm: 10,
-    movingKm: 10,
-    ascentM: 120,
-    flatPaceSecPerKm: 330,
-    classifiedShare: 0,
-    classes: const {},
-    createdAt: DateTime.utc(2026, 1, 2),
+Future<void> _openScreen(WidgetTester tester) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: ElevatedButton(
+              key: const ValueKey('open-calibration'),
+              onPressed: () async {
+                await Navigator.of(context).push<FactorProfile>(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        CalibrationScreen(profile: FactorProfile.defaults()),
+                  ),
+                );
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    ),
   );
+  await tester.tap(find.byKey(const ValueKey('open-calibration')));
+  await tester.pumpAndSettle();
 }
 
 void main() {
-  testWidgets('калибровка показывает результат и применяет коэффициент', (
+  testWidgets('калибровка показывает покрытие и применяет коэффициент', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({
       CalibrationTrackStore.tracksKey: jsonEncode([
-        _city(gapKm: 2.5).toJson(),
+        _city().toJson(),
         _dirt().toJson(),
       ]),
     });
-
     FactorProfile? applied;
     await tester.pumpWidget(
       MaterialApp(
@@ -119,19 +136,18 @@ void main() {
         ),
       ),
     );
-
     await tester.tap(find.byKey(const ValueKey('open-calibration')));
     await tester.pumpAndSettle();
-    expect(find.text('Город / асфальт'), findsOneWidget);
-    expect(find.textContaining('Москва'), findsOneWidget);
-    expect(find.textContaining('ср. пульс 150'), findsOneWidget);
-    expect(find.textContaining('погода:'), findsOneWidget);
-    expect(find.textContaining('снег'), findsNothing);
-    expect(find.textContaining('факт. 5:10/км'), findsOneWidget);
-    expect(find.textContaining('ровный 5:00/км'), findsWidgets);
-    expect(find.textContaining('Асфальт: 10.0 км'), findsOneWidget);
+
+    expect(find.text(AppStrings.calibrationTitle), findsOneWidget);
+    expect(find.text(AppStrings.calibrationBaselineTitle), findsOneWidget);
     expect(
-      find.text('10.0 км из 12.5 км — в файле пропуски времени или скачки GPS'),
+      find.byKey(const ValueKey('calibration-baseline-city')),
+      findsOneWidget,
+    );
+    expect(find.text('Грунт'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('calibration-surface-dirt-dirt')),
       findsOneWidget,
     );
 
@@ -143,8 +159,6 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.byKey(const ValueKey('calibration-results')), findsOneWidget);
-    expect(find.text(AppStrings.calibrationFactorHint), findsOneWidget);
-    expect(find.text('Грунт'), findsOneWidget);
     expect(find.textContaining('1.10'), findsWidgets);
 
     await tester.scrollUntilVisible(
@@ -156,11 +170,53 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('calibration-apply')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Применить'));
+    await tester.tap(find.text(AppStrings.apply));
     await tester.pumpAndSettle();
 
     expect(applied, isNotNull);
     expect(applied!.surface[SurfaceType.dirt], closeTo(1.10, 0.001));
+  });
+
+  testWidgets('для покрытия учитываются только отмеченные треки', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      CalibrationTrackStore.tracksKey: jsonEncode([
+        _city().toJson(),
+        _dirt(id: 'fast', pace: 330).toJson(),
+        _dirt(id: 'slow', pace: 360).toJson(),
+      ]),
+    });
+    await _openScreen(tester);
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('calibration-surface-dirt-fast')),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('calibration-surface-dirt-fast')),
+    );
+    await tester.pumpAndSettle();
+    // Остаётся только медленный трек: 360 / 300 = 1.20.
+    await tester.tap(find.byKey(const ValueKey('calibration-calculate')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('calibration-factor-dirt')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.textContaining('1.20'), findsWidgets);
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('calibration-surface-dirt-slow')),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('calibration-surface-dirt-slow')),
+    );
+    await tester.pumpAndSettle();
+    final calculate = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('calibration-calculate')),
+    );
+    expect(calculate.onPressed, isNull);
   });
 
   testWidgets('снежная кривая показывается с графиком и применяется', (
@@ -172,7 +228,6 @@ void main() {
         _snowWithBins().toJson(),
       ]),
     });
-
     FactorProfile? applied;
     await tester.pumpWidget(
       MaterialApp(
@@ -196,9 +251,9 @@ void main() {
         ),
       ),
     );
-
     await tester.tap(find.byKey(const ValueKey('open-calibration')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('calibration-snow-snow')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('calibration-calculate')));
     await tester.pumpAndSettle();
 
@@ -211,26 +266,9 @@ void main() {
     expect(snowCard, findsOneWidget);
     expect(find.text(AppStrings.calibrationSnowCurveTitle), findsOneWidget);
     expect(
-      find.text(AppStrings.calibrationSnowCurveDescription),
-      findsOneWidget,
-    );
-    expect(find.text(AppStrings.calibrationSnowCurveTempAxis), findsOneWidget);
-    expect(find.text(AppStrings.calibrationSnowCurveDepthAxis), findsOneWidget);
-    expect(
       find.byKey(const ValueKey('calibration-snow-curve-chart')),
       findsOneWidget,
     );
-
-    final depthAxis = find.text(AppStrings.calibrationSnowCurveDepthAxis);
-    await tester.ensureVisible(depthAxis);
-    await tester.pumpAndSettle();
-    await tester.tap(depthAxis);
-    await tester.pumpAndSettle();
-    final reference = tester.widget<Text>(
-      find.byKey(const ValueKey('calibration-snow-curve-reference')),
-    );
-    expect(reference.data, contains('при температуре'));
-    expect(find.textContaining('Форма по глубине не меняется'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('calibration-apply')),
@@ -241,11 +279,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('calibration-apply')));
     await tester.pumpAndSettle();
-    expect(
-      find.textContaining(AppStrings.calibrationSnowCurveTitle),
-      findsWidgets,
-    );
-    await tester.tap(find.text('Применить'));
+    await tester.tap(find.text(AppStrings.apply));
     await tester.pumpAndSettle();
 
     expect(applied, isNotNull);
@@ -255,137 +289,15 @@ void main() {
     );
   });
 
-  testWidgets('галочка личной модели снимается и сохраняется', (tester) async {
+  testWidgets('без асфальтового трека расчёт недоступен', (tester) async {
     SharedPreferences.setMockInitialValues({
-      CalibrationTrackStore.tracksKey: jsonEncode([
-        _city().toJson(),
-        _dirt().toJson(),
-      ]),
+      CalibrationTrackStore.tracksKey: jsonEncode([_dirt().toJson()]),
     });
-    await tester.pumpWidget(
-      MaterialApp(home: CalibrationScreen(profile: FactorProfile.defaults())),
+    await _openScreen(tester);
+    expect(find.text(AppStrings.calibrationNoBaseline), findsOneWidget);
+    final calculate = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('calibration-calculate')),
     );
-    await tester.pumpAndSettle();
-
-    final key = const ValueKey('calibration-track-model-city');
-    expect(find.byKey(key), findsOneWidget);
-    await tester.tap(find.byKey(key));
-    await tester.pumpAndSettle();
-
-    expect(find.text(AppStrings.calibrationTrackModelOff), findsOneWidget);
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(CalibrationTrackStore.tracksKey);
-    final list = jsonDecode(raw!) as List;
-    final city = list.firstWhere((item) => (item as Map)['id'] == 'city');
-    expect((city as Map)['modelEnabled'], isFalse);
-  });
-
-  testWidgets('DNF-трек исключается из модели и сохраняется', (tester) async {
-    SharedPreferences.setMockInitialValues({
-      CalibrationTrackStore.tracksKey: jsonEncode([
-        _city().toJson(),
-        _dirt().toJson(),
-      ]),
-    });
-    await tester.pumpWidget(
-      MaterialApp(home: CalibrationScreen(profile: FactorProfile.defaults())),
-    );
-    await tester.pumpAndSettle();
-
-    final key = const ValueKey('calibration-track-dnf-city');
-    expect(find.byKey(key), findsOneWidget);
-    await tester.tap(find.byKey(key));
-    await tester.pumpAndSettle();
-
-    expect(find.text(AppStrings.calibrationDnfOn), findsOneWidget);
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(CalibrationTrackStore.tracksKey);
-    final list = jsonDecode(raw!) as List;
-    final city =
-        list.firstWhere((item) => (item as Map)['id'] == 'city') as Map;
-    expect(city['isDnf'], isTrue);
-    expect(city['modelEnabled'], isFalse);
-  });
-
-  testWidgets('асфальтовый эталон добавляется вручную', (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    await tester.pumpWidget(
-      MaterialApp(home: CalibrationScreen(profile: FactorProfile.defaults())),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const ValueKey('calibration-add-city-manual')));
-    await tester.pumpAndSettle();
-    expect(
-      find.text(AppStrings.calibrationManualReferenceTitle),
-      findsOneWidget,
-    );
-
-    await tester.enterText(
-      find.byKey(const ValueKey('manual-reference-distance')),
-      '10',
-    );
-    await tester.enterText(
-      find.byKey(const ValueKey('manual-reference-time')),
-      '1:00:00',
-    );
-    await tester.tap(find.byKey(const ValueKey('manual-reference-add')));
-    await tester.pumpAndSettle();
-
-    expect(find.textContaining('10.0 км'), findsOneWidget);
-    expect(find.textContaining('6:00/км'), findsWidgets);
-    expect(
-      find.textContaining(AppStrings.calibrationReference),
-      findsOneWidget,
-    );
-
-    final stored = await SharedPreferences.getInstance();
-    final saved = CalibrationTrack.tryFromJson(
-      jsonDecode(stored.getString(CalibrationTrackStore.tracksKey)!).first,
-    )!;
-    expect(saved.scenario, CalibrationScenario.city);
-    expect(saved.movingKm, closeTo(10, 1e-9));
-    expect(saved.timedPaceSecPerKm, closeTo(360, 1e-6));
-    expect(saved.flatPaceSecPerKm, closeTo(360, 1e-6));
-  });
-
-  testWidgets('тип обуви выбирается при загрузке и правится в карточке', (
-    tester,
-  ) async {
-    SharedPreferences.setMockInitialValues({
-      CalibrationTrackStore.tracksKey: jsonEncode([_city().toJson()]),
-    });
-    await tester.pumpWidget(
-      MaterialApp(home: CalibrationScreen(profile: FactorProfile.defaults())),
-    );
-    await tester.pumpAndSettle();
-
-    // Перед выбором файлов спрашиваем обувь; отменяем, чтобы не дёргать
-    // платформенный pickер в тесте.
-    final addCity = find.byKey(const ValueKey('calibration-add-city'));
-    await tester.ensureVisible(addCity);
-    await tester.pumpAndSettle();
-    await tester.tap(addCity);
-    await tester.pumpAndSettle();
-    expect(find.text(AppStrings.calibrationShoesTitle), findsOneWidget);
-    expect(find.text(AppStrings.shoeTrail), findsOneWidget);
-    await tester.tap(find.text(AppStrings.cancel));
-    await tester.pumpAndSettle();
-
-    final shoe = find.byKey(const ValueKey('calibration-track-shoe-city'));
-    await tester.ensureVisible(shoe);
-    await tester.pumpAndSettle();
-    await tester.tap(shoe);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(AppStrings.shoeRoad));
-    await tester.tap(find.byKey(const ValueKey('calibration-shoes-apply')));
-    await tester.pumpAndSettle();
-
-    expect(find.textContaining(AppStrings.shoeRoad), findsWidgets);
-    final stored = await SharedPreferences.getInstance();
-    final saved = CalibrationTrack.tryFromJson(
-      jsonDecode(stored.getString(CalibrationTrackStore.tracksKey)!).first,
-    );
-    expect(saved!.shoe, ShoeKind.road);
+    expect(calculate.onPressed, isNull);
   });
 }

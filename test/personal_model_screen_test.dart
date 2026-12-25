@@ -7,7 +7,7 @@ import 'package:ultra_run_calc/core/app_strings.dart';
 import 'package:ultra_run_calc/features/pace/calibration.dart';
 import 'package:ultra_run_calc/features/pace/calibration_store.dart';
 import 'package:ultra_run_calc/features/pace/factor_profile.dart';
-import 'package:ultra_run_calc/features/pace/personal_model_dialog.dart';
+import 'package:ultra_run_calc/features/pace/personal_model_screen.dart';
 import 'package:ultra_run_calc/features/pace/reference_tracks.dart';
 
 CalibrationTrack _track({
@@ -25,7 +25,7 @@ CalibrationTrack _track({
   return CalibrationTrack(
     id: id,
     name: id,
-    scenario: CalibrationScenario.dirtDry,
+    kind: CalibrationTrackKind.trail,
     totalKm: km,
     movingKm: km,
     ascentM: ascent,
@@ -92,15 +92,16 @@ void main() {
               child: ElevatedButton(
                 key: const ValueKey('open-model'),
                 onPressed: () async {
-                  applied = await showDialog<bool>(
-                    context: context,
-                    builder: (_) => PersonalModelDialog(
-                      tracks: tracks,
-                      profile: FactorProfile.defaults(),
-                      targetKm: 60,
-                      targetAscentM: 3000,
-                      targetFinishLat: 55.0,
-                      targetFinishLon: 37.0,
+                  applied = await Navigator.of(context).push<bool>(
+                    MaterialPageRoute(
+                      builder: (_) => PersonalModelScreen(
+                        tracks: tracks,
+                        profile: FactorProfile.defaults(),
+                        targetKm: 60,
+                        targetAscentM: 3000,
+                        targetFinishLat: 55.0,
+                        targetFinishLon: 37.0,
+                      ),
                     ),
                   );
                 },
@@ -116,6 +117,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text(AppStrings.personalModelTitle), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('personal-model-add-manual')),
+      findsNothing,
+    );
     expect(find.textContaining('3 трека в модели'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('personal-model-track-long')),
@@ -186,13 +191,14 @@ void main() {
               child: ElevatedButton(
                 key: const ValueKey('open-model'),
                 onPressed: () {
-                  showDialog<bool>(
-                    context: context,
-                    builder: (_) => PersonalModelDialog(
-                      tracks: tracks,
-                      profile: FactorProfile.defaults(),
-                      targetKm: 60,
-                      targetAscentM: 3000,
+                  Navigator.of(context).push<bool>(
+                    MaterialPageRoute(
+                      builder: (_) => PersonalModelScreen(
+                        tracks: tracks,
+                        profile: FactorProfile.defaults(),
+                        targetKm: 60,
+                        targetAscentM: 3000,
+                      ),
                     ),
                   );
                 },
@@ -247,7 +253,7 @@ void main() {
     );
   });
 
-  testWidgets('можно добавить ручной результат без GPX', (tester) async {
+  testWidgets('DNF-трек исключается из модели и сохраняется', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final tracks = [
       _track(
@@ -256,75 +262,45 @@ void main() {
         ascent: 3000,
         pace: 500,
         date: DateTime(2026, 5, 1),
-        startLat: 55.0,
-        startLon: 37.0,
-        finishLat: 55.0,
-        finishLon: 37.0,
       ),
     ];
-
     await tester.pumpWidget(
       MaterialApp(
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: Center(
-              child: ElevatedButton(
-                key: const ValueKey('open-model'),
-                onPressed: () {
-                  showDialog<bool>(
-                    context: context,
-                    builder: (_) => PersonalModelDialog(
-                      tracks: tracks,
-                      profile: FactorProfile.defaults(),
-                      targetKm: 60,
-                      targetAscentM: 3000,
-                      targetFinishLat: 55.0,
-                      targetFinishLon: 37.0,
-                    ),
-                  );
-                },
-                child: const Text('open'),
-              ),
-            ),
-          ),
+        home: PersonalModelScreen(
+          tracks: tracks,
+          profile: FactorProfile.defaults(),
+          targetKm: 60,
+          targetAscentM: 3000,
         ),
       ),
     );
-
-    await tester.tap(find.byKey(const ValueKey('open-model')));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(
-      find.byKey(const ValueKey('personal-model-add-manual')),
-    );
-    await tester.tap(find.byKey(const ValueKey('personal-model-add-manual')));
-    await tester.pumpAndSettle();
-
-    expect(find.text(AppStrings.personalModelManualTitle), findsWidgets);
-    await tester.enterText(
-      find.byKey(const ValueKey('personal-model-manual-time')),
-      '5:02:52',
-    );
-    await tester.enterText(
-      find.byKey(const ValueKey('personal-model-manual-date')),
-      '2025-12-21',
-    );
-    await tester.enterText(
-      find.byKey(const ValueKey('personal-model-manual-flat')),
-      '6:17',
-    );
-    await tester.ensureVisible(
-      find.byKey(const ValueKey('personal-model-manual-add')),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('personal-model-manual-add')));
     await tester.pumpAndSettle();
 
     expect(
-      find.widgetWithText(
-        CheckboxListTile,
-        AppStrings.personalModelManualDefaultName,
-      ),
+      find.byKey(const ValueKey('personal-model-dnf-long')),
       findsOneWidget,
     );
+    expect(find.text(AppStrings.personalModelNoTracks), findsNothing);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('personal-model-dnf-long')),
+    );
+    await tester.tap(find.byKey(const ValueKey('personal-model-dnf-long')));
+    await tester.pumpAndSettle();
+    expect(find.text(AppStrings.calibrationDnfOn), findsOneWidget);
+    final tile = tester.widget<CheckboxListTile>(
+      find.byKey(const ValueKey('personal-model-track-long')),
+    );
+    expect(tile.value, isFalse);
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('personal-model-apply')),
+    );
+    await tester.tap(find.byKey(const ValueKey('personal-model-apply')));
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(CalibrationTrackStore.tracksKey);
+    final saved = CalibrationTrack.tryFromJson(jsonDecode(raw!).first)!;
+    expect(saved.isDnf, isTrue);
+    expect(saved.modelEnabled, isFalse);
   });
 }

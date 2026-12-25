@@ -53,115 +53,57 @@ const int calibrationFatigueBins = 10;
 const double calibrationMinFatigueTrackM = 2000;
 const double calibrationMinFatigueWindowM = 500;
 
-/// Сценарий загрузки треков.
-enum CalibrationScenario {
-  city(
-    key: 'city',
-    label: 'Город / асфальт',
-    hint: 'Точка отсчёта: ровный темп на асфальте',
-    targetSurface: SurfaceType.asphalt,
-    applicable: false,
+/// Вид личного трека: асфальтовый эталон или трейл с разбором покрытия.
+enum CalibrationTrackKind {
+  asphalt(
+    key: 'asphalt',
+    label: 'Асфальт',
+    hint: 'Эталон: ровный темп на асфальте',
   ),
-  paving(
-    key: 'paving',
-    label: 'Плитка и бетон',
-    hint: 'Твёрдое покрытие: плитка, бетон, брусчатка',
-    targetSurface: SurfaceType.pavingStones,
-  ),
-  dirtDry(
-    key: 'dirt_dry',
-    label: 'Сухой грунт',
-    hint: 'Трейл по сухому грунту и утоптанным тропам',
-    targetSurface: SurfaceType.dirt,
-  ),
-  ground(
-    key: 'ground',
-    label: 'Лесная подстилка',
-    hint: 'Земля, корни, лесная тропа',
-    targetSurface: SurfaceType.ground,
-  ),
-  grass(
-    key: 'grass',
-    label: 'Трава и луга',
-    hint: 'Поле, луг, степь',
-    targetSurface: SurfaceType.grass,
-  ),
-  mud(
-    key: 'mud',
-    label: 'Грязь и мокрый грунт',
-    hint: 'Размокший грунт, грязь, насыщенная почва',
-    targetSurface: SurfaceType.mud,
-  ),
-  sand(
-    key: 'sand',
-    label: 'Песок',
-    hint: 'Песчаные участки и дюны',
-    targetSurface: SurfaceType.sand,
-  ),
-  snow(
-    key: 'snow',
-    label: 'Снег и лёд',
-    hint: 'Укатанный снег, наст, зимняя трасса',
-    targetSurface: SurfaceType.snowPacked,
-  ),
-  mountains(
-    key: 'mountains',
-    label: 'Горы и большие перепады',
-    hint: 'Проверка GAP: коэффициент не меняется',
-    targetSurface: null,
-    applicable: false,
+  trail(
+    key: 'trail',
+    label: 'Трейл',
+    hint: 'Покрытие определяется разбором GPX',
   );
 
-  const CalibrationScenario({
+  const CalibrationTrackKind({
     required this.key,
     required this.label,
     required this.hint,
-    required this.targetSurface,
-    this.applicable = true,
   });
 
   final String key;
   final String label;
   final String hint;
-  final SurfaceType? targetSurface;
 
-  /// Можно ли применять результат к профилю.
-  final bool applicable;
-
-  /// Подменяет тип покрытия с учётом сценария.
-  ///
-  /// Сценарий «грязь» переводит грунтовые классы в грязь: OSM и растр
-  /// описывают поверхность, но не обязательно её состояние. Сценарий
-  /// «сухой грунт» наоборот не даёт случайной грязи испортить оценку.
-  SurfaceType adjustType(SurfaceType type) {
-    if (this == CalibrationScenario.mud &&
-        (type == SurfaceType.dirt ||
-            type == SurfaceType.ground ||
-            type == SurfaceType.compacted)) {
-      return SurfaceType.mud;
-    }
-    if (this == CalibrationScenario.dirtDry && type == SurfaceType.mud) {
-      return SurfaceType.dirt;
-    }
-    return type;
-  }
-
-  static CalibrationScenario? fromKey(String key) {
-    for (final scenario in values) {
-      if (scenario.key == key) return scenario;
+  static CalibrationTrackKind? fromKey(String key) {
+    for (final kind in values) {
+      if (kind.key == key) return kind;
     }
     return null;
   }
 }
 
+/// Старые сценарии раздела калибровки: нужны только для миграции сводок,
+/// сохранённых до появления «Личных треков».
+const Set<String> legacyCalibrationScenarios = {
+  'city',
+  'paving',
+  'dirt_dry',
+  'ground',
+  'grass',
+  'mud',
+  'sand',
+  'snow',
+  'mountains',
+};
+
 /// Множитель обуви, на который делится темп трека при загрузке (§4).
 ///
-/// Влажность берётся из сценария, а не из погоды: сценарий «грязь» уже
-/// задаёт насыщенный грунт. Благодаря этому множитель можно пересчитать и
-/// при смене обуви в сохранённом треке — сырые точки для этого не нужны.
+/// Благодаря этому множитель можно пересчитать и при смене обуви в
+/// сохранённом треке — сырые точки для этого не нужны.
 double calibrationShoeFactor({
   required ShoeKind? shoe,
-  required CalibrationScenario scenario,
   required SurfaceType surface,
   required FactorProfile profile,
 }) {
@@ -169,12 +111,24 @@ double calibrationShoeFactor({
   return shoeFactor(
     shoe: shoe,
     surface: surface,
-    wetness: scenario == CalibrationScenario.mud
-        ? Wetness.saturated
-        : Wetness.dry,
+    wetness: surface == SurfaceType.mud ? Wetness.saturated : Wetness.dry,
     profile: profile,
   );
 }
+
+/// Покрытия, которые профиль умеет калибровать по трекам.
+///
+/// Асфальт — эталон, снег и лёд калибруются отдельной снежной кривой,
+/// `unknown` означает неразобранное покрытие.
+bool isCalibratableSurface(SurfaceType type) => switch (type) {
+  SurfaceType.asphalt ||
+  SurfaceType.snowPacked ||
+  SurfaceType.snowDeep ||
+  SurfaceType.ice ||
+  SurfaceType.lakeIce ||
+  SurfaceType.unknown => false,
+  _ => true,
+};
 
 /// Сумма ровного времени и длины по одному покрытию в треке.
 class CalibrationAggregate {
@@ -562,7 +516,7 @@ class CalibrationTrack {
   const CalibrationTrack({
     required this.id,
     required this.name,
-    required this.scenario,
+    this.kind = CalibrationTrackKind.trail,
     required this.totalKm,
     required this.movingKm,
     required this.ascentM,
@@ -597,7 +551,7 @@ class CalibrationTrack {
 
   final String id;
   final String name;
-  final CalibrationScenario scenario;
+  final CalibrationTrackKind kind;
   final double totalKm;
   final double movingKm;
   final double ascentM;
@@ -656,7 +610,6 @@ class CalibrationTrack {
     for (final entry in classes.entries) {
       final divisor = calibrationShoeFactor(
         shoe: shoe,
-        scenario: scenario,
         surface: entry.key,
         profile: profile,
       );
@@ -676,7 +629,6 @@ class CalibrationTrack {
     }
     final divisor = calibrationShoeFactor(
       shoe: shoe,
-      scenario: scenario,
       surface: type,
       profile: profile,
     );
@@ -726,6 +678,33 @@ class CalibrationTrack {
 
   bool get hasAutoSurface => classifiedShare > 0.05;
 
+  bool get isAsphalt => kind == CalibrationTrackKind.asphalt;
+
+  bool get isTrail => kind == CalibrationTrackKind.trail;
+
+  /// Асфальтовый эталон разбирать не нужно; трейл считается разобранным,
+  /// когда OSM/растр классифицировали хотя бы 5% ходовой дистанции.
+  bool get isAnalyzed => isAsphalt || hasAutoSurface;
+
+  /// Доли покрытий по разобранным классам трека. `unknown` не показываем.
+  Map<SurfaceType, double> get surfaceShares {
+    var total = 0.0;
+    for (final entry in classes.entries) {
+      if (entry.key == SurfaceType.unknown) continue;
+      if (entry.value.distanceM.isFinite && entry.value.distanceM > 0) {
+        total += entry.value.distanceM;
+      }
+    }
+    if (total <= 0) return const {};
+    return {
+      for (final entry in classes.entries)
+        if (entry.key != SurfaceType.unknown &&
+            entry.value.distanceM.isFinite &&
+            entry.value.distanceM > 0)
+          entry.key: entry.value.distanceM / total,
+    };
+  }
+
   /// Для трека сохранён множитель окружения: ровный темп приведён к
   /// «сухому асфальту». У старых сводок этого поля нет.
   bool get hasWeatherNormalization =>
@@ -752,13 +731,11 @@ class CalibrationTrack {
     for (final entry in classes.entries) {
       final before = calibrationShoeFactor(
         shoe: shoe,
-        scenario: scenario,
         surface: entry.key,
         profile: profile,
       );
       final after = calibrationShoeFactor(
         shoe: next,
-        scenario: scenario,
         surface: entry.key,
         profile: profile,
       );
@@ -776,16 +753,14 @@ class CalibrationTrack {
     if (distanceM > 0) {
       pace = flatSec / distanceM * 1000;
     } else {
-      final surface = scenario.targetSurface ?? SurfaceType.dirt;
+      final surface = isAsphalt ? SurfaceType.asphalt : SurfaceType.unknown;
       final before = calibrationShoeFactor(
         shoe: shoe,
-        scenario: scenario,
         surface: surface,
         profile: profile,
       );
       final after = calibrationShoeFactor(
         shoe: next,
-        scenario: scenario,
         surface: surface,
         profile: profile,
       );
@@ -795,7 +770,7 @@ class CalibrationTrack {
     return CalibrationTrack(
       id: id,
       name: name,
-      scenario: scenario,
+      kind: kind,
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
@@ -835,7 +810,7 @@ class CalibrationTrack {
     return CalibrationTrack(
       id: id,
       name: name,
-      scenario: scenario,
+      kind: kind,
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
@@ -875,7 +850,7 @@ class CalibrationTrack {
     return CalibrationTrack(
       id: id,
       name: name,
-      scenario: scenario,
+      kind: kind,
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
@@ -927,7 +902,7 @@ class CalibrationTrack {
     return CalibrationTrack(
       id: id,
       name: name,
-      scenario: scenario,
+      kind: kind,
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
@@ -964,7 +939,7 @@ class CalibrationTrack {
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,
-    'scenario': scenario.key,
+    'kind': kind.name,
     'totalKm': totalKm,
     'movingKm': movingKm,
     'ascentM': ascentM,
@@ -1006,10 +981,24 @@ class CalibrationTrack {
     if (raw is! Map) return null;
     final id = raw['id'];
     final name = raw['name'];
-    final scenario = raw['scenario'];
-    if (id is! String || name is! String || scenario is! String) return null;
-    final parsedScenario = CalibrationScenario.fromKey(scenario);
-    if (parsedScenario == null) return null;
+    if (id is! String || name is! String) return null;
+    CalibrationTrackKind? parsedKind;
+    var legacy = false;
+    final rawKind = raw['kind'];
+    if (rawKind is String) {
+      parsedKind = CalibrationTrackKind.fromKey(rawKind);
+    } else {
+      final rawScenario = raw['scenario'];
+      if (rawScenario is! String ||
+          !legacyCalibrationScenarios.contains(rawScenario)) {
+        return null;
+      }
+      legacy = true;
+      parsedKind = rawScenario == 'city'
+          ? CalibrationTrackKind.asphalt
+          : CalibrationTrackKind.trail;
+    }
+    if (parsedKind == null) return null;
     final totalKm = _double(raw['totalKm']);
     final movingKm = _double(raw['movingKm']);
     final ascentM = _double(raw['ascentM']);
@@ -1048,16 +1037,25 @@ class CalibrationTrack {
       }
     }
     final createdMs = _double(raw['createdMs']);
+    var classifiedShare = _double(raw['classified']) ?? 0;
+    // Старые трейлы без OSM сохраняли запасной класс раздела: после
+    // миграции считаем их разобранными, чтобы они не выглядели битыми.
+    if (legacy &&
+        parsedKind == CalibrationTrackKind.trail &&
+        classifiedShare == 0 &&
+        classes.isNotEmpty) {
+      classifiedShare = 1;
+    }
     return CalibrationTrack(
       id: id,
       name: name,
-      scenario: parsedScenario,
+      kind: parsedKind,
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
       modelAscentM: _nonNegative(raw['modelAscent']),
       flatPaceSecPerKm: flatPace,
-      classifiedShare: _double(raw['classified']) ?? 0,
+      classifiedShare: classifiedShare,
       timedPaceSecPerKm: _positive(raw['timedPace']),
       movingSec: _positive(raw['movingSec']),
       minEleM: _double(raw['minEle']),
@@ -1115,12 +1113,13 @@ class CalibrationBuildResult {
 
 /// Считает ровный темп и агрегаты по покрытиям.
 ///
-/// [surfaceRuns] — участки OSM/растра в метрах от старта. Если их нет или
-/// они не покрывают участок, используется покрытие сценария.
+/// [surfaceRuns] — участки OSM/растра в метрах от старта. Без покрытия
+/// участок попадает в [SurfaceType.unknown] (трейл ждёт повторного разбора),
+/// а для асфальтового эталона берётся [SurfaceType.asphalt].
 CalibrationBuildResult buildCalibrationTrack({
   required String id,
   required String name,
-  required CalibrationScenario scenario,
+  required CalibrationTrackKind kind,
   required ParsedTrack parsed,
   List<SurfaceRun> surfaceRuns = const [],
   List<SurfaceRun>? snowRuns,
@@ -1130,6 +1129,8 @@ CalibrationBuildResult buildCalibrationTrack({
   WeatherSummary? weather,
   ShoeKind? shoe,
   FactorProfile? profile,
+  bool modelEnabled = true,
+  bool isDnf = false,
 }) {
   final factors = profile ?? FactorProfile.defaults();
   final track = parsed.track;
@@ -1226,15 +1227,17 @@ CalibrationBuildResult buildCalibrationTrack({
         (parsed.metrics.cumDist2d[i - 1] + parsed.metrics.cumDist2d[i]) / 2;
 
     final run = _runAt(surfaceRuns, middle);
-    var type = run?.type ?? scenario.targetSurface ?? SurfaceType.dirt;
+    final type =
+        run?.type ??
+        (kind == CalibrationTrackKind.asphalt
+            ? SurfaceType.asphalt
+            : SurfaceType.unknown);
     if (run != null) classifiedM += d;
-    type = scenario.adjustType(type);
 
     // Приводим темп к эталону — трейловым кроссовкам: разница обуви не
     // должна попасть в коэффициент покрытия (§4 документации).
     final shoeDivisor = calibrationShoeFactor(
       shoe: shoe,
-      scenario: scenario,
       surface: type,
       profile: factors,
     );
@@ -1280,7 +1283,7 @@ CalibrationBuildResult buildCalibrationTrack({
     fatigueDist[fatigueBin] += d;
     fatigueSec[fatigueBin] += normalizedSec;
 
-    if (scenario == CalibrationScenario.snow) {
+    if (kind == CalibrationTrackKind.trail) {
       final snowRun = _runAt(snowRunsForBins, middle);
       final tempC = snowRun?.tempC;
       if (snowRun != null &&
@@ -1449,11 +1452,13 @@ CalibrationBuildResult buildCalibrationTrack({
     CalibrationTrack(
       id: id,
       name: name,
-      scenario: scenario,
+      kind: kind,
       totalKm: timedM / 1000,
       movingKm: movingM / 1000,
       ascentM: parsed.totalAscentM,
       modelAscentM: parsed.modelAscentM,
+      modelEnabled: modelEnabled,
+      isDnf: isDnf,
       flatPaceSecPerKm: flatSec / movingM * 1000,
       classifiedShare: movingM > 0 ? classifiedM / movingM : 0,
       timedPaceSecPerKm: timedM > 0 ? timedSec / timedM * 1000 : null,
@@ -1548,7 +1553,6 @@ CalibrationBuildResult buildCalibrationReference({
   final actualPace = timeSec / distanceKm;
   final divisor = calibrationShoeFactor(
     shoe: shoe,
-    scenario: CalibrationScenario.city,
     surface: SurfaceType.asphalt,
     profile: factors,
   );
@@ -1557,7 +1561,7 @@ CalibrationBuildResult buildCalibrationReference({
     CalibrationTrack(
       id: id,
       name: name,
-      scenario: CalibrationScenario.city,
+      kind: CalibrationTrackKind.asphalt,
       totalKm: distanceKm,
       movingKm: distanceKm,
       ascentM: 0,
@@ -1595,7 +1599,6 @@ class CalibrationFactor {
     required this.quality,
     this.low,
     this.high,
-    this.scenarioLabel,
     this.alternative,
   });
 
@@ -1607,7 +1610,6 @@ class CalibrationFactor {
   final CalibrationQuality quality;
   final double? low;
   final double? high;
-  final String? scenarioLabel;
 
   /// Альтернативная оценка того же покрытия. Основная — сравнение с
   /// городским эталоном; внутритрековая остаётся справочной и не заменяет её.
@@ -1623,7 +1625,6 @@ class CalibrationFactor {
       quality: quality,
       low: low,
       high: high,
-      scenarioLabel: scenarioLabel,
       alternative: alternative,
     );
   }
@@ -1645,7 +1646,6 @@ class CalibrationFactor {
       quality: alt.quality,
       low: alt.low,
       high: alt.high,
-      scenarioLabel: scenarioLabel,
       alternative: CalibrationFactor(
         surface: surface,
         factor: factor,
@@ -1655,7 +1655,6 @@ class CalibrationFactor {
         quality: quality,
         low: low,
         high: high,
-        scenarioLabel: scenarioLabel,
       ),
     );
   }
@@ -1666,25 +1665,6 @@ class CalibrationFactor {
       quality != CalibrationQuality.insufficient &&
       factor.isFinite &&
       factor > 0;
-}
-
-/// Проверка GAP по горным трекам: коэффициент не применяется.
-class CalibrationCheck {
-  const CalibrationCheck({
-    required this.label,
-    required this.ratio,
-    required this.trackCount,
-    required this.distanceKm,
-    this.low,
-    this.high,
-  });
-
-  final String label;
-  final double ratio;
-  final int trackCount;
-  final double distanceKm;
-  final double? low;
-  final double? high;
 }
 
 /// Узел снежной кривой: температура, было/стало и подтверждение данными.
@@ -1751,18 +1731,36 @@ class CalibrationSnowCurve {
 class CalibrationReport {
   const CalibrationReport({
     required this.factors,
-    required this.checks,
     this.snowCurve,
     this.warning,
   });
 
   final List<CalibrationFactor> factors;
-  final List<CalibrationCheck> checks;
   final CalibrationSnowCurve? snowCurve;
   final String? warning;
 
-  bool get isEmpty =>
-      factors.isEmpty && checks.isEmpty && (snowCurve?.applicable != true);
+  bool get isEmpty => factors.isEmpty && (snowCurve?.applicable != true);
+}
+
+/// Выбор треков для расчёта коэффициентов: эталон и треки по покрытиям.
+///
+/// Без явного выбора движок берёт все подходящие треки; экран калибровки
+/// всегда передаёт выбор, собранный из галочек пользователя.
+class CalibrationTrackSelection {
+  const CalibrationTrackSelection({
+    this.baselineIds = const {},
+    this.surfaceIds = const {},
+    this.snowIds = const {},
+  });
+
+  /// Асфальтовые треки, задающие точку отсчёта.
+  final Set<String> baselineIds;
+
+  /// Какие треки считать для каждого покрытия.
+  final Map<SurfaceType, Set<String>> surfaceIds;
+
+  /// Треки для снежной кривой.
+  final Set<String> snowIds;
 }
 
 /// Регрессия и сравнение с городским эталоном.
@@ -1773,6 +1771,7 @@ class CalibrationEngine {
     List<CalibrationTrack> allTracks, {
     int bootstrap = 300,
     FactorProfile? profile,
+    CalibrationTrackSelection? selection,
   }) {
     final factorProfile = profile ?? FactorProfile.defaults();
     final tracks = allTracks
@@ -1782,107 +1781,205 @@ class CalibrationEngine {
               track.movingKm * 1000 >= calibrationMinTrackM,
         )
         .toList();
-    final city = tracks
-        .where((track) => track.scenario == CalibrationScenario.city)
-        .toList();
-    if (city.isEmpty) {
+    final byId = <String, CalibrationTrack>{
+      for (final track in tracks) track.id: track,
+    };
+    final asphaltTracks = tracks.where((track) => track.isAsphalt).toList();
+    final baselineIds = selection == null
+        ? {for (final track in asphaltTracks) track.id}
+        : selection.baselineIds;
+    final baseline = [
+      for (final track in asphaltTracks)
+        if (baselineIds.contains(track.id)) track,
+    ];
+    if (baseline.isEmpty) {
       return const CalibrationReport(
         factors: [],
-        checks: [],
         warning:
-            'Добавьте хотя бы один городской трек: он задаёт точку отсчёта.',
+            'Отметьте хотя бы один асфальтовый трек: он задаёт точку отсчёта.',
+      );
+    }
+    final referenceLog = _meanLogPace(baseline, SurfaceType.asphalt);
+    if (referenceLog == null) {
+      return const CalibrationReport(
+        factors: [],
+        warning: 'Асфальтовых треков слишком мало для точки отсчёта.',
       );
     }
 
-    final within = _fitWithinTrack(tracks, bootstrap);
-    final baseline = _fitBaseline(tracks, city, bootstrap);
+    final selectedBySurface = _selectedTracksBySurface(tracks, byId, selection);
+    final within = _fitWithinTrack(tracks, selectedBySurface, bootstrap);
+    final baselineFactors = <SurfaceType, CalibrationFactor>{
+      for (final factor in _fitBaseline(
+        selectedBySurface,
+        baseline,
+        referenceLog,
+        bootstrap,
+      ))
+        factor.surface: factor,
+    };
     final withinBySurface = <SurfaceType, CalibrationFactor>{
       for (final factor in within) factor.surface: factor,
     };
     final bySurface = <SurfaceType, CalibrationFactor>{};
-    // Асфальтовый эталон — единственная основная опора. Внутритрековая
-    // оценка показывается только рядом с ней, как проверка.
-    for (final factor in baseline) {
-      final alternative = withinBySurface[factor.surface];
+    final surfaces = {...baselineFactors.keys, ...withinBySurface.keys};
+    for (final surface in surfaces) {
+      final primary = baselineFactors[surface];
+      final alternative = withinBySurface[surface];
+      if (primary == null) {
+        if (alternative != null) bySurface[surface] = alternative;
+        continue;
+      }
       var chosen = alternative == null
-          ? factor
-          : factor.withAlternative(alternative);
-      // Грубое сравнение с городом на 1–2 треках не должно перебивать
-      // внутритрековую оценку, если та опирается на заметно больше данных.
+          ? primary
+          : primary.withAlternative(alternative);
       if (alternative != null &&
-          factor.quality == CalibrationQuality.rough &&
+          primary.quality == CalibrationQuality.rough &&
           alternative.quality != CalibrationQuality.insufficient &&
-          alternative.trackCount > factor.trackCount &&
-          alternative.distanceKm > factor.distanceKm) {
+          alternative.trackCount > primary.trackCount &&
+          alternative.distanceKm > primary.distanceKm) {
         chosen = chosen.withSwappedAlternative();
       }
-      bySurface[factor.surface] = chosen;
+      bySurface[surface] = chosen;
     }
     final factors = bySurface.values.toList()
       ..sort((a, b) => a.surface.index.compareTo(b.surface.index));
-
-    final checks = _mountainChecks(tracks, city, bootstrap);
-    final snowCurve = _fitSnowCurve(tracks, city, factorProfile);
+    final snowCurve = _fitSnowCurve(
+      tracks,
+      byId,
+      referenceLog,
+      factorProfile,
+      selection,
+    );
     return CalibrationReport(
       factors: factors,
-      checks: checks,
       snowCurve: snowCurve,
-      warning:
-          factors.isEmpty &&
-              checks.isEmpty &&
-              (snowCurve == null || !snowCurve.applicable)
-          ? 'Пока нет данных для коэффициентов: добавьте треки в разделы.'
+      warning: factors.isEmpty && (snowCurve == null || !snowCurve.applicable)
+          ? 'Пока нет данных для коэффициентов: отметьте разобранные треки.'
           : null,
     );
   }
 
-  static List<CalibrationFactor> _fitWithinTrack(
+  /// Треки-кандидаты по каждому покрытию: явный выбор или все подходящие.
+  static Map<SurfaceType, List<CalibrationTrack>> _selectedTracksBySurface(
     List<CalibrationTrack> tracks,
+    Map<String, CalibrationTrack> byId,
+    CalibrationTrackSelection? selection,
+  ) {
+    final result = <SurfaceType, List<CalibrationTrack>>{};
+    if (selection != null) {
+      for (final entry in selection.surfaceIds.entries) {
+        if (!isCalibratableSurface(entry.key)) continue;
+        final list = <CalibrationTrack>[];
+        for (final id in entry.value) {
+          final track = byId[id];
+          if (track == null || track.isAsphalt) continue;
+          final aggregate = track.classes[entry.key];
+          if (aggregate == null ||
+              aggregate.distanceM < calibrationMinClassM ||
+              aggregate.flatPaceSecPerKm <= 0) {
+            continue;
+          }
+          list.add(track);
+        }
+        if (list.isNotEmpty) result[entry.key] = list;
+      }
+      return result;
+    }
+    for (final track in tracks) {
+      if (track.isAsphalt) continue;
+      for (final entry in track.classes.entries) {
+        if (!isCalibratableSurface(entry.key)) continue;
+        if (entry.value.distanceM < calibrationMinClassM ||
+            entry.value.flatPaceSecPerKm <= 0) {
+          continue;
+        }
+        result.putIfAbsent(entry.key, () => <CalibrationTrack>[]).add(track);
+      }
+    }
+    return result;
+  }
+
+  static List<CalibrationFactor> _fitBaseline(
+    Map<SurfaceType, List<CalibrationTrack>> selectedBySurface,
+    List<CalibrationTrack> baseline,
+    double referenceLog,
     int bootstrap,
   ) {
-    final candidates = <SurfaceType>{};
+    final result = <CalibrationFactor>[];
+    var seed = 11;
+    for (final entry in selectedBySurface.entries) {
+      final target = entry.key;
+      final group = entry.value;
+      final groupMean = _meanLogPace(group, target);
+      if (groupMean == null) continue;
+      final factor = math.exp(groupMean - referenceLog);
+      if (!factor.isFinite || factor <= 0) continue;
+      final values = <double>[];
+      final rng = math.Random(seed++);
+      for (var b = 0; b < bootstrap; b++) {
+        final groupSample = _resample(group, rng);
+        final citySample = _resample(baseline, rng);
+        final groupValue = _meanLogPace(groupSample, target);
+        final cityValue = _meanLogPace(citySample, SurfaceType.asphalt);
+        if (groupValue == null || cityValue == null) continue;
+        values.add(math.exp(groupValue - cityValue));
+      }
+      final low =
+          group.length >= 2 && baseline.length >= 2 && values.length >= 30
+          ? _percentile(values, 0.025)
+          : null;
+      final high =
+          group.length >= 2 && baseline.length >= 2 && values.length >= 30
+          ? _percentile(values, 0.975)
+          : null;
+      final width = low != null && high != null ? high - low : 1.0;
+      final quality = group.length >= 3 && width <= 0.10
+          ? CalibrationQuality.strong
+          : group.isNotEmpty
+          ? CalibrationQuality.rough
+          : CalibrationQuality.insufficient;
+      result.add(
+        CalibrationFactor(
+          surface: target,
+          factor: factor,
+          low: low,
+          high: high,
+          method: CalibrationMethod.baseline,
+          trackCount: group.length,
+          distanceKm: _classDistanceKm(group, target),
+          quality: quality,
+        ),
+      );
+    }
+    return result;
+  }
+
+  static List<CalibrationFactor> _fitWithinTrack(
+    List<CalibrationTrack> tracks,
+    Map<SurfaceType, List<CalibrationTrack>> selectedBySurface,
+    int bootstrap,
+  ) {
+    if (selectedBySurface.isEmpty) return const [];
     final totalDistance = <SurfaceType, double>{};
     final trackCounts = <SurfaceType, int>{};
-    for (final track in tracks) {
-      if (track.scenario == CalibrationScenario.snow) continue;
-      for (final entry in track.classes.entries) {
-        totalDistance[entry.key] =
-            (totalDistance[entry.key] ?? 0) + entry.value.distanceM;
-        if (entry.value.distanceM >= calibrationMinClassM) {
-          candidates.add(entry.key);
-          trackCounts[entry.key] = (trackCounts[entry.key] ?? 0) + 1;
+    for (final entry in selectedBySurface.entries) {
+      final type = entry.key;
+      final seen = <String>{};
+      for (final track in entry.value) {
+        if (!seen.add(track.id)) continue;
+        final aggregate = track.classes[type];
+        if (aggregate == null || aggregate.distanceM < calibrationMinClassM) {
+          continue;
         }
+        totalDistance[type] = (totalDistance[type] ?? 0) + aggregate.distanceM;
+        trackCounts[type] = (trackCounts[type] ?? 0) + 1;
       }
     }
-    candidates.removeWhere(
-      (type) => (totalDistance[type] ?? 0) < calibrationMinClassTotalM,
-    );
-    if (!candidates.contains(SurfaceType.asphalt)) return const [];
-
-    // Класс оценивается внутри трека, только если он связан с асфальтом
-    // через треки, где встречаются оба покрытия. Иначе свободные члены
-    // треков поглотят весь эффект.
-    final dsu = _Dsu(SurfaceType.values.length);
-    for (final track in tracks) {
-      if (track.scenario == CalibrationScenario.snow) continue;
-      final present = [
-        for (final entry in track.classes.entries)
-          if (entry.value.distanceM >= calibrationMinClassM &&
-              candidates.contains(entry.key))
-            entry.key,
-      ];
-      for (var i = 1; i < present.length; i++) {
-        dsu.union(present[0].index, present[i].index);
-      }
-    }
-    final asphaltRoot = dsu.find(SurfaceType.asphalt.index);
-    final classes = {
-      for (final type in candidates)
-        if (dsu.find(type.index) == asphaltRoot) type,
-    };
+    final classes = _connectedWithinClasses(tracks, selectedBySurface);
     if (classes.length < 2) return const [];
 
-    final observations = _observations(tracks, classes);
+    final observations = _observations(tracks, classes, selectedBySurface);
     if (observations.isEmpty) return const [];
     final beta = _solveFactors(observations, classes, ridge: true);
     if (beta == null) return const [];
@@ -1896,9 +1993,11 @@ class CalibrationEngine {
       final resampled = <CalibrationTrack>[
         for (final index in order) tracks[index],
       ];
-      final active = _classesInObservations(_observations(resampled, classes));
+      final active = _classesInObservations(
+        _observations(resampled, classes, selectedBySurface),
+      );
       if (!active.contains(SurfaceType.asphalt)) continue;
-      final obs = _observations(resampled, active);
+      final obs = _observations(resampled, active, selectedBySurface);
       final fitted = _solveFactors(obs, active, ridge: true);
       if (fitted == null) continue;
       for (final entry in fitted.entries) {
@@ -1913,7 +2012,8 @@ class CalibrationEngine {
       final factor = beta[type];
       if (factor == null || factor <= 0) continue;
       final values = samples[type] ?? const <double>[];
-      final enoughTracks = (trackCounts[type] ?? 0) >= 2;
+      final count = trackCounts[type] ?? 0;
+      final enoughTracks = count >= 2;
       final low = enoughTracks && values.length >= 30
           ? _percentile(values, 0.025)
           : null;
@@ -1922,7 +2022,6 @@ class CalibrationEngine {
           : null;
       final width = low != null && high != null ? high - low : 1.0;
       final km = (totalDistance[type] ?? 0) / 1000;
-      final count = trackCounts[type] ?? 0;
       final quality = count >= 2 && km >= 2 && width <= 0.12
           ? CalibrationQuality.strong
           : count >= 1 && km >= 1
@@ -1944,69 +2043,49 @@ class CalibrationEngine {
     return result;
   }
 
-  static List<CalibrationFactor> _fitBaseline(
+  /// Классы, связанные с асфальтом через выбранные треки, где они
+  /// встречаются вместе. Иначе свободный член трека поглотит эффект.
+  static Set<SurfaceType> _connectedWithinClasses(
     List<CalibrationTrack> tracks,
-    List<CalibrationTrack> city,
-    int bootstrap,
+    Map<SurfaceType, List<CalibrationTrack>> selectedBySurface,
   ) {
-    final reference = _meanLogPace(city, SurfaceType.asphalt);
-    if (reference == null) return const [];
-
-    final result = <CalibrationFactor>[];
-    for (final scenario in CalibrationScenario.values) {
-      if (scenario == CalibrationScenario.city ||
-          scenario == CalibrationScenario.snow ||
-          !scenario.applicable ||
-          scenario.targetSurface == null) {
-        continue;
-      }
-      final group = tracks
-          .where((track) => track.scenario == scenario)
-          .toList();
-      if (group.isEmpty) continue;
-      final target = scenario.targetSurface!;
-      final groupMean = _meanLogPace(group, target);
-      if (groupMean == null) continue;
-      final factor = math.exp(groupMean - reference);
-      if (!factor.isFinite || factor <= 0) continue;
-
-      final values = <double>[];
-      final rng = math.Random(11);
-      for (var b = 0; b < bootstrap; b++) {
-        final groupSample = _resample(group, rng);
-        final citySample = _resample(city, rng);
-        final groupValue = _meanLogPace(groupSample, target);
-        final cityValue = _meanLogPace(citySample, SurfaceType.asphalt);
-        if (groupValue == null || cityValue == null) continue;
-        values.add(math.exp(groupValue - cityValue));
-      }
-      final low = group.length >= 2 && city.length >= 2 && values.length >= 30
-          ? _percentile(values, 0.025)
-          : null;
-      final high = group.length >= 2 && city.length >= 2 && values.length >= 30
-          ? _percentile(values, 0.975)
-          : null;
-      final width = low != null && high != null ? high - low : 1.0;
-      final quality = group.length >= 3 && width <= 0.10
-          ? CalibrationQuality.strong
-          : group.isNotEmpty
-          ? CalibrationQuality.rough
-          : CalibrationQuality.insufficient;
-      result.add(
-        CalibrationFactor(
-          surface: target,
-          factor: factor,
-          low: low,
-          high: high,
-          method: CalibrationMethod.baseline,
-          trackCount: group.length,
-          distanceKm: _classDistanceKm(group, target),
-          quality: quality,
-          scenarioLabel: scenario.label,
-        ),
+    final selectedIdsBySurface = <SurfaceType, Set<String>>{
+      for (final entry in selectedBySurface.entries)
+        entry.key: {for (final track in entry.value) track.id},
+    };
+    final dsu = _Dsu(SurfaceType.values.length);
+    for (final track in tracks) {
+      final selectedAny = selectedIdsBySurface.values.any(
+        (ids) => ids.contains(track.id),
       );
+      final present = <SurfaceType>[];
+      final asphalt = track.classes[SurfaceType.asphalt];
+      if ((track.isAsphalt || selectedAny) &&
+          asphalt != null &&
+          asphalt.distanceM >= calibrationMinClassM) {
+        present.add(SurfaceType.asphalt);
+      }
+      for (final entry in selectedIdsBySurface.entries) {
+        if (entry.key == SurfaceType.asphalt) continue;
+        if (!entry.value.contains(track.id)) continue;
+        final aggregate = track.classes[entry.key];
+        if (aggregate == null || aggregate.distanceM < calibrationMinClassM) {
+          continue;
+        }
+        present.add(entry.key);
+      }
+      for (var i = 1; i < present.length; i++) {
+        dsu.union(present[0].index, present[i].index);
+      }
     }
-    return result;
+    final asphaltRoot = dsu.find(SurfaceType.asphalt.index);
+    final connected = <SurfaceType>{
+      for (final entry in selectedIdsBySurface.entries)
+        if (dsu.find(entry.key.index) == asphaltRoot) entry.key,
+    };
+    if (connected.isEmpty) return const {};
+    connected.add(SurfaceType.asphalt);
+    return connected;
   }
 
   /// Длина целевого класса в группе: именно она участвует в среднем.
@@ -2016,71 +2095,37 @@ class CalibrationEngine {
   ) {
     var distanceM = 0.0;
     for (final track in tracks) {
-      if (track.classes.isEmpty) {
-        distanceM += track.movingKm * 1000;
-      } else {
-        distanceM += track.classes[target]?.distanceM ?? 0;
-      }
+      final aggregate = track.classes[target];
+      if (aggregate != null) distanceM += aggregate.distanceM;
     }
     return distanceM / 1000;
   }
 
-  static List<CalibrationCheck> _mountainChecks(
-    List<CalibrationTrack> tracks,
-    List<CalibrationTrack> city,
-    int bootstrap,
-  ) {
-    final group = tracks
-        .where((track) => track.scenario == CalibrationScenario.mountains)
-        .toList();
-    if (group.isEmpty) return const [];
-    final groupMean = _meanLogPace(group, null);
-    final reference = _meanLogPace(city, SurfaceType.asphalt);
-    if (groupMean == null || reference == null) return const [];
-    final ratio = math.exp(groupMean - reference);
-    if (!ratio.isFinite || ratio <= 0) return const [];
-
-    final values = <double>[];
-    final rng = math.Random(13);
-    for (var b = 0; b < bootstrap; b++) {
-      final groupSample = _resample(group, rng);
-      final citySample = _resample(city, rng);
-      final groupValue = _meanLogPace(groupSample, null);
-      final cityValue = _meanLogPace(citySample, SurfaceType.asphalt);
-      if (groupValue == null || cityValue == null) continue;
-      values.add(math.exp(groupValue - cityValue));
-    }
-    return [
-      CalibrationCheck(
-        label: CalibrationScenario.mountains.label,
-        ratio: ratio,
-        low: group.length >= 2 && city.length >= 2 && values.length >= 30
-            ? _percentile(values, 0.025)
-            : null,
-        high: group.length >= 2 && city.length >= 2 && values.length >= 30
-            ? _percentile(values, 0.975)
-            : null,
-        trackCount: group.length,
-        distanceKm: group.fold<double>(0, (sum, track) => sum + track.movingKm),
-      ),
-    ];
-  }
-
   static CalibrationSnowCurve? _fitSnowCurve(
     List<CalibrationTrack> tracks,
-    List<CalibrationTrack> city,
+    Map<String, CalibrationTrack> byId,
+    double referenceLog,
     FactorProfile profile,
+    CalibrationTrackSelection? selection,
   ) {
-    final snowTracks = tracks
-        .where((track) => track.scenario == CalibrationScenario.snow)
-        .toList();
+    final List<CalibrationTrack> snowTracks;
+    if (selection == null) {
+      snowTracks = [
+        for (final track in tracks)
+          if (track.snowBins.isNotEmpty) track,
+      ];
+    } else {
+      snowTracks = [
+        for (final id in selection.snowIds)
+          if (byId[id] != null && byId[id]!.snowBins.isNotEmpty) byId[id]!,
+      ];
+    }
     if (snowTracks.isEmpty) return null;
 
     final current = profile.snow.tempCoeff;
     final xs = [for (final point in current.points) point.x];
     final oldYs = [for (final point in current.points) point.y];
-    final referenceLog = _meanLogPace(city, SurfaceType.asphalt);
-    if (referenceLog == null || xs.length < 2) {
+    if (xs.length < 2) {
       return _snowCurveInsufficient(
         current: current,
         note: 'Нет городского асфальтового эталона для снежной калибровки.',
@@ -2396,12 +2441,24 @@ class CalibrationEngine {
   static List<_Observation> _observations(
     List<CalibrationTrack> tracks,
     Set<SurfaceType> classes,
+    Map<SurfaceType, List<CalibrationTrack>> selectedBySurface,
   ) {
+    final selectedIds = <SurfaceType, Set<String>>{
+      for (final entry in selectedBySurface.entries)
+        entry.key: {for (final track in entry.value) track.id},
+    };
     final result = <_Observation>[];
     for (var trackIndex = 0; trackIndex < tracks.length; trackIndex++) {
       final track = tracks[trackIndex];
-      if (track.scenario == CalibrationScenario.snow) continue;
+      final selectedAny = selectedIds.values.any(
+        (ids) => ids.contains(track.id),
+      );
       for (final type in classes) {
+        if (type == SurfaceType.asphalt) {
+          if (!track.isAsphalt && !selectedAny) continue;
+        } else if (!(selectedIds[type]?.contains(track.id) ?? false)) {
+          continue;
+        }
         final aggregate = track.classes[type];
         if (aggregate == null ||
             aggregate.distanceM < calibrationMinClassM ||

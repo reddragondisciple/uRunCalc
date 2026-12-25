@@ -31,8 +31,7 @@ extension _PaceSettingsPart on _PaceViewState {
         onWeather: () => _showWeatherDialog(tourMode: tourActive),
         onShoes: _showShoesDialog,
         onFactors: _showFactorProfileEditor,
-        onCalibration: _showCalibration,
-        onPersonalModel: _showPersonalModelDialog,
+        onPersonalTracks: _showPersonalTracks,
         onNutrition: _showNutritionSettings,
         onBackup: () => showBackupDialog(context),
         onCache: () => showCacheDialog(context),
@@ -76,67 +75,47 @@ extension _PaceSettingsPart on _PaceViewState {
     unawaited(_refreshEnvironment());
   }
 
-  /// Калибровка по личным трекам. Возвращает уже собранный профиль, поэтому
-  /// сохранение и сброс кэша окружения делает этот же экран.
-  Future<void> _showCalibration() async {
+  /// Личные треки: загрузка, разбор, калибровка коэффициентов и модель.
+  ///
+  /// Изменения во вложенных экранах уже сохранены в свои хранилища, поэтому
+  /// после возврата перечитываем профиль, выбор модели и сбрасываем кэш.
+  Future<void> _showPersonalTracks() async {
     _hideKeyboard();
     final profile = _factorProfile ??= await FactorProfileStore().load();
     if (!mounted) return;
-    final updated = await Navigator.of(context).push<FactorProfile>(
-      MaterialPageRoute(builder: (_) => CalibrationScreen(profile: profile)),
-    );
-    if (!mounted || updated == null) return;
-
-    await FactorProfileStore().save(updated);
+    final selection = _personalModelSelection ??= await CalibrationTrackStore()
+        .loadPersonalModelSelection();
     if (!mounted) return;
-    _factorProfile = updated;
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => PersonalTracksScreen(
+          profile: profile,
+          requireWeather: _environment.weatherEnabled,
+          targetKm: _totalTableDistance,
+          targetAscentM: _loadedTrack?.modelAscentM,
+          targetMaxEleM: _targetMaxEleM,
+          targetSurfaceShares: _targetSurfaceShares,
+          targetStartLat: _targetStartLat,
+          targetStartLon: _targetStartLon,
+          targetFinishLat: _targetFinishLat,
+          targetFinishLon: _targetFinishLon,
+          selection: selection,
+        ),
+      ),
+    );
+    if (!mounted || changed != true) return;
+    _factorProfile = await FactorProfileStore().load();
     _calibrationTracks = null;
+    _personalModelSelection = await CalibrationTrackStore()
+        .loadPersonalModelSelection();
+    if (!mounted) return;
     await _environmentCache.removeTrack(_currentTrackKey());
     if (!mounted) return;
     _update(() => _environmentReady = false, persist: false);
     unawaited(_refreshEnvironment());
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text(AppStrings.calibrationApplied)),
-      );
-    }
-  }
-
-  /// Диалог личной модели: какие треки учтены, их `K`, дата, похожесть.
-  /// Изменения сохраняются в тех же сводках, что и «Калибровка».
-  Future<void> _showPersonalModelDialog() async {
-    _hideKeyboard();
-    final profile = _factorProfile ??= await FactorProfileStore().load();
-    if (!mounted) return;
-    final tracks = await _calibrationTracksWithWeather(profile);
-    if (!mounted) return;
-    final selection = _personalModelSelection ??= await CalibrationTrackStore()
-        .loadPersonalModelSelection();
-    if (!mounted) return;
-    final changed = await showDialog<bool>(
-      context: context,
-      builder: (_) => PersonalModelDialog(
-        tracks: tracks,
-        profile: profile,
-        requireWeather: _environment.weatherEnabled,
-        targetKm: _totalTableDistance,
-        targetAscentM: _loadedTrack?.modelAscentM,
-        targetMaxEleM: _targetMaxEleM,
-        targetSurfaceShares: _targetSurfaceShares,
-        targetStartLat: _targetStartLat,
-        targetStartLon: _targetStartLon,
-        targetFinishLat: _targetFinishLat,
-        targetFinishLon: _targetFinishLon,
-        selection: selection,
-      ),
-    );
-    if (changed == true && mounted) {
-      _calibrationTracks = null;
-      _personalModelSelection = await CalibrationTrackStore()
-          .loadPersonalModelSelection();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text(AppStrings.personalModelApplied)),
+        const SnackBar(content: Text(AppStrings.personalTracksChanged)),
       );
     }
   }

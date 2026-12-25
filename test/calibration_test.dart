@@ -8,7 +8,7 @@ import 'package:ultra_run_calc/features/pace/weather_summary.dart';
 
 CalibrationTrack _track({
   required String id,
-  required CalibrationScenario scenario,
+  required CalibrationTrackKind kind,
   Map<SurfaceType, ({double km, double pace})>? classes,
   double? overallPace,
   double km = 10,
@@ -35,7 +35,7 @@ CalibrationTrack _track({
   return CalibrationTrack(
     id: id,
     name: id,
-    scenario: scenario,
+    kind: kind,
     totalKm: distance,
     movingKm: distance,
     ascentM: 0,
@@ -123,7 +123,7 @@ void main() {
       final built = buildCalibrationTrack(
         id: 'climb',
         name: 'climb.gpx',
-        scenario: CalibrationScenario.mountains,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
       );
 
@@ -170,7 +170,7 @@ void main() {
       final track = buildCalibrationTrack(
         id: 'drift',
         name: 'drift.gpx',
-        scenario: CalibrationScenario.mountains,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
       ).track!;
 
@@ -193,7 +193,7 @@ void main() {
       final built = buildCalibrationTrack(
         id: 'snow',
         name: 'snow.gpx',
-        scenario: CalibrationScenario.dirtDry,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
         surfaceRuns: const [
           SurfaceRun(
@@ -237,7 +237,7 @@ void main() {
       final track = buildCalibrationTrack(
         id: 'fade',
         name: 'fade.gpx',
-        scenario: CalibrationScenario.dirtDry,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
       ).track!;
 
@@ -264,7 +264,7 @@ void main() {
       final track = buildCalibrationTrack(
         id: 'segments',
         name: 'segments.gpx',
-        scenario: CalibrationScenario.dirtDry,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
       ).track!;
 
@@ -308,7 +308,7 @@ void main() {
       final track = buildCalibrationTrack(
         id: 'fade-snow',
         name: 'fade-snow.gpx',
-        scenario: CalibrationScenario.snow,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
         surfaceRuns: [run],
       ).track!;
@@ -331,7 +331,7 @@ void main() {
       final built = buildCalibrationTrack(
         id: 'snow',
         name: 'snow.gpx',
-        scenario: CalibrationScenario.snow,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
         surfaceRuns: const [
           SurfaceRun(
@@ -386,7 +386,7 @@ void main() {
       final normals = buildCalibrationTrack(
         id: 'normals',
         name: 'normals.gpx',
-        scenario: CalibrationScenario.dirtDry,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
         surfaceRuns: [run],
         weather: const WeatherSummary(
@@ -452,7 +452,7 @@ void main() {
       final built = buildCalibrationTrack(
         id: 'a',
         name: 'flat.gpx',
-        scenario: CalibrationScenario.dirtDry,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
         surfaceRuns: const [
           SurfaceRun(
@@ -488,14 +488,14 @@ void main() {
       final road = buildCalibrationTrack(
         id: 'road',
         name: 'road.gpx',
-        scenario: CalibrationScenario.city,
+        kind: CalibrationTrackKind.asphalt,
         parsed: parsed,
         shoe: ShoeKind.road,
       ).track!;
       final trail = buildCalibrationTrack(
         id: 'trail',
         name: 'trail.gpx',
-        scenario: CalibrationScenario.city,
+        kind: CalibrationTrackKind.asphalt,
         parsed: parsed,
         shoe: ShoeKind.trail,
       ).track!;
@@ -523,7 +523,7 @@ void main() {
       final road = buildCalibrationTrack(
         id: 'road',
         name: 'road.gpx',
-        scenario: CalibrationScenario.city,
+        kind: CalibrationTrackKind.asphalt,
         parsed: parsed,
         shoe: ShoeKind.road,
       ).track!;
@@ -570,7 +570,7 @@ void main() {
       final built = buildCalibrationTrack(
         id: 'a',
         name: 'gap.gpx',
-        scenario: CalibrationScenario.city,
+        kind: CalibrationTrackKind.asphalt,
         parsed: parsed,
       );
 
@@ -611,7 +611,7 @@ void main() {
       final track = buildCalibrationTrack(
         id: 'rest',
         name: 'rest.gpx',
-        scenario: CalibrationScenario.dirtDry,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
       ).track!;
 
@@ -648,7 +648,7 @@ void main() {
       final track = buildCalibrationTrack(
         id: 'sparse',
         name: 'sparse.gpx',
-        scenario: CalibrationScenario.dirtDry,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
       ).track!;
 
@@ -691,7 +691,7 @@ void main() {
       final track = buildCalibrationTrack(
         id: 'segments',
         name: 'segments.gpx',
-        scenario: CalibrationScenario.dirtDry,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
       ).track!;
 
@@ -704,7 +704,7 @@ void main() {
       expect(rests.single.restBeforeSec, closeTo(300, 1));
     });
 
-    test('без растра использует покрытие раздела', () {
+    test('без разбора трек остаётся неразобранным', () {
       final parsed = parseTrackContent(
         content: _gpx(),
         withCandidates: false,
@@ -712,13 +712,14 @@ void main() {
       final built = buildCalibrationTrack(
         id: 'a',
         name: 'flat.gpx',
-        scenario: CalibrationScenario.grass,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
       );
 
       final track = built.track!;
       expect(track.classifiedShare, 0);
-      expect(track.classes.keys, [SurfaceType.grass]);
+      expect(track.hasAutoSurface, isFalse);
+      expect(track.classes.keys, [SurfaceType.unknown]);
     });
 
     test('приводит темп к эталону — трейловым кроссовкам', () {
@@ -729,14 +730,14 @@ void main() {
       final trail = buildCalibrationTrack(
         id: 't',
         name: 'trail.gpx',
-        scenario: CalibrationScenario.city,
+        kind: CalibrationTrackKind.asphalt,
         parsed: parsed,
         shoe: ShoeKind.trail,
       ).track!;
       final road = buildCalibrationTrack(
         id: 'r',
         name: 'road.gpx',
-        scenario: CalibrationScenario.city,
+        kind: CalibrationTrackKind.asphalt,
         parsed: parsed,
         shoe: ShoeKind.road,
       ).track!;
@@ -753,18 +754,27 @@ void main() {
         content: _gpx(),
         withCandidates: false,
       ).parsed!;
+      const mudRun = SurfaceRun(
+        startM: 0,
+        endM: 100000,
+        type: SurfaceType.mud,
+        wetness: Wetness.saturated,
+        confidence: 1,
+      );
       final road = buildCalibrationTrack(
         id: 'r',
         name: 'mud.gpx',
-        scenario: CalibrationScenario.mud,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
+        surfaceRuns: const [mudRun],
         shoe: ShoeKind.road,
       ).track!;
       final trail = buildCalibrationTrack(
         id: 't',
         name: 'mud.gpx',
-        scenario: CalibrationScenario.mud,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
+        surfaceRuns: const [mudRun],
         shoe: ShoeKind.trail,
       ).track!;
 
@@ -786,7 +796,7 @@ void main() {
 
       final track = built.track!;
       final actual = 8789 / 21.61;
-      expect(track.scenario, CalibrationScenario.city);
+      expect(track.kind, CalibrationTrackKind.asphalt);
       expect(track.movingKm, closeTo(21.61, 1e-9));
       expect(track.timedPaceSecPerKm, closeTo(actual, 1e-6));
       expect(track.flatPaceSecPerKm, closeTo(actual / 0.95, 1e-6));
@@ -839,7 +849,7 @@ void main() {
       final built = buildCalibrationTrack(
         id: 'a',
         name: 'no-time.gpx',
-        scenario: CalibrationScenario.dirtDry,
+        kind: CalibrationTrackKind.trail,
         parsed: parsed,
       );
       expect(built.track, isNull);
@@ -852,7 +862,7 @@ void main() {
       final profile = FactorProfile.defaults();
       final neutral = _track(
         id: 'city',
-        scenario: CalibrationScenario.city,
+        kind: CalibrationTrackKind.asphalt,
         classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
       );
       final road = neutral.withShoe(ShoeKind.road, profile);
@@ -876,7 +886,7 @@ void main() {
     test('старые записи без обуви читаются как нейтральные', () {
       final json = _track(
         id: 'old',
-        scenario: CalibrationScenario.city,
+        kind: CalibrationTrackKind.asphalt,
         overallPace: 300,
       ).toJson();
       json.remove('shoe');
@@ -891,13 +901,13 @@ void main() {
       final report = CalibrationEngine.fit([
         _track(
           id: 'city',
-          scenario: CalibrationScenario.city,
+          kind: CalibrationTrackKind.asphalt,
           classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
         ),
         _track(
           id: 'dirt',
-          scenario: CalibrationScenario.dirtDry,
-          overallPace: 330,
+          kind: CalibrationTrackKind.trail,
+          classes: {SurfaceType.dirt: (km: 10, pace: 330)},
         ),
       ]);
 
@@ -908,19 +918,16 @@ void main() {
       expect(dirt.quality, CalibrationQuality.rough);
     });
 
-    test('грубое сравнение с городом уступает внутритрековому', () {
+    test('внутритрековая оценка показывается альтернативой', () {
       final report = CalibrationEngine.fit([
         _track(
-          id: 'a',
-          scenario: CalibrationScenario.city,
-          classes: {
-            SurfaceType.asphalt: (km: 5, pace: 300),
-            SurfaceType.dirt: (km: 5, pace: 330),
-          },
+          id: 'city',
+          kind: CalibrationTrackKind.asphalt,
+          classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
         ),
         _track(
-          id: 'b',
-          scenario: CalibrationScenario.dirtDry,
+          id: 'mixed',
+          kind: CalibrationTrackKind.trail,
           classes: {
             SurfaceType.asphalt: (km: 5, pace: 310),
             SurfaceType.dirt: (km: 5, pace: 341),
@@ -930,12 +937,11 @@ void main() {
 
       final dirt = report.factors.single;
       expect(dirt.surface, SurfaceType.dirt);
-      // Внутри трека больше данных, а baseline на одном треке грубый.
-      expect(dirt.factor, closeTo(1.10, 0.02));
-      expect(dirt.method, CalibrationMethod.withinTrack);
+      expect(dirt.factor, closeTo(341 / 300, 0.02));
+      expect(dirt.method, CalibrationMethod.baseline);
       expect(dirt.alternative, isNotNull);
-      expect(dirt.alternative!.factor, closeTo(341 / 300, 0.02));
-      expect(dirt.alternative!.method, CalibrationMethod.baseline);
+      expect(dirt.alternative!.factor, closeTo(341 / 310, 0.02));
+      expect(dirt.alternative!.method, CalibrationMethod.withinTrack);
     });
 
     test('сильное сравнение с городом остаётся основным', () {
@@ -943,7 +949,7 @@ void main() {
         for (var i = 0; i < 3; i++)
           _track(
             id: 'city$i',
-            scenario: CalibrationScenario.city,
+            kind: CalibrationTrackKind.asphalt,
             classes: {
               SurfaceType.asphalt: (km: 5, pace: 300),
               SurfaceType.dirt: (km: 5, pace: 330 + i.toDouble()),
@@ -952,7 +958,7 @@ void main() {
         for (var i = 0; i < 3; i++)
           _track(
             id: 'dirt$i',
-            scenario: CalibrationScenario.dirtDry,
+            kind: CalibrationTrackKind.trail,
             classes: {
               SurfaceType.asphalt: (km: 5, pace: 310),
               SurfaceType.dirt: (km: 5, pace: 341 + i.toDouble()),
@@ -971,21 +977,21 @@ void main() {
       final report = CalibrationEngine.fit([
         _track(
           id: 'city',
-          scenario: CalibrationScenario.city,
-          classes: {
-            SurfaceType.asphalt: (km: 5, pace: 300),
-            SurfaceType.dirt: (km: 5, pace: 330),
-          },
+          kind: CalibrationTrackKind.asphalt,
+          classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
         ),
         _track(
-          id: 'dirt',
-          scenario: CalibrationScenario.dirtDry,
-          overallPace: 400,
+          id: 'mixed',
+          kind: CalibrationTrackKind.trail,
+          classes: {
+            SurfaceType.asphalt: (km: 5, pace: 330),
+            SurfaceType.dirt: (km: 5, pace: 363),
+          },
         ),
       ]);
 
       final dirt = report.factors.single;
-      expect(dirt.factor, closeTo(400 / 300, 0.01));
+      expect(dirt.factor, closeTo(363 / 300, 0.01));
       expect(dirt.method, CalibrationMethod.baseline);
       expect(dirt.alternative, isNotNull);
       expect(dirt.alternative!.factor, closeTo(1.10, 0.02));
@@ -996,12 +1002,12 @@ void main() {
       final report = CalibrationEngine.fit([
         _track(
           id: 'city',
-          scenario: CalibrationScenario.city,
+          kind: CalibrationTrackKind.asphalt,
           classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
         ),
         _track(
           id: 'mud',
-          scenario: CalibrationScenario.mud,
+          kind: CalibrationTrackKind.trail,
           classes: {
             SurfaceType.asphalt: (km: 5, pace: 330),
             SurfaceType.mud: (km: 10, pace: 400),
@@ -1021,17 +1027,19 @@ void main() {
       final report = CalibrationEngine.fit([
         _track(
           id: 'city',
-          scenario: CalibrationScenario.city,
+          kind: CalibrationTrackKind.asphalt,
           classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
         ),
         _track(
           id: 'dirt',
-          scenario: CalibrationScenario.dirtDry,
-          overallPace: 330,
+          kind: CalibrationTrackKind.trail,
+          classes: {SurfaceType.dirt: (km: 10, pace: 330)},
         ),
       ]);
 
-      expect(report.factors.single.method, CalibrationMethod.baseline);
+      final factor = report.factors.single;
+      expect(factor.method, CalibrationMethod.baseline);
+      expect(factor.alternative, isNull);
     });
 
     test('снежная кривая калибруется по снежным корзинам', () {
@@ -1042,12 +1050,12 @@ void main() {
       final report = CalibrationEngine.fit([
         _track(
           id: 'city',
-          scenario: CalibrationScenario.city,
+          kind: CalibrationTrackKind.asphalt,
           classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
         ),
         _track(
           id: 'snow',
-          scenario: CalibrationScenario.snow,
+          kind: CalibrationTrackKind.trail,
           overallPace: snowPace,
           km: 4,
           snowBins: [
@@ -1087,12 +1095,12 @@ void main() {
       final report = CalibrationEngine.fit([
         _track(
           id: 'city',
-          scenario: CalibrationScenario.city,
+          kind: CalibrationTrackKind.asphalt,
           classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
         ),
         _track(
           id: 'snow',
-          scenario: CalibrationScenario.snow,
+          kind: CalibrationTrackKind.trail,
           overallPace: snowPace,
           km: 4,
           snowBins: [
@@ -1111,23 +1119,21 @@ void main() {
       expect(curve.proposed.at(-8), lessThanOrEqualTo(20.0));
     });
 
-    test('снежная кривая без корзин просит переимпорт', () {
+    test('трек без снежных корзин не строит снежную кривую', () {
       final report = CalibrationEngine.fit([
         _track(
           id: 'city',
-          scenario: CalibrationScenario.city,
+          kind: CalibrationTrackKind.asphalt,
           classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
         ),
         _track(
           id: 'old-snow',
-          scenario: CalibrationScenario.snow,
-          overallPace: 400,
+          kind: CalibrationTrackKind.trail,
+          classes: {SurfaceType.dirt: (km: 10, pace: 400)},
         ),
       ]);
 
-      expect(report.snowCurve, isNotNull);
-      expect(report.snowCurve!.applicable, isFalse);
-      expect(report.snowCurve!.note, contains('переимпортировать'));
+      expect(report.snowCurve, isNull);
     });
 
     test('withSnowTempCoeff меняет только кривую снега', () {
@@ -1140,34 +1146,16 @@ void main() {
       expect(next.surface[SurfaceType.dirt], profile.surface[SurfaceType.dirt]);
     });
 
-    test('горный трек даёт проверку GAP, но не коэффициент', () {
-      final report = CalibrationEngine.fit([
-        _track(
-          id: 'city',
-          scenario: CalibrationScenario.city,
-          classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
-        ),
-        _track(
-          id: 'mountains',
-          scenario: CalibrationScenario.mountains,
-          overallPace: 360,
-        ),
-      ]);
-
-      expect(report.factors, isEmpty);
-      expect(report.checks.single.ratio, closeTo(1.20, 0.001));
-    });
-
     test('ручной результат не участвует в коэффициентах', () {
       final report = CalibrationEngine.fit([
         _track(
           id: 'city',
-          scenario: CalibrationScenario.city,
+          kind: CalibrationTrackKind.asphalt,
           classes: {SurfaceType.asphalt: (km: 10, pace: 300)},
         ),
         _track(
           id: 'manual',
-          scenario: CalibrationScenario.dirtDry,
+          kind: CalibrationTrackKind.trail,
           overallPace: 500,
           referenceOnly: true,
         ),
@@ -1180,21 +1168,17 @@ void main() {
 
     test('без города возвращает подсказку', () {
       final report = CalibrationEngine.fit([
-        _track(
-          id: 'dirt',
-          scenario: CalibrationScenario.dirtDry,
-          overallPace: 330,
-        ),
+        _track(id: 'dirt', kind: CalibrationTrackKind.trail, overallPace: 330),
       ]);
       expect(report.factors, isEmpty);
-      expect(report.warning, contains('городской'));
+      expect(report.warning, contains('асфальт'));
     });
   });
 
   test('CalibrationTrack переживает JSON', () {
     final track = _track(
       id: 'a',
-      scenario: CalibrationScenario.mud,
+      kind: CalibrationTrackKind.trail,
       classes: {
         SurfaceType.mud: (km: 3, pace: 400),
         SurfaceType.dirt: (km: 2, pace: 350),
@@ -1203,7 +1187,7 @@ void main() {
     final withTimed = CalibrationTrack(
       id: track.id,
       name: track.name,
-      scenario: track.scenario,
+      kind: track.kind,
       totalKm: track.totalKm,
       movingKm: track.movingKm,
       ascentM: track.ascentM,
@@ -1215,7 +1199,7 @@ void main() {
     );
     final restored = CalibrationTrack.tryFromJson(withTimed.toJson())!;
     expect(restored.id, withTimed.id);
-    expect(restored.scenario, withTimed.scenario);
+    expect(restored.kind, withTimed.kind);
     expect(restored.movingKm, closeTo(withTimed.movingKm, 1e-9));
     expect(restored.timedPaceSecPerKm, closeTo(390, 1e-9));
     expect(
@@ -1233,7 +1217,7 @@ void main() {
     final track = CalibrationTrack(
       id: 'a',
       name: 'a.gpx',
-      scenario: CalibrationScenario.city,
+      kind: CalibrationTrackKind.asphalt,
       totalKm: 10,
       movingKm: 9.5,
       gapKm: 15,
@@ -1258,7 +1242,7 @@ void main() {
   test('ручной результат переживает JSON', () {
     final track = _track(
       id: 'manual',
-      scenario: CalibrationScenario.dirtDry,
+      kind: CalibrationTrackKind.trail,
       overallPace: 400,
       referenceOnly: true,
     );
@@ -1272,7 +1256,7 @@ void main() {
     final track = CalibrationTrack(
       id: 'a',
       name: 'a.gpx',
-      scenario: CalibrationScenario.city,
+      kind: CalibrationTrackKind.asphalt,
       totalKm: 21.1,
       movingKm: 21,
       ascentM: 10,

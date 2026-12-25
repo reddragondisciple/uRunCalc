@@ -52,12 +52,12 @@ CalibrationTrack _track({
   double? finishLon,
   String? city,
   bool referenceOnly = false,
-  CalibrationScenario scenario = CalibrationScenario.dirtDry,
+  CalibrationTrackKind kind = CalibrationTrackKind.trail,
 }) {
   return CalibrationTrack(
     id: id,
     name: id,
-    scenario: scenario,
+    kind: kind,
     totalKm: km,
     movingKm: km,
     ascentM: ascent,
@@ -84,7 +84,7 @@ void main() {
       CalibrationTrack(
         id: 'manual',
         name: 'manual',
-        scenario: CalibrationScenario.snow,
+        kind: CalibrationTrackKind.trail,
         totalKm: 40,
         movingKm: 40,
         ascentM: 455,
@@ -476,7 +476,7 @@ void main() {
     final track = CalibrationTrack(
       id: 'seg',
       name: 'seg',
-      scenario: CalibrationScenario.city,
+      kind: CalibrationTrackKind.asphalt,
       totalKm: 10,
       movingKm: 10,
       ascentM: 0,
@@ -719,7 +719,7 @@ void main() {
     final track = CalibrationTrack(
       id: 'env',
       name: 'env',
-      scenario: CalibrationScenario.dirtDry,
+      kind: CalibrationTrackKind.trail,
       totalKm: 40,
       movingKm: 40,
       ascentM: 300,
@@ -744,7 +744,7 @@ void main() {
     CalibrationTrack withAscent(double? model) => CalibrationTrack(
       id: 'asc',
       name: 'asc',
-      scenario: CalibrationScenario.dirtDry,
+      kind: CalibrationTrackKind.trail,
       totalKm: 30,
       movingKm: 30,
       ascentM: 260,
@@ -765,7 +765,7 @@ void main() {
     final withModel = CalibrationTrack(
       id: track.id,
       name: track.name,
-      scenario: track.scenario,
+      kind: track.kind,
       totalKm: 30,
       movingKm: 30,
       ascentM: 300,
@@ -816,7 +816,7 @@ void main() {
           CalibrationTrack(
             id: id,
             name: id,
-            scenario: CalibrationScenario.dirtDry,
+            kind: CalibrationTrackKind.trail,
             totalKm: 30,
             movingKm: 30,
             ascentM: 300,

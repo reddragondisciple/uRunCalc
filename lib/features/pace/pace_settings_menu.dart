@@ -139,22 +139,16 @@ class PaceSettingsMenu {
               child: const Text(AppStrings.paceSettingsFactors),
             ),
             SimpleDialogOption(
-              key: const ValueKey('pace-settings-calibration'),
-              onPressed: () =>
-                  Navigator.pop(dialogContext, PaceSettingsChoice.calibration),
-              child: const Text(AppStrings.paceSettingsCalibration),
-            ),
-            SimpleDialogOption(
-              key: const ValueKey('pace-settings-personal-model'),
+              key: const ValueKey('pace-settings-personal-tracks'),
               onPressed: () => Navigator.pop(
                 dialogContext,
-                PaceSettingsChoice.personalModel,
+                PaceSettingsChoice.personalTracks,
               ),
               child: const Row(
                 children: [
-                  Icon(Icons.insights_outlined),
+                  Icon(Icons.directions_run_outlined),
                   SizedBox(width: 8),
-                  Expanded(child: Text(AppStrings.paceSettingsPersonalModel)),
+                  Expanded(child: Text(AppStrings.paceSettingsPersonalTracks)),
                 ],
               ),
             ),
@@ -277,10 +271,8 @@ class PaceSettingsMenu {
         await actions.onShoes();
       case PaceSettingsChoice.factors:
         await actions.onFactors();
-      case PaceSettingsChoice.calibration:
-        await actions.onCalibration();
-      case PaceSettingsChoice.personalModel:
-        await actions.onPersonalModel?.call();
+      case PaceSettingsChoice.personalTracks:
+        await actions.onPersonalTracks();
       case PaceSettingsChoice.nutrition:
         await actions.onNutrition();
       case PaceSettingsChoice.cache:
@@ -329,8 +321,7 @@ enum PaceSettingsChoice {
   weather,
   shoes,
   factors,
-  calibration,
-  personalModel,
+  personalTracks,
   nutrition,
   cache,
   backup,
@@ -371,9 +362,8 @@ class PaceSettingsActions {
     required this.onWeather,
     required this.onShoes,
     required this.onFactors,
-    required this.onCalibration,
+    required this.onPersonalTracks,
     required this.onNutrition,
-    this.onPersonalModel,
     this.onLoadCheckpoints,
     this.onLoadPlaces,
     this.onBackup,
@@ -391,11 +381,8 @@ class PaceSettingsActions {
   final Future<void> Function() onWeather;
   final Future<void> Function() onShoes;
   final Future<void> Function() onFactors;
-  final Future<void> Function() onCalibration;
+  final Future<void> Function() onPersonalTracks;
   final Future<void> Function() onNutrition;
-
-  /// Личная модель по трекам. Необязательна: меню используют и без неё.
-  final Future<void> Function()? onPersonalModel;
 
   /// Загрузка отдельных файлов точек. Необязательны, чтобы старые вызовы
   /// меню (и тесты) продолжали работать без правок.

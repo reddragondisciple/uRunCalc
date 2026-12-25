@@ -36,8 +36,7 @@ PaceSettingsActions _actions({
   VoidCallback? onWeather,
   VoidCallback? onShoes,
   VoidCallback? onFactors,
-  VoidCallback? onCalibration,
-  VoidCallback? onPersonalModel,
+  VoidCallback? onPersonalTracks,
   VoidCallback? onMap,
   VoidCallback? onRecalculatePlan,
   VoidCallback? onNutrition,
@@ -82,14 +81,9 @@ PaceSettingsActions _actions({
     onFactors: () async {
       onFactors?.call();
     },
-    onCalibration: () async {
-      onCalibration?.call();
+    onPersonalTracks: () async {
+      onPersonalTracks?.call();
     },
-    onPersonalModel: onPersonalModel == null
-        ? null
-        : () async {
-            onPersonalModel.call();
-          },
     onNutrition: () async {
       onNutrition?.call();
     },
@@ -326,7 +320,7 @@ void main() {
       actions: _actions(
         onColumns: () => columns = true,
         onRecalculatePlan: () => recalculated = true,
-        onCalibration: () => calibration = true,
+        onPersonalTracks: () => calibration = true,
       ),
     );
 
@@ -340,7 +334,7 @@ void main() {
       actions: _actions(
         onColumns: () => columns = true,
         onRecalculatePlan: () => recalculated = true,
-        onCalibration: () => calibration = true,
+        onPersonalTracks: () => calibration = true,
       ),
     );
     await tester.tap(
@@ -355,31 +349,16 @@ void main() {
       actions: _actions(
         onColumns: () => columns = true,
         onRecalculatePlan: () => recalculated = true,
-        onCalibration: () => calibration = true,
+        onPersonalTracks: () => calibration = true,
       ),
     );
     final calibrationItem = find.byKey(
-      const ValueKey('pace-settings-calibration'),
+      const ValueKey('pace-settings-personal-tracks'),
     );
     await tester.ensureVisible(calibrationItem);
     await tester.tap(calibrationItem);
     await tester.pumpAndSettle();
     expect(calibration, isTrue);
-  });
-
-  testWidgets('personal model opens from the gear menu', (tester) async {
-    var opened = false;
-    await _pumpMenu(
-      tester,
-      state: state,
-      actions: _actions(onPersonalModel: () => opened = true),
-    );
-
-    final item = find.byKey(const ValueKey('pace-settings-personal-model'));
-    await tester.ensureVisible(item);
-    await tester.tap(item);
-    await tester.pumpAndSettle();
-    expect(opened, isTrue);
   });
 
   testWidgets('mountain item reports the new state', (tester) async {

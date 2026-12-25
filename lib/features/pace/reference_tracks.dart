@@ -500,7 +500,10 @@ ReferenceModelResult? fitReferenceModel({
 /// иначе погода цели умножилась бы поверх погоды, уже вшитой в её темп.
 /// Ручной результат и трек без классов нормировать нечего.
 bool hasWeatherForModel(CalibrationTrack track) {
-  return track.referenceOnly ||
+  // Асфальтовый эталон и ручной результат считаются сухим асфальтом:
+  // погоды в их ровном темпе нет, цель добавит её сама.
+  return track.isAsphalt ||
+      track.referenceOnly ||
       track.classes.isEmpty ||
       track.hasWeatherNormalization;
 }
@@ -623,21 +626,9 @@ ReferenceSample? referenceSampleFromTrack(
     }
   }
 
-  final shares = <SurfaceType, double>{};
-  if (!track.referenceOnly) {
-    var total = 0.0;
-    for (final entry in track.classes.entries) {
-      total += entry.value.distanceM;
-    }
-    if (total > 0) {
-      for (final entry in track.classes.entries) {
-        shares[entry.key] = entry.value.distanceM / total;
-      }
-    } else {
-      final surface = track.scenario.targetSurface;
-      if (surface != null) shares[surface] = 1;
-    }
-  }
+  final shares = track.referenceOnly
+      ? const <SurfaceType, double>{}
+      : track.surfaceShares;
 
   // Время приводим тем же множителем, что и темп: покрытие, погода и обувь.
   // Иначе km-effort учит «сырые» часы, а flat — нормированный темп, и их
@@ -657,7 +648,7 @@ ReferenceSample? referenceSampleFromTrack(
     maxEleM: track.maxEleM,
     surfaceShares: shares,
     gapKm: track.gapKm,
-    isAsphalt: track.scenario == CalibrationScenario.city,
+    isAsphalt: track.isAsphalt,
     startLat: track.startLat,
     startLon: track.startLon,
     place: track.city ?? track.region,
@@ -738,10 +729,11 @@ List<ReferenceTrackInfo> referenceTrackInfos({
   required List<CalibrationTrack> tracks,
   required FactorProfile profile,
   required ReferenceTarget target,
+  bool includeDnf = false,
 }) {
   final infos = <ReferenceTrackInfo>[];
   for (final track in tracks) {
-    if (track.isDnf) continue;
+    if (track.isDnf && !includeDnf) continue;
     final sample = referenceSampleFromTrack(track, profile);
     if (sample == null) continue;
     infos.add(
@@ -839,7 +831,6 @@ double? _shoeIncludedFlatPace(CalibrationTrack track, FactorProfile profile) {
     if (aggregate.distanceM <= 0 || aggregate.flatSec <= 0) continue;
     final divisor = calibrationShoeFactor(
       shoe: track.shoe,
-      scenario: track.scenario,
       surface: entry.key,
       profile: profile,
     );

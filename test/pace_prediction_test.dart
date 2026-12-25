@@ -8,7 +8,7 @@ import 'package:ultra_run_calc/features/pace/pace_prediction.dart';
 
 CalibrationTrack _track({
   required String name,
-  required CalibrationScenario scenario,
+  required CalibrationTrackKind kind,
   required double km,
   required double pace,
   Map<SurfaceType, CalibrationAggregate> classes = const {},
@@ -17,7 +17,7 @@ CalibrationTrack _track({
   return CalibrationTrack(
     id: name,
     name: name,
-    scenario: scenario,
+    kind: kind,
     totalKm: km,
     movingKm: km,
     ascentM: 0,
@@ -44,7 +44,7 @@ void main() {
     final tracks = [
       _track(
         name: 'trail',
-        scenario: CalibrationScenario.dirtDry,
+        kind: CalibrationTrackKind.trail,
         km: 30,
         pace: 420,
       ),
@@ -59,7 +59,7 @@ void main() {
     final tracks = [
       _track(
         name: 'city',
-        scenario: CalibrationScenario.city,
+        kind: CalibrationTrackKind.asphalt,
         km: 10,
         pace: 300,
       ),
@@ -86,13 +86,13 @@ void main() {
     final tracks = [
       _track(
         name: 'city10',
-        scenario: CalibrationScenario.city,
+        kind: CalibrationTrackKind.asphalt,
         km: 10,
         pace: 300,
       ),
       _track(
         name: 'city20',
-        scenario: CalibrationScenario.city,
+        kind: CalibrationTrackKind.asphalt,
         km: 20,
         pace: 300,
       ),
@@ -116,7 +116,7 @@ void main() {
       tracks.add(
         _track(
           name: 'city${km.toInt()}',
-          scenario: CalibrationScenario.city,
+          kind: CalibrationTrackKind.asphalt,
           km: km,
           pace: time / km,
         ),
@@ -137,13 +137,13 @@ void main() {
     final asphalt = [
       _track(
         name: 'city10',
-        scenario: CalibrationScenario.city,
+        kind: CalibrationTrackKind.asphalt,
         km: 10,
         pace: 300,
       ),
       _track(
         name: 'city20',
-        scenario: CalibrationScenario.city,
+        kind: CalibrationTrackKind.asphalt,
         km: 20,
         pace: 300,
       ),
@@ -158,7 +158,7 @@ void main() {
         ...asphalt,
         _track(
           name: 'trail60',
-          scenario: CalibrationScenario.dirtDry,
+          kind: CalibrationTrackKind.trail,
           km: 60,
           pace: 520,
         ),
@@ -182,13 +182,13 @@ void main() {
       tracks: [
         _track(
           name: 'city30',
-          scenario: CalibrationScenario.city,
+          kind: CalibrationTrackKind.asphalt,
           km: 30,
           pace: 300,
         ),
         _track(
           name: 'trail20',
-          scenario: CalibrationScenario.dirtDry,
+          kind: CalibrationTrackKind.trail,
           km: 20,
           pace: 500,
         ),
@@ -203,7 +203,7 @@ void main() {
   test('приведение трейла к асфальту по классам покрытия', () {
     final track = _track(
       name: 'trail',
-      scenario: CalibrationScenario.dirtDry,
+      kind: CalibrationTrackKind.trail,
       km: 10,
       pace: 600,
       classes: const {
@@ -218,7 +218,7 @@ void main() {
   test('множитель окружения нормализует трейл к сухому асфальту', () {
     final track = _track(
       name: 'snow',
-      scenario: CalibrationScenario.snow,
+      kind: CalibrationTrackKind.trail,
       km: 10,
       pace: 900,
       classes: const {
@@ -236,7 +236,7 @@ void main() {
   test('без классов берётся покрытие сценария', () {
     final track = _track(
       name: 'trail',
-      scenario: CalibrationScenario.dirtDry,
+      kind: CalibrationTrackKind.trail,
       km: 10,
       pace: 600,
     );
@@ -250,13 +250,13 @@ void main() {
       tracks: [
         _track(
           name: 'city10',
-          scenario: CalibrationScenario.city,
+          kind: CalibrationTrackKind.asphalt,
           km: 10,
           pace: 300,
         ),
         _track(
           name: 'city15',
-          scenario: CalibrationScenario.city,
+          kind: CalibrationTrackKind.asphalt,
           km: 15,
           pace: 305,
         ),
@@ -273,13 +273,13 @@ void main() {
       tracks: [
         _track(
           name: 'city10',
-          scenario: CalibrationScenario.city,
+          kind: CalibrationTrackKind.asphalt,
           km: 10,
           pace: 300,
         ),
         _track(
           name: 'city15',
-          scenario: CalibrationScenario.city,
+          kind: CalibrationTrackKind.asphalt,
           km: 15,
           pace: 305,
         ),
