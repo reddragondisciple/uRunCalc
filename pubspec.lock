@@ -909,10 +909,10 @@ packages:
     dependency: "direct main"
     description:
       name: tiff
-      sha256: "98803a1af4d1123c47ed25a773db1b87cf4934ec91b1fa23ff62ccb2d2db59e5"
+      sha256: "9c8516d6ed819b00ebf510e0475bb7565a33e4e213f6b1d2c60c475d13219101"
       url: "https://pub.dev"
     source: hosted
-    version: "1.1.0"
+    version: "2.0.0"
   timezone:
     dependency: "direct main"
     description:
