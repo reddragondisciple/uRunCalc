@@ -86,6 +86,32 @@ class PaceSettingsMenu {
               ),
             ),
             SimpleDialogOption(
+              key: const ValueKey('pace-settings-race-live'),
+              onPressed: state.hasDistance
+                  ? () => Navigator.pop(
+                      dialogContext,
+                      PaceSettingsChoice.raceLive,
+                    )
+                  : null,
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.leaderboard_outlined,
+                    color: state.hasDistance ? null : Colors.grey,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      AppStrings.paceSettingsRaceLive,
+                      style: state.hasDistance
+                          ? null
+                          : const TextStyle(color: Colors.grey),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SimpleDialogOption(
               key: const ValueKey('pace-settings-mountain'),
               onPressed: () => Navigator.pop(
                 dialogContext,
@@ -263,6 +289,8 @@ class PaceSettingsMenu {
         await actions.onTrackSlot();
       case PaceSettingsChoice.map:
         await actions.onMap();
+      case PaceSettingsChoice.raceLive:
+        await actions.onRaceLive?.call();
       case PaceSettingsChoice.surface:
         await actions.onSurface();
       case PaceSettingsChoice.weather:
@@ -317,6 +345,7 @@ enum PaceSettingsChoice {
   loadPlaces,
   trackSlot,
   map,
+  raceLive,
   surface,
   weather,
   shoes,
@@ -334,6 +363,7 @@ class PaceSettingsState {
     required this.mountainMode,
     required this.activeSlotLabel,
     this.hasTrack = false,
+    this.hasDistance = true,
     this.surfaceEnabled = false,
     this.weatherEnabled = false,
     this.shoesEnabled = false,
@@ -344,6 +374,9 @@ class PaceSettingsState {
 
   /// Есть ли загруженный трек для пункта «Карта трека».
   final bool hasTrack;
+
+  /// Выбрана ли реальная дистанция для привязки онлайн-результатов.
+  final bool hasDistance;
   final bool surfaceEnabled;
   final bool weatherEnabled;
   final bool shoesEnabled;
@@ -369,6 +402,7 @@ class PaceSettingsActions {
     this.onBackup,
     this.onCache,
     this.onTour,
+    this.onRaceLive,
   });
 
   final Future<void> Function() onColumns;
@@ -397,4 +431,7 @@ class PaceSettingsActions {
 
   /// Запуск обучающего тура. Необязателен: меню используют и без него.
   final Future<void> Function()? onTour;
+
+  /// Онлайн-результаты RaceResult. Необязательны для старых вызовов меню.
+  final Future<void> Function()? onRaceLive;
 }

@@ -48,6 +48,7 @@ PaceSettingsActions _actions({
   VoidCallback? onBackup,
   VoidCallback? onCache,
   VoidCallback? onTour,
+  VoidCallback? onRaceLive,
   void Function(bool enabled)? onMountain,
 }) {
   return PaceSettingsActions(
@@ -111,6 +112,11 @@ PaceSettingsActions _actions({
         ? null
         : () async {
             onTour.call();
+          },
+    onRaceLive: onRaceLive == null
+        ? null
+        : () async {
+            onRaceLive.call();
           },
   );
 }
@@ -253,6 +259,44 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(nutrition, isTrue);
+  });
+
+  testWidgets('race live item calls its action', (tester) async {
+    var raceLive = false;
+    await _pumpMenu(
+      tester,
+      state: state,
+      actions: _actions(onRaceLive: () => raceLive = true),
+    );
+
+    expect(find.text(AppStrings.paceSettingsRaceLive), findsOneWidget);
+    final item = find.byKey(const ValueKey('pace-settings-race-live'));
+    await tester.ensureVisible(item);
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+
+    expect(raceLive, isTrue);
+  });
+
+  testWidgets('race live item is disabled without a distance', (tester) async {
+    var raceLive = false;
+    await _pumpMenu(
+      tester,
+      state: const PaceSettingsState(
+        mountainMode: false,
+        activeSlotLabel: 'Основной',
+        hasDistance: false,
+      ),
+      actions: _actions(onRaceLive: () => raceLive = true),
+    );
+
+    final item = find.byKey(const ValueKey('pace-settings-race-live'));
+    await tester.ensureVisible(item);
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.paceSettingsRaceLive), findsOneWidget);
+    expect(raceLive, isFalse);
   });
 
   testWidgets('deferred stubs are removed from the gear menu', (tester) async {

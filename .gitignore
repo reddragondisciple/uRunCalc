@@ -1,5 +1,7 @@
 # Личные GPX-треки в корне не коммитим: тесты используют test/fixtures/*.gpx
 /*.gpx
+# Локальные памятки с доступами и неофициальными API (например UFIN)
+docs/*.local.md
 # Miscellaneous
 *.class
 *.log

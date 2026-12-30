@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Epreuve nom="City Trail Test 2026" dates="1 ноября 2026 г." dt1="2026-11-01" dt2="2026-11-01" etapeActive="1" idLive="69292">
+  <Parcours>
+    <Pcs nom="Boss" distance="34900" />
+    <Pcs nom="Medium" distance="12100" />
+  </Parcours>
+  <Etapes>
+    <Etape type="0" distance="0" chrono="0" nbTours="1">
+      <Engages>
+        <E d="101" n="ИВАНОВ Иван" x="M" p="Boss" a="1990" ca="M40" />
+        <E d="102" n="ПЕТРОВ Пётр" x="M" p="Boss" a="1985" ca="M40" />
+        <E d="103" n="СИДОРОВА Анна" x="F" p="Boss" a="1992" />
+        <E d="104" n="СОШЕДШИЙ Бегун" x="M" p="Boss" a="1980" />
+        <E d="105" n="ДИСКВАЛИФИЦИРОВАННЫЙ" x="M" p="Boss" a="1981" />
+        <E d="106" np="1" n="НЕ СТАРТОВАЛ" x="M" p="Boss" a="1982" />
+        <E d="201" n="СРЕДНИЙ Бегун" x="M" p="Medium" a="1995" />
+        <E d="202" n="СРЕДНЯЯ Бегунья" x="F" p="Medium" a="1996" ca="Ж45+" />
+      </Engages>
+      <Pointages>
+        <Pointage id="0" nom="Гришино" dist="0" lt="56.22338" lg="37.66458" />
+        <Pointage id="4" nom="ПреФИНИШ" dist="0" lt="56.28034" lg="37.60793" />
+      </Pointages>
+      <Resultats>
+        <R d="101" t="02h00'00" re="01h59'59" b="12h00'00,000" p0="00h10'00" pb0="10h10'00,000" p4="01h58'00" pb4="11h58'00,000" />
+        <R d="102" t="02h05'00" re="02h04'59" b="12h05'00,000" g="+05:00" p0="00h11'00" pb0="10h11'00,000" p4="02h03'00" pb4="12h03'00,000" />
+        <R d="103" t="02h10'00" re="02h10'00" b="12h10'00,000" g="+10:00" />
+        <R d="104" t="Сошёл" tr="4" p0="00h20'00" pb0="10h20'00,000" />
+        <R d="105" t="Дисквалифицирован" tr="5" />
+        <R d="201" t="00h50'00" re="00h49'59" b="11h20'00,000" />
+        <R d="202" t="01h00'00" re="00h59'59" b="11h30'00,000" />
+      </Resultats>
+    </Etape>
+  </Etapes>
+</Epreuve>

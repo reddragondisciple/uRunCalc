@@ -41,6 +41,8 @@ import '../map/live_checkpoint.dart';
 import '../map/manual_coverage_overlay.dart';
 import '../map/track_map_data.dart';
 import '../map/track_map_screen.dart';
+import '../race_live/race_live_analysis.dart';
+import '../race_live/race_live_dialog.dart';
 import '../tour/tour_anchor.dart';
 import '../tour/tour_config.dart';
 import '../tour/tour_controller.dart';

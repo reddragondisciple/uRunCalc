@@ -13,6 +13,7 @@ extension _PaceSettingsPart on _PaceViewState {
         mountainMode: _mountainEnabled,
         activeSlotLabel: _activeTrackSlotLabel,
         hasTrack: _mapTrackSlot != null,
+        hasDistance: _controller.selectedDistance != PaceCatalog.noDistance,
         surfaceEnabled: _environment.surfaceEnabled,
         weatherEnabled: _environment.weatherEnabled,
         shoesEnabled: _environment.shoesEnabled,
@@ -27,6 +28,7 @@ extension _PaceSettingsPart on _PaceViewState {
         onLoadPlaces: _loadPlaceLayersFlow,
         onTrackSlot: _chooseTrackSlot,
         onMap: () => _openTrackMap(tourMode: tourActive),
+        onRaceLive: _showRaceLive,
         onSurface: () => _showSurfaceDialog(tourMode: tourActive),
         onWeather: () => _showWeatherDialog(tourMode: tourActive),
         onShoes: _showShoesDialog,
@@ -37,6 +39,25 @@ extension _PaceSettingsPart on _PaceViewState {
         onCache: () => showCacheDialog(context),
         onTour: _startUltraTour,
       ),
+    );
+  }
+
+  /// Онлайн-результаты RaceResult для выбранных мероприятия и дистанции.
+  Future<void> _showRaceLive() async {
+    _hideKeyboard();
+    if (_controller.selectedDistance == PaceCatalog.noDistance) return;
+    final planReference = buildRaceLivePlanReference(
+      planTimes: _planTimes,
+      limitTimes: _tableTimes,
+      distances: _tableDistances,
+      columns: _columns,
+    );
+    await showRaceLiveDialog(
+      context,
+      eventName: _controller.selectedEvent,
+      distanceName: _controller.selectedDistance,
+      finishDistanceKm: _totalTableDistance,
+      planReference: planReference,
     );
   }
 

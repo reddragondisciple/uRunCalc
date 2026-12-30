@@ -226,6 +226,274 @@ class AppStrings {
   static const String paceSettingsNutrition = 'Расчёт воды/гелей';
   static const String paceSettingsBackup = 'Данные и резервная копия';
   static const String paceSettingsCache = 'Кэш и память';
+  static const String paceSettingsRaceLive = 'Онлайн-результаты';
+
+  // Онлайн-результаты RaceResult.
+  static const String raceLiveTitle = 'Онлайн-результаты';
+  static const String raceLiveEventField = 'Ссылка или ID события';
+  static const String raceLiveConnect = 'Подключить';
+  static const String raceLiveChange = 'Изменить';
+  static const String raceLiveContestTitle = 'Дистанция на RaceResult';
+  static const String raceLiveContestHint =
+      'Не удалось однозначно определить дистанцию. Выберите её вручную.';
+  static const String raceLiveBibField = 'Номер участника';
+  static const String raceLiveFriendsField = 'Номера друзей';
+  static const String raceLiveFriendsHint = 'через запятую или пробел';
+  static const String raceLiveRefresh = 'Показать';
+  static const String raceLiveRefreshAgain = 'Обновить';
+  static const String raceLiveLive = 'Live';
+  static const String raceLiveYourPlace = 'Ваше место';
+  static const String raceLiveTop = 'Топ-10';
+  static const String raceLiveAhead = 'Впереди';
+  static const String raceLiveBehind = 'Позади';
+  static const String raceLivePlaceColumn = 'Место';
+  static const String raceLiveBibColumn = '№';
+  static const String raceLiveCpColumn = 'ПП';
+  static const String raceLiveKmColumn = 'Км';
+  static const String raceLiveTimeColumn = 'Время';
+  static const String raceLiveDiffColumn = 'Разница';
+  static const String raceLiveFinish = 'Финиш';
+  static const String raceLiveNoValue = '—';
+  static const String raceLiveNoBib = 'Введите номер участника';
+  static const String raceLiveNotFound =
+      'Номер не найден на выбранной дистанции';
+  static const String raceLiveInvalidEvent =
+      'Не удалось распознать ссылку или ID события';
+  static const String raceLiveErrorNetwork = 'Нет связи с RaceResult';
+  static const String raceLiveErrorTimeout = 'RaceResult не ответил вовремя';
+  static const String raceLiveErrorNoLiveList =
+      'У события нет опубликованного live-списка';
+  static const String raceLiveErrorFormat =
+      'Не удалось разобрать ответ RaceResult';
+  static const String raceLiveErrorHttp = 'RaceResult вернул ошибку';
+  static const String raceLiveEventOver = 'Гонка завершена';
+  static const String raceLiveNotConfigured =
+      'Укажите событие RaceResult, чтобы подключить онлайн-результаты.';
+  static const String raceLiveContestEmpty = 'Дистанции RaceResult не найдены';
+  static const String raceLiveClose = 'Закрыть';
+  static const String raceLiveNoDelta = 'Разница недоступна';
+
+  static String raceLiveCp(int number) => 'CP$number';
+  static String raceLiveLinked(
+    int eventId,
+    String contest, {
+    String source = 'RaceResult',
+  }) => '$source $eventId · $contest';
+  static String raceLiveUpdated(String time) => 'Обновлено: $time';
+  static String raceLiveUserSummary(String bib, String place) =>
+      'Номер $bib · место $place';
+  static String raceLiveErrorHttpStatus(int? status) =>
+      status == null ? raceLiveErrorHttp : '$raceLiveErrorHttp ($status)';
+
+  // Итоги гонки после финиша.
+  static const String raceLiveOpenResults = 'Итоги гонки';
+  static const String raceLiveEditData = 'Изменить данные';
+  static const String raceLiveResultTitle = 'Итоги гонки';
+  static const String raceLiveRefreshData = 'Обновить данные';
+  static const String raceLiveDnf = 'DNF';
+  static const String raceLiveDsq = 'DSQ';
+  static const String raceLivePlaceOverall = 'Абсолют';
+  static const String raceLivePlaceGender = 'Пол';
+  static const String raceLivePlaceCategory = 'Категория';
+  static const String raceLiveChipTime = 'Chip time';
+  static const String raceLiveGunTime = 'Gun time';
+  static const String raceLiveStarted = 'Стартовало';
+  static const String raceLiveFinished = 'Финишировало';
+  static const String raceLiveDnfCount = 'DNF';
+  static const String raceLiveDsqCount = 'DSQ';
+  static const String raceLiveGapWinner = 'Отставание от победителя';
+  static const String raceLiveGapCategory = 'От победителя категории';
+  static const String raceLiveResultNoData = 'Нет данных результатов';
+  static const String raceLiveTrackTitle = 'Трек гонки';
+  static const String raceLiveTrackPrompt =
+      'Загрузите свой GPX-трек, чтобы сохранить его в «Личных треках» и '
+      'получить разбор усталости, стоянок и бэктест.';
+  static const String raceLiveTrackImport = 'Загрузить трек GPX';
+  static const String raceLiveTrackReplace = 'Заменить трек';
+  static const String raceLiveTrackSaved = 'Трек сохранён в «Личных треках»';
+  static const String raceLiveTrackWebUnavailable =
+      'Загрузка GPX недоступна в web-версии.';
+  static const String raceLiveTrackImporting = 'Разбираю трек…';
+  static const String raceLiveTrackImportFailed = 'Не удалось загрузить трек';
+  static const String raceLiveTrackNoSegments =
+      'В треке нет сегментов для анализа — загрузите GPX заново.';
+  static const String raceLiveFatigueTitle = 'Усталость';
+  static const String raceLiveFatigueHint =
+      'Изменение нормированного темпа по дистанции относительно первого '
+      'отрезка, %. Рост — замедление.';
+  static const String raceLiveFatigueEmpty =
+      'Для графика усталости нужен трек с сегментами.';
+  static const String raceLiveStopsTitle = 'Стоянки';
+  static const String raceLiveStopsNone = 'Стоянок от 30 секунд нет';
+  static const String raceLiveStopsTotal = 'Всего на стоянках';
+  static const String raceLiveStopsCount = 'Количество';
+  static const String raceLiveStopsLongest = 'Самая длинная';
+  static const String raceLiveMovingTime = 'Ходовое время';
+  static const String raceLiveElapsedTime = 'Общее время';
+  static const String raceLiveSplitsTitle = 'Раскладка';
+  static const String raceLiveFastestKm = 'Самый быстрый км';
+  static const String raceLiveSlowestKm = 'Самый медленный км';
+  static const String raceLiveFirstHalf = 'Первая половина';
+  static const String raceLiveSecondHalf = 'Вторая половина';
+  static const String raceLiveFade = 'Замедление';
+  static const String raceLiveHrTitle = 'Пульс';
+  static const String raceLiveHrMax = 'Максимальный';
+  static const String raceLiveHrDrift = 'Дрейф';
+  static const String raceLivePlanBacktestTitle = 'План и факт';
+  static const String raceLivePlanEmpty =
+      'План Pace/Ultra для этой дистанции не заполнен.';
+  static const String raceLivePlanPoint = 'ПП';
+  static const String raceLivePlanColumn = 'План';
+  static const String raceLiveFactColumn = 'Факт';
+  static const String raceLivePlanDelta = 'Δ плана';
+  static const String raceLiveLimitColumn = 'Лимит';
+  static const String raceLivePersonalBacktestTitle = 'Бэктест личной модели';
+  static const String raceLivePersonalBacktestEmpty =
+      'Недостаточно личных треков для бэктеста.';
+  static const String raceLivePersonalBacktestHint =
+      'Модель обучена на библиотеке без этой гонки; прогноз пересчитан на '
+      'фактический трек и стоянки.';
+  static const String raceLivePersonalBacktestPredicted = 'Прогноз';
+  static const String raceLivePersonalBacktestActual = 'Факт';
+  static const String raceLivePersonalBacktestError = 'Ошибка';
+  static const String raceLivePersonalBacktestPace = 'Плоский темп';
+  static const String raceLivePersonalBacktestFinish = 'Финиш';
+  static const String raceLiveHistoryTitle = 'Личная история';
+  static const String raceLiveHistoryNoPrevious =
+      'Это первый сохранённый финиш на дистанции.';
+  static const String raceLiveHistoryPersonalBest = 'Личный рекорд!';
+  static const String raceLiveHistoryPreviousBest = 'Лучший результат';
+  static const String raceLiveHistoryFinishes = 'Финишей на дистанции';
+  static const String raceLiveFriendsTitle = 'Друзья';
+  static const String raceLiveConditionsTitle = 'Условия';
+  static const String raceLiveShoes = 'Кроссовки';
+  static const String raceLiveWeather = 'Погода';
+  static const String raceLiveSurface = 'Покрытие';
+  static const String raceLiveSurfaceUnknown = 'покрытие не разобрано';
+  static const String raceLiveStatusFinish = 'Финиш';
+  static const String raceLiveStatusOther = 'Статус';
+
+  static String raceLiveResultGap(String value) => 'Отставание: $value';
+  static String raceLiveSavedTrackName(String name) => 'Трек: $name';
+  static String raceLiveTrackImportError(String detail) =>
+      '$raceLiveTrackImportFailed: $detail';
+  static String raceLiveHrValue(String value) => '$value уд/мин';
+  static String raceLiveDriftValue(String value) => '$value%';
+  static String raceLivePlanDeltaValue(String value) => value;
+  static String raceLivePersonalErrorValue(String value) => value;
+
+  // Экран итогов для скриншота: фон, данные и раскладка.
+  static const String raceLivePosterOpen = 'Подготовить экран для скриншота';
+  static const String raceLivePosterTitle = 'Итоги на фоне';
+  static const String raceLivePosterPrepare = 'Режим скриншота';
+  static const String raceLivePosterPrepareHint =
+      'Элементы управления скроются. Сделайте скриншот, затем нажмите на '
+      'экран, чтобы вернуться.';
+  static const String raceLivePosterBackgroundTab = 'Фон';
+  static const String raceLivePosterDataTab = 'Данные';
+  static const String raceLivePosterViewTab = 'Вид';
+  static const String raceLivePosterPhoto = 'Фото';
+  static const String raceLivePosterMap = 'Карта трека';
+  static const String raceLivePosterPickPhoto = 'Выбрать фото';
+  static const String raceLivePosterChangePhoto = 'Другое фото';
+  static const String raceLivePosterPhotoPickFailed =
+      'Не удалось открыть галерею.';
+  static const String raceLivePosterPhotoTooLarge = 'Фото слишком большое.';
+  static const String raceLivePosterPhotoReadFailed =
+      'Не удалось открыть фото. Выберите другой снимок.';
+  static const String raceLivePosterNoTrack =
+      'Нет загруженного трека дистанции — выберите фото.';
+  static const String raceLivePosterTrackNoGeometry =
+      'Для этого трека нет карты. Загрузите трек заново в «Итогах гонки» или '
+      'выберите фото.';
+  static const String raceLivePosterNoBackground =
+      'Выберите фото из галереи или трек на карте.';
+  static const String raceLivePosterTrackLoading = 'Загружаю трек…';
+  static const String raceLivePosterPersonalTrack = 'Личный трек';
+  static const String raceLivePosterOfficialTrack = 'Официальный трек';
+  static const String raceLivePosterCropFit = 'Как есть';
+  static const String raceLivePosterCropCover = 'На весь экран';
+  static const String raceLivePosterCropFrame = 'Рамка';
+  static const String raceLivePosterCropReset = 'Сбросить кадр';
+  static const String raceLivePosterCropFitHint =
+      'Фото целиком, поля залиты средним цветом его краёв.';
+  static const String raceLivePosterCropCoverHint =
+      'Фото заполняет экран, лишнее обрезается по центру.';
+  static const String raceLivePosterCropFrameHint =
+      'Перетаскивайте и масштабируйте фото; рамка остаётся на месте.';
+  static const String raceLivePosterMapHint =
+      'Карту можно двигать, масштабировать и поворачивать.';
+  static const String raceLivePosterBasemap = 'Подложка';
+  static const String raceLivePosterFitTrack = 'Весь трек';
+  static const String raceLivePosterResetRotation = 'Поворот 0°';
+  static const String raceLivePosterZoomIn = 'Увеличить';
+  static const String raceLivePosterZoomOut = 'Уменьшить';
+  static const String raceLivePosterRotateLeft = 'Повернуть влево';
+  static const String raceLivePosterRotateRight = 'Повернуть вправо';
+  static const String raceLivePosterStyleTitle = 'Расположение';
+  static const String raceLivePosterStyleTop = 'Сверху';
+  static const String raceLivePosterStyleBottom = 'Снизу';
+  static const String raceLivePosterStyleEdges = 'По краям';
+  static const String raceLivePosterFormatTitle = 'Формат';
+  static const String raceLivePosterFormatScreen = 'Экран';
+  static const String raceLivePosterFormat45 = '4:5';
+  static const String raceLivePosterFormat916 = '9:16';
+  static const String raceLivePosterFormat11 = '1:1';
+  static const String raceLivePosterMaxFieldsHint =
+      'Достигнут предел: до 8 показателей. Снимите галочку, чтобы добавить '
+      'другой.';
+  static const String raceLivePosterNoValue = 'нет данных';
+  static const String raceLivePosterGroupResult = 'Результат';
+  static const String raceLivePosterGroupTrack = 'Трек и личное';
+
+  static const String raceLivePosterFieldChipTime = 'Chip time';
+  static const String raceLivePosterFieldGunTime = 'Gun time';
+  static const String raceLivePosterFieldPlaceOverall = 'Место в абсолюте';
+  static const String raceLivePosterFieldPlaceGender = 'Место среди пола';
+  static const String raceLivePosterFieldPlaceCategory = 'Место в категории';
+  static const String raceLivePosterFieldGapWinner = 'Отставание от победителя';
+  static const String raceLivePosterFieldGapCategory =
+      'Отставание от победителя категории';
+  static const String raceLivePosterFieldBib = 'Номер';
+  static const String raceLivePosterFieldStatus = 'Статус';
+  static const String raceLivePosterFieldStarted = 'Стартовало';
+  static const String raceLivePosterFieldFinished = 'Финишировало';
+  static const String raceLivePosterFieldDnf = 'DNF';
+  static const String raceLivePosterFieldDsq = 'DSQ';
+  static const String raceLivePosterFieldPace = 'Средний темп';
+  static const String raceLivePosterFieldHrAvg = 'Средний пульс';
+  static const String raceLivePosterFieldHrMax = 'Максимальный пульс';
+  static const String raceLivePosterFieldHrDrift = 'Дрейф пульса';
+  static const String raceLivePosterFieldMovingTime = 'Ходовое время';
+  static const String raceLivePosterFieldStopsTotal = 'Время на стоянках';
+  static const String raceLivePosterFieldStopsCount = 'Стоянок';
+  static const String raceLivePosterFieldLongestStop = 'Самая длинная стоянка';
+  static const String raceLivePosterFieldFastestKm = 'Самый быстрый километр';
+  static const String raceLivePosterFieldSlowestKm = 'Самый медленный километр';
+  static const String raceLivePosterFieldFirstHalf = 'Первая половина';
+  static const String raceLivePosterFieldSecondHalf = 'Вторая половина';
+  static const String raceLivePosterFieldFade = 'Замедление';
+  static const String raceLivePosterFieldAscent = 'Набор высоты';
+  static const String raceLivePosterFieldDescent = 'Спуск';
+  static const String raceLivePosterFieldPersonalRecord = 'Личный рекорд';
+  static const String raceLivePosterFieldPreviousBest = 'Лучший результат';
+  static const String raceLivePosterFieldDeltaPreviousBest =
+      'К лучшему результату';
+
+  // Подписи смысловых блоков на экране итогов.
+  static const String raceLivePosterBlockPlaces = 'Места';
+  static const String raceLivePosterBlockGaps = 'Отставания';
+  static const String raceLivePosterBlockField = 'Состав';
+  static const String raceLivePosterBlockPace = 'Темп';
+  static const String raceLivePosterBlockPulse = 'Пульс';
+  static const String raceLivePosterBlockTrackTime = 'Время по треку';
+  static const String raceLivePosterBlockStops = 'Стоянки';
+  static const String raceLivePosterBlockHalves = 'Половины';
+  static const String raceLivePosterBlockElevation = 'Высота';
+  static const String raceLivePosterBlockHistory = 'История';
+
+  static String raceLivePosterMeters(int meters) => '$meters м';
+  static String raceLivePosterBib(String bib) => '№ $bib';
 
   // Резервная копия.
   static const String backupTitle = 'Данные и резервная копия';
@@ -1178,6 +1446,13 @@ class AppStrings {
 
   // Сервис локации на карте.
   static const String trackMapLive = 'Сервис локации';
+  static const String trackMapRaceResultsSetup =
+      'Настройте онлайн-результаты в Pace → шестерёнка → '
+      '«Онлайн-результаты RaceResult».';
+  static const String trackMapRaceResultsNoData =
+      'Нет данных онлайн-результатов';
+  static const String trackMapRaceResultsCollapse = 'Свернуть результаты';
+  static const String trackMapRaceResultsExpand = 'Развернуть результаты';
   static const String trackMapLiveTarget = 'Цель';
   static const String trackMapLiveTrack = 'По треку';
   static const String trackMapLiveDirect = 'Напрямую';

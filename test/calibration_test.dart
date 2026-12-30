@@ -134,6 +134,21 @@ void main() {
       expect(track.flatPaceSecPerKm, greaterThan(0));
     });
 
+    test('полное время трека хранится от первой до последней точки', () {
+      final parsed = parseTrackContent(
+        content: _gpx(points: 12, seconds: 30),
+        withCandidates: false,
+      ).parsed!;
+      final track = buildCalibrationTrack(
+        id: 'full-time',
+        name: 'full-time.gpx',
+        kind: CalibrationTrackKind.trail,
+        parsed: parsed,
+      ).track!;
+
+      expect(track.elapsedSec, closeTo(330, 1e-6));
+    });
+
     test('GPS-дрейф на крутом уклоне остаётся за пределами ходового', () {
       final start = DateTime.utc(2026, 1, 1);
       final steps = [
@@ -1191,8 +1206,11 @@ void main() {
       totalKm: track.totalKm,
       movingKm: track.movingKm,
       ascentM: track.ascentM,
+      descentM: 800,
       flatPaceSecPerKm: track.flatPaceSecPerKm,
       timedPaceSecPerKm: 390,
+      movingSec: 3600,
+      elapsedSec: 3900,
       classifiedShare: track.classifiedShare,
       classes: track.classes,
       createdAt: track.createdAt,
@@ -1202,6 +1220,8 @@ void main() {
     expect(restored.kind, withTimed.kind);
     expect(restored.movingKm, closeTo(withTimed.movingKm, 1e-9));
     expect(restored.timedPaceSecPerKm, closeTo(390, 1e-9));
+    expect(restored.descentM, 800);
+    expect(restored.elapsedSec, 3900);
     expect(
       restored.classes[SurfaceType.mud]!.flatPaceSecPerKm,
       closeTo(400, 1e-9),

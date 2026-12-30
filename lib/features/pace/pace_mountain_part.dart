@@ -1434,6 +1434,9 @@ extension _PaceMountainPart on _PaceViewState {
       now: _raceNow,
       tourMode: tourMode,
       onTourSaved: tourMode ? _onTourMapSaved : null,
+      raceLiveEventName: _controller.selectedEvent,
+      raceLiveDistanceName: _controller.selectedDistance,
+      raceLiveFinishKm: _totalTableDistance,
     );
     if (tourMode && mounted && _tourPhase == _TourPhase.mapSaved) {
       unawaited(_completeUltraTour());

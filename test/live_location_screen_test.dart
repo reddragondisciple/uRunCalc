@@ -1,11 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ultra_run_calc/core/app_strings.dart';
+import 'package:ultra_run_calc/core/persisted_json_store.dart';
 import 'package:ultra_run_calc/features/map/live_checkpoint.dart';
 import 'package:ultra_run_calc/features/map/live_position_source.dart';
 import 'package:ultra_run_calc/features/map/live_start_zone_monitor.dart';
@@ -13,6 +18,9 @@ import 'package:ultra_run_calc/features/map/map_basemap.dart';
 import 'package:ultra_run_calc/features/map/map_tile_cache_base.dart';
 import 'package:ultra_run_calc/features/map/track_map_data.dart';
 import 'package:ultra_run_calc/features/map/track_map_screen.dart';
+import 'package:ultra_run_calc/features/race_live/race_live_controller.dart';
+import 'package:ultra_run_calc/features/race_live/race_live_store.dart';
+import 'package:ultra_run_calc/features/race_live/race_result_client.dart';
 import 'package:ultra_run_calc/theme/app_colors.dart';
 
 class _FakeCache implements MapTileCacheManager {
@@ -154,6 +162,7 @@ Future<void> _pump(
   double Function(LatLng point)? distanceResolver,
   _FakeStartZoneMonitor? monitor,
   Size size = const Size(400, 800),
+  RaceLiveController? raceLiveController,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -171,6 +180,9 @@ Future<void> _pump(
         now: () => now,
         positionSource: source,
         startZoneMonitor: monitor ?? _FakeStartZoneMonitor(),
+        raceLiveController: raceLiveController,
+        raceLiveEventName: raceLiveController == null ? null : 'Mad Fox Ultra',
+        raceLiveDistanceName: raceLiveController == null ? null : 'K40',
       ),
     ),
   );
@@ -193,6 +205,48 @@ Future<void> _emit(
 Future<void> _enable(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('track-map-live-toggle')));
   await tester.pumpAndSettle();
+}
+
+Map<String, dynamic> _raceFixture(String name) {
+  return jsonDecode(File('test/fixtures/$name').readAsStringSync())
+      as Map<String, dynamic>;
+}
+
+http.Response _raceJson(Object body) => http.Response.bytes(
+  utf8.encode(jsonEncode(body)),
+  200,
+  headers: const {'content-type': 'application/json; charset=utf-8'},
+);
+
+Future<RaceLiveController> _raceController({bool configured = true}) async {
+  final client = RaceResultClient(
+    client: MockClient((request) async {
+      if (request.url.path.endsWith('/config')) {
+        return _raceJson(_raceFixture('race_result_config.json'));
+      }
+      return _raceJson(_raceFixture('race_result_list.json'));
+    }),
+  );
+  final controller = RaceLiveController(
+    eventName: 'Mad Fox Ultra',
+    distanceName: 'K40',
+    client: client,
+    store: RaceLiveStore(
+      store: PersistedJsonStore(
+        storageKey: 'race_live_map_test',
+        debounce: const Duration(milliseconds: 1),
+      ),
+    ),
+    finishDistanceKm: 40.7,
+  );
+  await controller.initialize();
+  if (configured) {
+    await controller.connect('432812');
+    controller.updateBib('115');
+    controller.updateFriendsFromText('101, 102, 103, 104, 105, 128');
+    await controller.refresh();
+  }
+  return controller;
 }
 
 void main() {
@@ -645,5 +699,118 @@ void main() {
       tester.getSize(find.byKey(const ValueKey('track-map-panel'))).width,
       greaterThan(250),
     );
+  });
+
+  testWidgets(
+    'live-режим карты показывает окно результатов и прокручивает его',
+    (tester) async {
+      final source = _FakePositionSource();
+      addTearDown(source.controller.close);
+      final controller = await _raceController();
+      addTearDown(controller.dispose);
+      await _pump(
+        tester,
+        source: source,
+        now: DateTime(2026, 1, 1, 8),
+        raceLiveController: controller,
+      );
+      expect(
+        find.byKey(const ValueKey('track-map-race-results')),
+        findsNothing,
+      );
+
+      await _enable(tester);
+      expect(
+        find.byKey(const ValueKey('track-map-race-results')),
+        findsOneWidget,
+      );
+      final scroll = find.byKey(
+        const ValueKey('track-map-race-results-scroll'),
+      );
+      expect(scroll, findsOneWidget);
+      expect(tester.getSize(scroll).height, lessThanOrEqualTo(100.0));
+
+      // Лидер, друзья и пользователь; строки без дублирования.
+      for (final bib in ['101', '102', '103', '104', '105', '128', '115']) {
+        expect(find.byKey(ValueKey('track-map-race-row-$bib')), findsOneWidget);
+      }
+      final friendText = tester.widget<Text>(
+        find.descendant(
+          of: find.byKey(const ValueKey('track-map-race-row-102')),
+          matching: find.text('102'),
+        ),
+      );
+      expect(friendText.style?.color, AppColors.focus);
+      final userText = tester.widget<Text>(
+        find.descendant(
+          of: find.byKey(const ValueKey('track-map-race-row-115')),
+          matching: find.text('115'),
+        ),
+      );
+      expect(userText.style?.color, AppColors.accent);
+
+      // Прокрутка: первая строка уходит вверх.
+      final before = tester.getTopLeft(
+        find.byKey(const ValueKey('track-map-race-row-101')),
+      );
+      await tester.drag(scroll, const Offset(0, -40));
+      await tester.pumpAndSettle();
+      final after = tester.getTopLeft(
+        find.byKey(const ValueKey('track-map-race-row-101')),
+      );
+      expect(after.dy, lessThan(before.dy));
+
+      // Сворачивание и разворачивание.
+      await tester.tap(
+        find.byKey(const ValueKey('track-map-race-results-toggle')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('track-map-race-row-101')),
+        findsNothing,
+      );
+      expect(find.text(AppStrings.raceLiveTitle), findsNothing);
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey('track-map-race-results')))
+            .width,
+        lessThanOrEqualTo(48),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('track-map-race-results-toggle')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('track-map-race-row-101')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('track-map-live-toggle')));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('окно результатов подсказывает настроить RaceResult', (
+    tester,
+  ) async {
+    final source = _FakePositionSource();
+    addTearDown(source.controller.close);
+    final controller = await _raceController(configured: false);
+    addTearDown(controller.dispose);
+    await _pump(
+      tester,
+      source: source,
+      now: DateTime(2026, 1, 1, 8),
+      raceLiveController: controller,
+    );
+    await _enable(tester);
+
+    expect(
+      find.byKey(const ValueKey('track-map-race-results-setup')),
+      findsOneWidget,
+    );
+    expect(find.text(AppStrings.trackMapRaceResultsSetup), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('track-map-live-toggle')));
+    await tester.pumpAndSettle();
   });
 }

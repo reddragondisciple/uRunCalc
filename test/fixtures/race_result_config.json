@@ -1,0 +1,92 @@
+{
+  "key": "test-key",
+  "contests": {
+    "1": "Valhalla Race 100 miles",
+    "2": "50 miles",
+    "3": "K70",
+    "4": "К40",
+    "5": "Corporate Trail Relay"
+  },
+  "EventOver": false,
+  "Tab": {
+    "URLName": "live"
+  },
+  "TabConfig": {
+    "Lists": [
+      {
+        "Name": "Online|Live",
+        "Mode": "",
+        "Contest": "0",
+        "Format": "V",
+        "Live": 1,
+        "ID": "1D1F96"
+      },
+      {
+        "Name": "Result Lists|relay",
+        "Mode": "hidden",
+        "Contest": "0",
+        "Format": "V",
+        "Live": 1,
+        "ID": "D59CE0"
+      }
+    ]
+  },
+  "splits": [
+    {
+      "ID": 118,
+      "Name": "Start",
+      "Label": "Start",
+      "SplitType": 0,
+      "Contest": 4,
+      "TypeOfSport": 255
+    },
+    {
+      "ID": 121,
+      "Name": "Finish",
+      "Label": "Finish",
+      "SplitType": 0,
+      "Contest": 4,
+      "TypeOfSport": 100
+    },
+    {
+      "ID": 119,
+      "Name": "Gora",
+      "Label": "14.8km - Александрова гора",
+      "SplitType": 0,
+      "Contest": 4,
+      "TypeOfSport": 100
+    },
+    {
+      "ID": 120,
+      "Name": "Pereslavl",
+      "Label": "24km - Переславль",
+      "SplitType": 0,
+      "Contest": 4,
+      "TypeOfSport": 100
+    },
+    {
+      "ID": 109,
+      "Name": "Nila",
+      "Label": "32.2km - Нила",
+      "SplitType": 0,
+      "Contest": 3,
+      "TypeOfSport": 100
+    },
+    {
+      "ID": 107,
+      "Name": "Start",
+      "Label": "Start",
+      "SplitType": 0,
+      "Contest": 3,
+      "TypeOfSport": 255
+    },
+    {
+      "ID": 1070,
+      "Name": "Finish",
+      "Label": "Finish",
+      "SplitType": 0,
+      "Contest": 3,
+      "TypeOfSport": 100
+    }
+  ]
+}

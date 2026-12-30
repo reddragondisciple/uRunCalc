@@ -16,6 +16,8 @@ import '../../theme/app_colors.dart';
 import '../gpx/gpx_import.dart' show formatWaypointLabel;
 import '../gpx/gpx_parser.dart' show haversineMeters;
 import '../pace/weather_wind_style.dart';
+import '../race_live/race_live_controller.dart';
+import '../race_live/race_live_map_window.dart';
 import '../tour/tour_anchor.dart';
 import '../tour/tour_controller.dart';
 import 'live_checkpoint.dart';
@@ -33,6 +35,7 @@ import 'track_color_scale.dart';
 import 'track_map_data.dart';
 
 part 'track_map_live_part.dart';
+part 'track_map_race_live_part.dart';
 part 'track_map_layers_part.dart';
 part 'track_map_interaction_part.dart';
 part 'track_map_markers_part.dart';
@@ -80,6 +83,10 @@ class TrackMapScreen extends StatefulWidget {
     this.sosTextSharer,
     this.tourMode = false,
     this.onTourSaved,
+    this.raceLiveController,
+    this.raceLiveEventName,
+    this.raceLiveDistanceName,
+    this.raceLiveFinishKm,
   });
 
   final TrackMapData data;
@@ -144,6 +151,14 @@ class TrackMapScreen extends StatefulWidget {
 
   /// Тур: район сохранён (или попытка завершилась сообщением).
   final VoidCallback? onTourSaved;
+
+  /// Готовый контроллер онлайн-результатов (для тестов и внешнего запуска).
+  final RaceLiveController? raceLiveController;
+
+  /// Мероприятие и дистанция для сохранённой привязки RaceResult на карте.
+  final String? raceLiveEventName;
+  final String? raceLiveDistanceName;
+  final double? raceLiveFinishKm;
 
   @override
   State<TrackMapScreen> createState() => _TrackMapScreenState();
@@ -268,6 +283,11 @@ class _TrackMapScreenState extends State<TrackMapScreen>
   bool _liveExpanded = true;
   int? _liveTargetIndex;
 
+  /// Окно онлайн-результатов RaceResult поверх карты в live-режиме.
+  RaceLiveController? _raceLive;
+  bool _ownsRaceLive = false;
+  bool _raceLiveExpanded = true;
+
   /// Кэш статических слоёв: пока трек, слои и подписи не менялись, GPS его
   /// не пересобирает.
   List<Polyline>? _polylinesCache;
@@ -336,6 +356,7 @@ class _TrackMapScreenState extends State<TrackMapScreen>
     _manualMarks = List<ManualCoverageMark>.of(widget.manualMarks);
     unawaited(_init());
     unawaited(_initLiveState());
+    unawaited(_initRaceLiveResults());
   }
 
   Future<void> _init() async {
@@ -394,6 +415,7 @@ class _TrackMapScreenState extends State<TrackMapScreen>
     _liveStaleTimer?.cancel();
     unawaited(_liveSubscription?.cancel());
     _persistLiveHistory(force: true);
+    _disposeRaceLiveResults();
     _liveStore.dispose();
     _liveHistoryStore.dispose();
     _liveModel.dispose();
@@ -535,6 +557,25 @@ class _TrackMapScreenState extends State<TrackMapScreen>
               bottom: legendBottom,
               child: _buildBottomControls(),
             ),
+          if (_liveEnabled &&
+              _raceLive != null &&
+              _pointInfo == null &&
+              widget.onPointPicked == null)
+            Positioned(
+              right: padding.right + 8,
+              bottom: legendBottom + 8,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: _raceLiveWindowMaxWidth(context, landscape),
+                ),
+                child: RaceLiveMapWindow(
+                  controller: _raceLive!,
+                  expanded: _raceLiveExpanded,
+                  onToggle: () =>
+                      _rebuild(() => _raceLiveExpanded = !_raceLiveExpanded),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -670,6 +711,10 @@ Future<void> showTrackMap(
   DateTime Function()? now,
   bool tourMode = false,
   VoidCallback? onTourSaved,
+  RaceLiveController? raceLiveController,
+  String? raceLiveEventName,
+  String? raceLiveDistanceName,
+  double? raceLiveFinishKm,
 }) {
   return Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
@@ -688,6 +733,10 @@ Future<void> showTrackMap(
         now: now,
         tourMode: tourMode,
         onTourSaved: onTourSaved,
+        raceLiveController: raceLiveController,
+        raceLiveEventName: raceLiveEventName,
+        raceLiveDistanceName: raceLiveDistanceName,
+        raceLiveFinishKm: raceLiveFinishKm,
       ),
     ),
   );

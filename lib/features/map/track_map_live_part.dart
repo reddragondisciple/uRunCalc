@@ -149,9 +149,11 @@ extension _TrackMapLivePart on _TrackMapScreenState {
     await _subscribePositions();
     await _ensureStartZoneMonitorStarted();
     _refreshLiveTarget(fit: true);
+    _startRaceLivePolling();
   }
 
   Future<void> _stopLive() async {
+    _stopRaceLivePolling();
     _liveStaleTimer?.cancel();
     _liveStaleTimer = null;
     final subscription = _liveSubscription;
@@ -198,6 +200,7 @@ extension _TrackMapLivePart on _TrackMapScreenState {
 
   Future<void> _pauseLive() async {
     if (!_liveEnabled || _livePaused) return;
+    _raceLive?.pause();
     _livePaused = true;
     _liveStaleTimer?.cancel();
     _liveStaleTimer = null;
@@ -213,6 +216,7 @@ extension _TrackMapLivePart on _TrackMapScreenState {
   /// Возврат на экран: поток поднимается заново, история остаётся.
   Future<void> _resumeLive() async {
     if (!_liveEnabled || !_livePaused) return;
+    _raceLive?.resume();
     _livePaused = false;
     final permission = await _positionSource.ensurePermission(request: false);
     if (!mounted || !_liveEnabled || _livePaused) return;

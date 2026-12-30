@@ -520,10 +520,12 @@ class CalibrationTrack {
     required this.totalKm,
     required this.movingKm,
     required this.ascentM,
+    this.descentM,
     required this.flatPaceSecPerKm,
     required this.classifiedShare,
     this.timedPaceSecPerKm,
     this.movingSec,
+    this.elapsedSec,
     this.modelAscentM,
     this.minEleM,
     this.maxEleM,
@@ -555,6 +557,9 @@ class CalibrationTrack {
   final double totalKm;
   final double movingKm;
   final double ascentM;
+
+  /// Суммарный спуск по треку, м. `null` — старая сводка без этого поля.
+  final double? descentM;
   final double flatPaceSecPerKm;
 
   /// Фактический темп по интервалам с корректным временем, без GAP и без
@@ -566,6 +571,10 @@ class CalibrationTrack {
   /// Ходовое время по интервалам, попавшим в расчёт темпа, сек.
   /// `null` — старая сводка без этого поля.
   final double? movingSec;
+
+  /// Полное время трека от первой до последней точки, сек, включая все
+  /// стоянки и паузы. `null` — старая сводка без этого поля.
+  final double? elapsedSec;
 
   /// Набор высоты для модели, м: по высоте на сетке и со сглаживанием
   /// ([smoothedAscentM]). Его берут личная модель и похожесть треков.
@@ -774,11 +783,13 @@ class CalibrationTrack {
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
+      descentM: descentM,
       modelAscentM: modelAscentM,
       flatPaceSecPerKm: pace,
       classifiedShare: classifiedShare,
       timedPaceSecPerKm: timedPaceSecPerKm,
       movingSec: movingSec,
+      elapsedSec: elapsedSec,
       minEleM: minEleM,
       maxEleM: maxEleM,
       startLat: startLat,
@@ -814,11 +825,13 @@ class CalibrationTrack {
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
+      descentM: descentM,
       modelAscentM: modelAscentM,
       flatPaceSecPerKm: flatPaceSecPerKm,
       classifiedShare: classifiedShare,
       timedPaceSecPerKm: timedPaceSecPerKm,
       movingSec: movingSec,
+      elapsedSec: elapsedSec,
       minEleM: minEleM,
       maxEleM: maxEleM,
       startLat: startLat,
@@ -854,11 +867,13 @@ class CalibrationTrack {
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
+      descentM: descentM,
       modelAscentM: modelAscentM,
       flatPaceSecPerKm: flatPaceSecPerKm,
       classifiedShare: classifiedShare,
       timedPaceSecPerKm: timedPaceSecPerKm,
       movingSec: movingSec,
+      elapsedSec: elapsedSec,
       minEleM: minEleM,
       maxEleM: maxEleM,
       startLat: startLat,
@@ -906,11 +921,13 @@ class CalibrationTrack {
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
+      descentM: descentM,
       modelAscentM: modelAscentM,
       flatPaceSecPerKm: flatPaceSecPerKm,
       classifiedShare: classifiedShare,
       timedPaceSecPerKm: timedPaceSecPerKm,
       movingSec: movingSec,
+      elapsedSec: elapsedSec,
       minEleM: minEleM,
       maxEleM: maxEleM,
       startLat: startLat,
@@ -943,10 +960,12 @@ class CalibrationTrack {
     'totalKm': totalKm,
     'movingKm': movingKm,
     'ascentM': ascentM,
+    if (descentM != null) 'descentM': descentM,
     if (modelAscentM != null) 'modelAscent': modelAscentM,
     'flatPace': flatPaceSecPerKm,
     if (timedPaceSecPerKm != null) 'timedPace': timedPaceSecPerKm,
     if (movingSec != null) 'movingSec': movingSec,
+    if (elapsedSec != null) 'elapsedSec': elapsedSec,
     if (minEleM != null) 'minEle': minEleM,
     if (maxEleM != null) 'maxEle': maxEleM,
     if (startLat != null) 'startLat': startLat,
@@ -1053,11 +1072,13 @@ class CalibrationTrack {
       totalKm: totalKm,
       movingKm: movingKm,
       ascentM: ascentM,
+      descentM: _nonNegative(raw['descentM']),
       modelAscentM: _nonNegative(raw['modelAscent']),
       flatPaceSecPerKm: flatPace,
       classifiedShare: classifiedShare,
       timedPaceSecPerKm: _positive(raw['timedPace']),
       movingSec: _positive(raw['movingSec']),
+      elapsedSec: _positive(raw['elapsedSec']),
       minEleM: _double(raw['minEle']),
       maxEleM: _double(raw['maxEle']),
       startLat: _double(raw['startLat']),
@@ -1166,19 +1187,22 @@ CalibrationBuildResult buildCalibrationTrack({
   var timedM = 0.0;
   var timedSec = 0.0;
   var movingSec = 0.0;
+  var fullElapsedSec = 0.0;
   var gapM = 0.0;
   var flatSec = 0.0;
   var classifiedM = 0.0;
 
   for (var i = 1; i < track.length; i++) {
+    final dt = track.timesSec[i] - track.timesSec[i - 1];
+    // Полное время трека: все интервалы с корректным временем, включая
+    // стоянки, медленные участки и паузы между сегментами.
+    if (dt.isFinite && dt > 0) fullElapsedSec += dt;
     if (segments.contains(i)) {
       // Граница trkseg — пауза/переезд: путь между сегментами не бежим,
       // но время паузы учитываем как отдых перед следующим сегментом.
-      final dt = track.timesSec[i] - track.timesSec[i - 1];
       if (dt.isFinite && dt > 0) pendingRestSec += dt;
       continue;
     }
-    final dt = track.timesSec[i] - track.timesSec[i - 1];
     final d = parsed.metrics.cumDist2d[i] - parsed.metrics.cumDist2d[i - 1];
     if (!dt.isFinite || dt <= 0) {
       gapM += d;
@@ -1456,6 +1480,7 @@ CalibrationBuildResult buildCalibrationTrack({
       totalKm: timedM / 1000,
       movingKm: movingM / 1000,
       ascentM: parsed.totalAscentM,
+      descentM: track.hasElevation ? parsed.totalDescentM : null,
       modelAscentM: parsed.modelAscentM,
       modelEnabled: modelEnabled,
       isDnf: isDnf,
@@ -1463,6 +1488,7 @@ CalibrationBuildResult buildCalibrationTrack({
       classifiedShare: movingM > 0 ? classifiedM / movingM : 0,
       timedPaceSecPerKm: timedM > 0 ? timedSec / timedM * 1000 : null,
       movingSec: movingSec,
+      elapsedSec: fullElapsedSec > 0 ? fullElapsedSec : null,
       minEleM: minEleM,
       maxEleM: maxEleM,
       startLat: startLat,

@@ -11,7 +11,7 @@
 - `packaging/nfpm.yaml` — `version: X.Y.Z`;
 - тег GitHub Release.
 
-Текущий опубликованный релиз — `3.0.0`; в нём выложен APK для Android arm64.
+Текущий опубликованный релиз — `3.4.0`; в нём выложен APK для Android arm64.
 
 ## Android APK и AAB
 
