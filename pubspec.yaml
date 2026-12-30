@@ -25,7 +25,7 @@ dependencies:
   proj4dart: ^3.0.1
   share_plus: ^13.3.1
   shared_preferences: ^2.5.6
-  tiff: ^1.1.0
+  tiff: ^2.0.0
   timezone: ^0.11.2
   url_launcher: ^6.3.3
   xml: ^7.2.0
